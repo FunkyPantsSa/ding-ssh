@@ -112,6 +112,7 @@ func TestPasswordInputDoesNotEchoAndRequiresConfirmation(t *testing.T) {
 }
 
 func TestPasswordFilePermissionsAndContent(t *testing.T) {
+	requirePOSIXServerFilesystem(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "password")
 	password := "correct-test-password-123"
@@ -146,7 +147,7 @@ func TestPasswordFilePermissionsAndContent(t *testing.T) {
 }
 
 func TestAcquireLockIsExclusiveAndKeepsLockFile(t *testing.T) {
-	requireLockSupported(t)
+	requirePOSIXServerFilesystem(t)
 	dir := filepath.Join(t.TempDir(), "data")
 	release, err := AcquireLock(dir)
 	if err != nil {
@@ -176,7 +177,7 @@ func TestAcquireLockIsExclusiveAndKeepsLockFile(t *testing.T) {
 }
 
 func TestAcquireLockRejectsSymlink(t *testing.T) {
-	requireLockSupported(t)
+	requirePOSIXServerFilesystem(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
@@ -190,10 +191,10 @@ func TestAcquireLockRejectsSymlink(t *testing.T) {
 	}
 }
 
-func requireLockSupported(t *testing.T) {
+func requirePOSIXServerFilesystem(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("data-directory locking is unsupported on this platform")
+		t.Skip("server data-directory security relies on POSIX permissions and locking")
 	}
 }
 
