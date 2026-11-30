@@ -66,7 +66,20 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test native terminals, SSH, SFTP and storage
-        run: go test ./internal/... ./cmd/... -count=1 -timeout=120s
+        shell: pwsh
+        run: |
+          $testOutput = & go test ./internal/... ./cmd/... -count=1 -timeout=120s 2>&1
+          $testExitCode = $LASTEXITCODE
+          if ($testExitCode -ne 0) {
+            foreach ($line in $testOutput) {
+              $text = [string]$line
+              if ($text -match '^--- FAIL:|^\s+.*\.go:\d+:|^panic:') {
+                Write-Output "::error title=Go test failure::$($text.Trim())"
+              }
+            }
+          }
+          $testOutput | ForEach-Object { Write-Output $_ }
+          exit $testExitCode
 
   frontend:
     name: Frontend typecheck
