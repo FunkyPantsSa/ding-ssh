@@ -1,4 +1,6 @@
 import {t} from '../i18n'
+import {isWebMode} from '../services/web-runtime'
+import {chooseBrowserFiles} from '../services/browser-files'
 import {computed, reactive, watch, type Ref} from 'vue'
 import {sshService} from '../services/ssh'
 import {defaultAppearance, defaultFonts, defaultTheme, useSettingsStore} from '../stores/settings'
@@ -111,6 +113,15 @@ export function useSettingsAppearance(settings: ReturnType<typeof useSettingsSto
     syncing = true; Object.assign(appearanceForm, defaultAppearance()); Object.assign(fontsForm, defaultFonts())
     syncing = false; await persistLook()
   }
-  async function pickBgImage() { const path = await sshService.selectImageFile(); if (path) themeForm.bgImage = path }
+  async function pickBgImage() {
+    if (isWebMode()) {
+      const [file] = await chooseBrowserFiles({accept: 'image/png,image/jpeg,image/webp,image/gif'})
+      if (!file) return
+      if (file.size > 2 * 1024 * 1024) throw new Error(t('背景图片不能超过 2 MiB'))
+      themeForm.bgImage = await new Promise<string>((resolve, reject) => {const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file)})
+      return
+    }
+    const path = await sshService.selectImageFile(); if (path) themeForm.bgImage = path
+  }
   return {themeForm, appearanceForm, fontsForm, currentTone, activePreset, syncForms, selectPreset, setTone, setSeedColor, setMode, setMaterialMode, setAtmosphere, setSeparation, resetTheme, resetAppearance, pickBgImage, PRESETS}
 }

@@ -5,6 +5,7 @@ import SftpPanel from './SftpPanel.vue'
 import {useSettingsStore} from '../stores/settings'
 import {EventsOn} from '../services/desktop'
 import {useTransfersStore} from '../stores/transfers'
+import {webBootstrap} from '../services/web-runtime'
 import type {ServerNode, SessionTab} from '../types'
 
 vi.mock('../services/ssh', () => ({
@@ -238,4 +239,29 @@ it('uploads a native file drop only in its target SFTP pane', async () => {
   expect(sshService.sftpUpload).toHaveBeenCalledExactlyOnceWith('sess-2', '/test/upload.txt', '/other/upload.txt')
   first.unmount()
   second.unmount()
+})
+
+it('uploads browser file drops on HTTP origins without crypto.randomUUID', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const history = useTransfersStore()
+  history.records = []
+  const request = vi.fn(async () => new Response('', {status: 200}))
+  vi.stubGlobal('fetch', request)
+  vi.stubGlobal('crypto', {})
+  webBootstrap.value = {mode: 'web', serverPlatform: 'linux', capabilities: {browserFiles: true}}
+  const wrapper = mount(SftpPanel, {props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
+  try {
+    await flushPromises()
+    const file = new File(['hello'], 'upload.txt')
+    await wrapper.get('[data-file-drop-target]').trigger('drop', {dataTransfer: {files: [file]}})
+    await flushPromises()
+    expect(request).toHaveBeenCalledWith('/api/files/upload?sessionId=sess-1&path=%2Fhome%2Fupload.txt', expect.objectContaining({method: 'POST', body: file}))
+    expect(history.records).toHaveLength(1)
+    expect(history.records[0]).toMatchObject({name: 'upload.txt', status: 'done'})
+  } finally {
+    wrapper.unmount()
+    webBootstrap.value = null
+    vi.unstubAllGlobals()
+  }
 })

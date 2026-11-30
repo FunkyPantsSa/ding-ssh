@@ -1,0 +1,22 @@
+[Unit]
+Description=ding-ssh browser SSH workstation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ding-ssh
+Group=ding-ssh
+ExecStart=/usr/local/bin/ding-ssh-server serve --model web --host 127.0.0.1 --port 20090 --data-dir /var/lib/ding-ssh-server
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ding-ssh-server
+StateDirectory=ding-ssh-server
+
+[Install]
+WantedBy=multi-user.target

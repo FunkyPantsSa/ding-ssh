@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import {isWebMode} from '../services/web-runtime'
 import {errorText} from '../i18n'
 
 import {t as $t} from '../i18n'
@@ -178,7 +179,7 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
 
         <div class="flex items-center gap-1.5">
           <Button
-            v-if="r.direction === 'download' && r.localPath"
+            v-if="!isWebMode() && r.direction === 'download' && r.localPath"
             variant="ghost"
             size="sm"
             :title="$t('在系统文件管理器中打开（Windows 会选中该文件）')"

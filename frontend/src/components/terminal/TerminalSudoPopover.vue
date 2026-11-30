@@ -75,7 +75,7 @@ onBeforeUnmount(() => observer?.disconnect())
 </template>
 
 <style scoped>
-.sudo-popover{position:absolute;z-index:65;width:320px;padding:12px;overflow:auto;border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);background:var(--surface-overlay-bg);backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);-webkit-backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);color:var(--foreground);box-shadow:var(--shadow-floating);font-size:12px;outline:none}
+.sudo-popover{position:absolute;z-index:65;width:320px;padding:12px;overflow:auto;border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);color:var(--foreground);box-shadow:var(--shadow-floating);font-size:12px;outline:none}
 .sudo-popover:focus-visible{outline:2px solid var(--focus-ring-color);outline-offset:2px}
 .sudo-identity{margin:5px 0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground)}
 .sudo-hint{margin:0 0 10px;line-height:1.65;color:var(--foreground-secondary)}

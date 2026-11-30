@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {isWebMode} from '../../services/web-runtime'
 import {t as $t} from '../../i18n'
 
 import {t} from '../../i18n'
@@ -38,7 +39,7 @@ onMounted(() => { void place(props.position.x, props.position.y) })
       <div class="divider-h my-1" role="separator"></div>
       <button role="menuitem" @click="emit('font', 1)">{{ $t('放大') }} <span class="text-mist">Ctrl+=</span></button><button role="menuitem" @click="emit('font', -1)">{{ $t('缩小') }} <span class="text-mist">Ctrl+-</span></button><button role="menuitem" @click="emit('fullscreen')">{{ $t('全屏') }} <span class="text-mist">F11</span></button>
       <div class="divider-h my-1" role="separator"></div>
-      <button role="menuitem" @click="emit('logTrace')">{{ logTracking ? t('停止跟踪此会话日志') : t('开始跟踪此会话日志') }}</button>
+      <button v-if="!isWebMode()" role="menuitem" @click="emit('logTrace')">{{ logTracking ? t('停止跟踪此会话日志') : t('开始跟踪此会话日志') }}</button>
     </div>
   </Teleport>
 </template>

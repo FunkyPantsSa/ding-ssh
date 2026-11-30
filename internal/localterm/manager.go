@@ -3,6 +3,7 @@ package localterm
 import (
 	"ding-ssh/internal/i18n"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -121,6 +122,23 @@ func (m *Manager) SessionName(sessionID string) string {
 		return ShellTitle("")
 	}
 	return ShellTitle(s.label)
+}
+
+// RootPIDs returns only the shell processes of currently live local sessions.
+// Resource monitoring uses these roots instead of guessing from command names.
+func (m *Manager) RootPIDs() []int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	pids := make([]int, 0, len(m.sessions))
+	for _, session := range m.sessions {
+		session.mu.Lock()
+		if !session.closed && session.cmd != nil && session.cmd.Process != nil && session.cmd.Process.Pid > 0 {
+			pids = append(pids, session.cmd.Process.Pid)
+		}
+		session.mu.Unlock()
+	}
+	sort.Ints(pids)
+	return pids
 }
 
 // Connect 启动本机终端会话。shellPref 为空时使用设置中的默认值。

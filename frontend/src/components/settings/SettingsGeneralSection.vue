@@ -17,6 +17,7 @@ import {
 } from '../../completion/hotkey'
 import {historyService} from '../../services/history'
 import {sshService} from '../../services/ssh'
+import {isWebMode} from '../../services/web-runtime'
 import {useSettingsStore} from '../../stores/settings'
 import type {LocalShellOption, NavSectionOrder, RightClickAction, SettingsPlacement, TabBarPlacement, TerminalColorMode} from '../../types'
 
@@ -71,6 +72,7 @@ const toggleKeepAlive = (v: boolean) => set(() => settings.setKeepAliveEnabled(v
 const toggleAutoLoginLastServer = (v: boolean) => set(() => settings.setAutoLoginLastServer(v))
 
 async function loadLocalShellOptions() {
+  if (isWebMode()) return
   try {
     localShellOptions.value = await sshService.getLocalShellOptions()
     if (!settings.localShell && localShellOptions.value.length) {
@@ -182,7 +184,7 @@ onBeforeUnmount(() => {
         {key: 'confirmCloseTab', title: '关闭标签页前确认', description: '关闭单个或多个标签页时确认，默认开启。'},
         {key: 'confirmCloseApp', title: '退出应用前确认', description: '关闭窗口或退出应用时确认，默认开启。'},
         {key: 'smoothAnimations', title: '平滑过渡动画', description: '延长界面过渡并使用平滑缓动；遵循系统减少动态效果设置。'},
-      ] as const" :key="option.key" class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+      ] as const" :key="option.key" v-show="!isWebMode() || !['autoStart', 'trayIconEnabled', 'confirmCloseApp'].includes(option.key)" class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div class="min-w-0 flex-1 basis-64">
           <p class="text-sm font-medium text-slate-200">{{ $t(option.title) }}</p>
           <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t(option.description) }}</p>
@@ -404,7 +406,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="neo">
+    <div v-if="!isWebMode()" class="neo">
       <div class="grid grid-cols-[minmax(0,1fr)_11rem] items-center gap-4 px-5 py-4">
         <div class="min-w-0 flex-1 basis-64">
           <p class="text-sm font-medium text-slate-200">{{ $t('左侧导航区段顺序') }}</p>

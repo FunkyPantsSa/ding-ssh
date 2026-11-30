@@ -729,6 +729,9 @@ func (c *debugController) callFrontend(ctx context.Context, op string, args any)
 
 // startDebug 在 startup 中调用。
 func (a *App) startDebug() {
+	if a.web != nil {
+		return
+	}
 	if !a.debugBoot.Enabled {
 		logx.Debugf("[apphost] 调试模式未开启，跳过调试服务启动")
 		return
@@ -784,6 +787,9 @@ func (a *App) stopDebug() {
 // SaveSettings 与 SetCapability 两条路径最终都调用本函数（见 app.go 的 SaveSettings
 // 与 debug.go 的 applyCapability），因此这里改一处即可同时覆盖。
 func (a *App) reloadDebug(next models.DebugSettings) {
+	if a.web != nil {
+		return
+	}
 	next = models.NormalizeDebugSettings(next)
 	logx.Debugf("[apphost] 重新加载调试设置: enabled=%v port=%d bindLan=%v running=%v",
 		next.Enabled, next.Port, next.BindLAN, a.debug != nil)

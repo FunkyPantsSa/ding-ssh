@@ -2,6 +2,7 @@
 import {t as $t} from '../i18n'
 
 import {t} from '../i18n'
+import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime'
 
 import {computed, onMounted} from 'vue'
 import {serverUsage} from '@/services/recent'
@@ -65,8 +66,8 @@ function connect(server: (typeof servers.servers)[number]) {
         <div class="home-hero-actions">
           <Button variant="primary" @click="emit('quickConnect')">
             <Icon name="zap" :size="14" />{{ $t('快速连接') }}</Button>
-          <Button variant="ghost" @click="ui.showWorkspace(); sessions.openLocalTab()">
-            <Icon name="monitor" :size="14" />{{ $t('本地终端') }}</Button>
+          <Button v-if="serverTerminalEnabled()" variant="ghost" @click="ui.showWorkspace(); sessions.openLocalTab()">
+            <Icon name="monitor" :size="14" />{{ $t(localTerminalLabel()) }}</Button>
         </div>
       </header>
 
@@ -164,9 +165,9 @@ function connect(server: (typeof servers.servers)[number]) {
             <span>{{ $t('命令面板') }}</span>
           </button>
           <span class="home-shortcut-sep"></span>
-          <button type="button" class="home-shortcut-pill" :title="$t('打开本地终端 (⌘T)')" @click="ui.showWorkspace(); sessions.openLocalTab()">
+          <button v-if="serverTerminalEnabled()" type="button" class="home-shortcut-pill" :title="$t(localTerminalLabel())" @click="ui.showWorkspace(); sessions.openLocalTab()">
             <kbd>⌘ T</kbd>
-            <span>{{ $t('本地终端') }}</span>
+            <span>{{ $t(localTerminalLabel()) }}</span>
           </button>
           <span class="home-shortcut-sep"></span>
           <button type="button" class="home-shortcut-pill" :title="$t('偏好设置 (⌘,)')" @click="ui.showSettings('general')">
@@ -190,7 +191,7 @@ function connect(server: (typeof servers.servers)[number]) {
 .home-hero-actions{display:flex;flex-wrap:wrap;gap:6px}
 .home-grid{display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:start;gap:16px}
 .home-primary,.home-side{display:grid;align-content:start;gap:14px;min-width:0}
-.home-panel{min-width:0;border:var(--glass-border);border-radius:var(--radius-card, 14px);background:var(--surface-bg);backdrop-filter:blur(var(--glass-shell-blur, 16px));-webkit-backdrop-filter:blur(var(--glass-shell-blur, 16px));box-shadow:0 8px 24px -4px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08)}
+.home-panel{min-width:0;border:var(--glass-border);border-radius:var(--radius-card, 14px);background:var(--surface-bg);box-shadow:0 8px 24px -4px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08)}
 .home-servers,.home-tools,.home-status{padding:16px}
 .home-panel-head{display:flex;justify-content:space-between;gap:12px;align-items:start;margin-bottom:10px}
 .home-panel h3{margin:4px 0 10px;font-size:13px;font-weight:600}
@@ -226,7 +227,7 @@ function connect(server: (typeof servers.servers)[number]) {
 .home-empty strong{font-size:13px;color:var(--foreground)}
 .home-empty p{margin:4px 0;font-size:12px}
 .home-shortcuts{display:flex;justify-content:center;padding-top:24px;padding-bottom:6px}
-.home-shortcuts-dock{display:inline-flex;align-items:center;gap:3px;padding:4px 6px;border:var(--glass-border);border-radius:9999px;background:var(--surface-bg, rgba(255, 255, 255, 0.65));backdrop-filter:blur(var(--glass-shell-blur, 16px));-webkit-backdrop-filter:blur(var(--glass-shell-blur, 16px));box-shadow:0 4px 16px -2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04)}
+.home-shortcuts-dock{display:inline-flex;align-items:center;gap:3px;padding:4px 6px;border:var(--glass-border);border-radius:9999px;background:var(--surface-bg, rgba(255, 255, 255, 0.65));box-shadow:0 4px 16px -2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04)}
 .home-shortcut-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:9999px;border:1px solid transparent;background:transparent;color:var(--text-secondary, var(--foreground));font-size:11.5px;font-weight:500;cursor:pointer;transition:all var(--dur-fast) var(--ease)}
 .home-shortcut-pill:hover{background:var(--interactive-hover-bg);color:var(--foreground);transform:translateY(-1px)}
 .home-shortcut-pill:active{transform:scale(0.97)}

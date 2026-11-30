@@ -1,4 +1,5 @@
 import {isDesktop} from './services/desktop-environment'
+import {isWebMode} from './services/web-runtime'
 import {ref, type App} from 'vue'
 import en from './locales/en.json'
 
@@ -19,8 +20,8 @@ export function errorText(error: unknown): string {
   return message.split(/(: |：)/).map(part => t(part)).join('')
 }
 export async function syncBackendLanguage(value: Language = language.value) {
-  if (!isDesktop()) return
-  const {SetUILanguage} = await import('../bindings/ding-ssh/internal/apphost/app')
+  if (!isDesktop() && !isWebMode()) return
+  const {SetUILanguage} = await import('./services/backend')
   await SetUILanguage(value)
 }
 export async function setLanguage(value: Language) {

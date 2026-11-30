@@ -116,6 +116,48 @@ tasks:
         vars: {DEV: 'true'}
       - task: bundle:macos
 
+  # Headless browser server builds deliberately avoid the desktop WebView,
+  # GTK, and cgo. The server entrypoint is selected by the `server` build tag.
+  server:frontend:
+    desc: Build the frontend embedded by the headless server
+    cmds:
+      - npm --prefix frontend ci
+      - npm --prefix frontend run build
+
+  server:compile:
+    internal: true
+    vars:
+      SERVER_ARCH: '{{.SERVER_ARCH | default "amd64"}}'
+      SERVER_OUT: '{{.SERVER_OUT | default "build/bin/ding-ssh-server"}}'
+    cmds:
+      - node -e "require('node:fs').mkdirSync(process.argv[1], {recursive:true})" "build/bin"
+      - >-
+        CGO_ENABLED=0 GOOS=linux GOARCH={{.SERVER_ARCH}}
+        go build -tags server,production -trimpath
+        -o "{{.SERVER_OUT}}" .
+
+  build:server:
+    desc: Build the headless browser server for Linux amd64 and arm64
+    cmds:
+      - task: server:frontend
+      - task: server:compile
+        vars: {SERVER_ARCH: amd64, SERVER_OUT: build/bin/ding-ssh-server-linux-amd64}
+      - task: server:compile
+        vars: {SERVER_ARCH: arm64, SERVER_OUT: build/bin/ding-ssh-server-linux-arm64}
+
+  package:server:
+    desc: Package the headless browser server for Linux
+    env:
+      APP_VERSION: '{{.APP_VERSION | default ""}}'
+      SERVER_ARCHES: '{{.SERVER_ARCHES | default "amd64 arm64"}}'
+    cmds:
+      - scripts/package-server.sh
+
+  server:
+    desc: Alias for package:server
+    cmds:
+      - task: package:server
+
   common:dev:frontend:
     dir: frontend
     cmds:

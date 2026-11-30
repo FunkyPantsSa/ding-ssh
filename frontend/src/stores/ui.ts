@@ -2,7 +2,7 @@ import {defineStore} from 'pinia'
 
 export type ViewName = 'home' | 'workspace' | 'servers' | 'tunnel' | 'settings'
 
-export type SettingsSection = 'general' | 'hotkeys' | 'connectionInfo' | 'theme' | 'credentials' | 'security' | 'debug' | 'logs' | 'audit' | 'migrate' | 'about'
+export type SettingsSection = 'general' | 'hotkeys' | 'connectionInfo' | 'theme' | 'credentials' | 'security' | 'performance' | 'debug' | 'logs' | 'audit' | 'migrate' | 'about'
 
 // 主导航视图切换（左侧导航轨）。
 export const useUIStore = defineStore('ui', {

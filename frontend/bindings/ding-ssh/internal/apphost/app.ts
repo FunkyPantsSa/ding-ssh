@@ -213,6 +213,17 @@ export function ExportDiagnostics(): $CancellablePromise<{ [_ in string]?: any }
     });
 }
 
+/**
+ * ExportPerformanceDiagnostics writes a single private-by-default JSON snapshot
+ * under the application's log directory. No terminal output or credentials
+ * are included.
+ */
+export function ExportPerformanceDiagnostics(): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(3322404749).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function GetAgentIdentities(node: models$0.ServerNode): $CancellablePromise<$models.AgentIdentity[]> {
     return $Call.ByID(2886101270, node).then(($result: any) => {
         return $$createType4($result);
@@ -280,6 +291,17 @@ export function GetLocalShellOptions(): $CancellablePromise<localterm$0.ShellOpt
  */
 export function GetLogInfo(): $CancellablePromise<{ [_ in string]?: any }> {
     return $Call.ByID(1486760715).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * GetPerformanceSnapshot returns process and Go-runtime metrics for Settings → Performance.
+ * In web-server mode the process metrics describe the server host; they cannot
+ * be attributed to a visitor's browser process.
+ */
+export function GetPerformanceSnapshot(): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(1439445443).then(($result: any) => {
         return $$createType1($result);
     });
 }
@@ -656,6 +678,15 @@ export function SetLogOptions(opts: { [_ in string]?: any }): $CancellablePromis
  */
 export function SetLogTrace(tabId: string, enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(3920455328, tabId, enabled);
+}
+
+/**
+ * SetPerformanceMonitoring controls the shared sampler. The same monitor is
+ * used by every native window; background recording keeps it active when the
+ * settings page is not visible.
+ */
+export function SetPerformanceMonitoring(enabled: boolean, intervalMs: number, background: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2043922913, enabled, intervalMs, background);
 }
 
 /**

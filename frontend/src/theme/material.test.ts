@@ -601,6 +601,8 @@ describe('material planning', () => {
       expect(Object.values(plan.alpha).every((value) => value === 1)).toBe(true)
       expect(plan.shellBlurPx).toBe(0)
       expect(plan.overlayBlurPx).toBe(0)
+      const vars = rolesToCssVars(deriveColorRoles({seed: '#71B5D2', tone: 'dark'}), plan)
+      expect(vars['--glass-overlay-filter']).toBe('none')
     }
   })
 
@@ -612,8 +614,9 @@ describe('material planning', () => {
     expect(soft.alpha.sidebarPrimary).toBeLessThan(1)
     expect(soft.alpha.workspace).toBeLessThan(soft.alpha.surface)
     expect(soft.alpha.field).toBeGreaterThan(soft.alpha.surface)
-    expect(soft.shellBlurPx).toBe(24)
+    expect(soft.shellBlurPx).toBe(0)
     expect(soft.overlayBlurPx).toBe(24)
+    expect(clear.shellBlurPx).toBe(0)
     expect(clear.alpha.workspace).toBeLessThan(soft.alpha.workspace)
     expect(clear.alpha.surface).toBeLessThan(soft.alpha.surface)
   })

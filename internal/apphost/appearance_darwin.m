@@ -1,26 +1,42 @@
+//go:build darwin && cgo && !server
+
 #import <Cocoa/Cocoa.h>
 
-static void dingConfigureGlass(NSView *view) {
-    if ([view isKindOfClass:[NSVisualEffectView class]]) {
-        NSVisualEffectView *glass = (NSVisualEffectView *)view;
-        glass.material = NSVisualEffectMaterialSidebar;
-        glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        glass.state = NSVisualEffectStateActive;
-        glass.emphasized = NO;
-    }
-    for (NSView *child in view.subviews) dingConfigureGlass(child);
+static void dingConfigureGlass(NSVisualEffectView *glass, BOOL enabled) {
+    glass.material = NSVisualEffectMaterialSidebar;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    glass.state = enabled ? NSVisualEffectStateActive : NSVisualEffectStateInactive;
+    glass.hidden = !enabled;
+    glass.emphasized = NO;
 }
 
-void dingSetAppearance(int tone) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSAppearance *appearance = nil;
-        if (tone == 1) appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-        if (tone == 2) {
-            if (@available(macOS 10.14, *)) appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+// Called on the UI thread for application webview windows only.
+void dingSetAppearance(void *nativeWindow, int tone, int glassEnabled) {
+    NSWindow *window = (NSWindow *)nativeWindow;
+    NSAppearance *appearance = nil;
+    if (tone == 1) appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    if (tone == 2) {
+        if (@available(macOS 10.14, *)) appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    }
+    window.appearance = appearance;
+    BOOL enabled = glassEnabled != 0;
+    // The backdrop is a sibling below WKWebView. Leave any effects inside
+    // WebKit's own view hierarchy untouched.
+    BOOL found = NO;
+    for (NSView *child in window.contentView.subviews) {
+        if ([child isKindOfClass:NSVisualEffectView.class]) {
+            dingConfigureGlass((NSVisualEffectView *)child, enabled);
+            found = YES;
         }
-        for (NSWindow *window in NSApp.windows) {
-            window.appearance = appearance;
-            dingConfigureGlass(window.contentView);
-        }
-    });
+    }
+    if (enabled && !found) {
+        NSVisualEffectView *glass = [[NSVisualEffectView alloc] initWithFrame:window.contentView.bounds];
+        glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [window.contentView addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+        dingConfigureGlass(glass, YES);
+        [glass release];
+    }
+    window.opaque = !enabled;
+    window.backgroundColor = enabled ? NSColor.clearColor : NSColor.windowBackgroundColor;
+    [window.contentView setNeedsDisplay:YES];
 }

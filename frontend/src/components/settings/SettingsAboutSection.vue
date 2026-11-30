@@ -7,19 +7,21 @@ import {copyText as ClipboardSetText} from '../../utils/clipboard'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from '../Icon.vue'
 import ToggleSwitch from '../ToggleSwitch.vue'
+import UpdatePrompt from '../UpdatePrompt.vue'
 import {Button, Select} from '../ui'
 import {frontendRuntimeStatus} from '../../utils/runtime-status'
 import {sshService} from '../../services/ssh'
 import {APP_COMMIT, APP_VERSION, buildDateLabel, buildTimeLabel, detectPlatform, platformLabel} from '../../version'
-import {GetRuntimeStatus} from '../../../bindings/ding-ssh/internal/apphost/app'
+import {GetRuntimeStatus} from '../../services/backend'
+import {isWebMode} from '../../services/web-runtime'
 
-import {updateChannel, checkUpdatesOnStartup, updateBusy, updateReady, updateMessage, setUpdateChannel, setStartupCheck, checkUpdates} from '../../services/updates'
+import {updateChannel, checkUpdatesOnStartup, updateBusy, updateReady, updateMessage, updateVisible, updatePresentation, setUpdateChannel, setStartupCheck, checkUpdates} from '../../services/updates'
 
 import appLogo from '../../assets/images/ding-logo.png'
 
 const props = withDefaults(defineProps<{active?: boolean}>(), {active: true})
 const autoRefresh = ref(false)
-
+const showInlineUpdate = computed(() => updateVisible.value && updatePresentation.value === 'about')
 
 const platform = ref('')
 const copied = ref(false)
@@ -138,7 +140,7 @@ onBeforeUnmount(() => {
       <p class="text-[13px] text-mist mt-1.5">{{ $t('版本信息与构建详情，反馈问题时请一并附上。') }}</p>
     </div>
 
-    <div class="neo px-5 py-4 space-y-4">
+    <div v-if="!isWebMode()" class="neo px-5 py-4 space-y-4">
       <h4 class="text-sm font-medium text-slate-200">{{ $t('应用更新') }}</h4>
       <div class="flex items-center justify-between gap-4 text-sm text-slate-300">
         <label for="update-channel">{{ $t('更新渠道') }}</label>
@@ -151,9 +153,10 @@ onBeforeUnmount(() => {
         <ToggleSwitch :model-value="checkUpdatesOnStartup" aria-labelledby="startup-update-label" @update:model-value="setStartupCheck" />
       </div>
       <div class="flex items-center gap-3">
-        <Button variant="ghost" size="sm" :disabled="updateBusy || updateReady" @click="checkUpdates(true)">{{ $t('检查更新') }}</Button>
-        <p class="text-xs text-slate-500" aria-live="polite">{{ updateMessage }}</p>
+        <Button variant="ghost" size="sm" :disabled="updateBusy || updateReady" @click="checkUpdates(true, 'about')">{{ $t('检查更新') }}</Button>
+        <p v-if="!showInlineUpdate" class="text-xs text-slate-500" aria-live="polite">{{ updateMessage }}</p>
       </div>
+      <UpdatePrompt v-if="showInlineUpdate" inline class="border-t border-[var(--border-subtle)] pt-4 text-[var(--foreground)]" data-ui="about-update-prompt" />
     </div>
     <div class="neo">
       <div class="flex items-center gap-3 px-5 py-4 border-b border-slate-800/60">
@@ -190,7 +193,7 @@ onBeforeUnmount(() => {
         </div>
         <ToggleSwitch v-model="autoRefresh" aria-labelledby="runtime-auto-refresh-label" />
       </div>
-      <p class="py-2 text-xs text-slate-500">{{ $t('主进程数据仅覆盖应用本体。WebView 子进程、GPU 和其他辅助进程单独计量，页面无法汇总。JS 堆仅在 WebView 提供指标时显示。') }}</p>
+      <p class="py-2 text-xs text-slate-500">{{ $t('此处仅显示主进程状态。应用资源总量、进程拆分和历史趋势请查看“设置 → 性能”；JS 堆仅在 WebView 提供指标时显示。') }}</p>
       <div
         v-for="row in runtimeRows"
         :key="row.label"

@@ -18,6 +18,8 @@ import {useTransfersStore} from '../stores/transfers'
 import {EventsOn} from '../services/desktop'
 import type {SFTPEntry, SessionTab, TransferRecord} from '../types'
 import {Button, Input} from './ui'
+import {isWebMode} from '../services/web-runtime'
+import {chooseBrowserFiles, downloadBrowserFile, uploadBrowserFile} from '../services/browser-files'
 
 const props = defineProps<{tab: SessionTab}>()
 const sessions = useSessionsStore()
@@ -120,6 +122,7 @@ const transfers = ref<TransferItem[]>([])
 const disposers: Array<() => void> = []
 const transferTimers = new Set<ReturnType<typeof setTimeout>>()
 let disposed = false
+let transferSequence = 0
 
 const path = computed({
   get: () => props.tab.sftpPath || '/',
@@ -461,7 +464,7 @@ function onTransfer(evt: {transferId?: string; direction: 'upload' | 'download';
 /** 新建一条进行中的传输项。 */
 function newTransferItem(direction: 'upload' | 'download', name: string): TransferItem {
   return {
-    key: `${direction}:${name}:${crypto.randomUUID()}`,
+    key: `${direction}:${name}:${transferSequence++}`,
     direction,
     name,
     transferred: 0,
@@ -546,6 +549,7 @@ async function runTransfer(
 
 async function upload() {
   if (!canWrite()) return
+  if (isWebMode()) return uploadWebFiles(await chooseBrowserFiles({multiple: true}))
   const files = await sshService.selectLocalFiles()
   if (!files.length) return
   for (const localPath of files) {
@@ -562,12 +566,27 @@ async function upload() {
 async function uploadFolder() {
   if (!canWrite()) return
   if (!props.tab.sessionId) return
+  if (isWebMode()) return uploadWebFiles(await chooseBrowserFiles({directory: true, multiple: true}))
   const localDir = await sshService.selectLocalFolder()
   if (!localDir) return
   const name = localDir.split(/[/\\]/).filter(Boolean).pop() || 'folder'
   await runTransfer('upload', name, {remotePath: joinPath(path.value, name), localPath: localDir}, () =>
     sshService.sftpUploadFolder(props.tab.sessionId, localDir, path.value),
   )
+}
+
+async function uploadWebFiles(files: File[]) {
+  if (!canWrite() || !props.tab.sessionId) return
+  for (const file of files) {
+    const name = file.webkitRelativePath || file.name
+    const remotePath = joinPath(path.value, name)
+    await runTransfer('upload', file.name, {remotePath, localPath: file.name}, () => uploadBrowserFile(props.tab.sessionId, remotePath, file))
+  }
+}
+
+function onBrowserDrop(event: DragEvent) {
+  dragOver.value = false
+  if (isWebMode() && event.dataTransfer?.files.length) void uploadWebFiles(Array.from(event.dataTransfer.files))
 }
 
 // 拖拽上传：Wails 文件拖放事件拿到本地路径数组，逐个上传到当前目录。
@@ -601,6 +620,7 @@ async function uploadPaths(localPaths: string[]) {
 }
 
 async function download(entry: SFTPEntry) {
+  if (isWebMode()) { downloadBrowserFile(props.tab.sessionId, entry.path); return }
   const localPath = await sshService.selectSavePath(entry.name)
   if (!localPath) return
   await runTransfer('download', entry.name, {remotePath: entry.path, localPath}, () =>
@@ -611,6 +631,7 @@ async function download(entry: SFTPEntry) {
 // 下载文件夹：选择本地保存位置后，远端文件夹整体递归下载到该目录下
 // （后端保留文件夹名：所选目录/<远端文件夹名>/...），整条传输显示一个聚合进度。
 async function downloadFolder(entry: SFTPEntry) {
+  if (isWebMode()) { error.value = translate('浏览器模式暂不支持下载整个文件夹，请选择文件下载。'); return }
   const localDir = await sshService.selectSaveFolder()
   if (!localDir) return
   await runTransfer('download', entry.name, {remotePath: entry.path, localPath: localDir}, () =>
@@ -798,7 +819,7 @@ onBeforeUnmount(() => {
       @dragenter.prevent="dragOver = true"
       @dragover.prevent="dragOver = true"
       @dragleave.prevent="dragOver = false"
-      @drop.prevent="dragOver = false"
+      @drop.prevent="onBrowserDrop"
     >
       <div :class="dragOver ? 'grid' : 'hidden group-[.file-drop-target-active]:grid'" class="absolute inset-2 rounded-[10px] border-2 border-dashed border-[var(--primary-hover)] bg-[var(--primary-glow-soft)] place-items-center pointer-events-none z-10">
         <p class="text-xs text-[var(--primary-hover)]">{{ $t('松开以上传到当前目录') }}</p>

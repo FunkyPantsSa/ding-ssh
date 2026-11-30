@@ -1,4 +1,6 @@
-import {WriteLocalFileBase64, ReadLocalFileBase64} from '../../bindings/ding-ssh/internal/apphost/app'
+import {WriteLocalFileBase64, ReadLocalFileBase64} from './backend'
+import {isWebMode} from './web-runtime'
+import {chooseBrowserFiles, saveBrowserResponse} from './browser-files'
 import {errorText} from '../i18n'
 import {t} from '../i18n'
 // Zmodem (rz/sz) 会话接管：基于 zmodem.js Sentry。
@@ -58,6 +60,7 @@ export async function attachZmodem(opts: {
   term: Terminal
   sessionId: string
   writeOutput?: (bytes: Uint8Array) => void
+  writeInput?: (bytes: Uint8Array) => void
   onProgress?: (p: ZmodemProgress) => void
   onStatus?: (msg: string) => void
   /** active 变化时回调，用于挂起/恢复键盘 */
@@ -116,6 +119,7 @@ export async function attachZmodem(opts: {
 
   const writeSSH = (octets: number[] | Uint8Array) => {
     if (!opts.sessionId || disposed) return
+    if (opts.writeInput) {opts.writeInput(octets instanceof Uint8Array ? octets : new Uint8Array(octets)); return}
     void sshService.write(opts.sessionId, bytesToBase64(octets)).catch(() => {})
   }
 
@@ -137,7 +141,7 @@ export async function attachZmodem(opts: {
           const details = offer.get_details?.() ?? {}
           const name = String(details.name || 'download.bin')
           const total = Number(details.size || 0)
-          const savePath = await sshService.selectSavePath(name)
+          const savePath = isWebMode() ? name : await sshService.selectSavePath(name)
           // 对话框关闭后立刻抢回焦点（即使后续还在收尾握手）
           refocusTerminal()
 
@@ -171,7 +175,8 @@ export async function attachZmodem(opts: {
 
           const payloads = await offer.accept()
           const merged = mergePayloads(Array.isArray(payloads) ? payloads : [])
-          await WriteLocalFileBase64(savePath, bytesToBase64(merged))
+          if (isWebMode()) await saveBrowserResponse(new Response(new Blob([merged as BlobPart])), name)
+          else await WriteLocalFileBase64(savePath, bytesToBase64(merged))
           opts.onProgress?.({
             name,
             direction: 'download',
@@ -244,7 +249,8 @@ export async function attachZmodem(opts: {
     bindSessionEnd(session, t("Zmodem 发送完成"))
 
     try {
-      const path = await sshService.selectLocalFile()
+      const browserFile = isWebMode() ? (await chooseBrowserFiles())[0] : undefined
+      const path = isWebMode() ? browserFile?.name : await sshService.selectLocalFile()
       refocusTerminal()
       if (!path) {
         try {
@@ -260,8 +266,7 @@ export async function attachZmodem(opts: {
         finish(session, t("已取消 Zmodem 发送"))
         return
       }
-      const b64 = await ReadLocalFileBase64(path)
-      const bytes = base64ToBytes(b64)
+      const bytes = browserFile ? new Uint8Array(await browserFile.arrayBuffer()) : base64ToBytes(await ReadLocalFileBase64(path))
       const name = path.split(/[/\\]/).pop() || 'upload.bin'
       const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
       const file = new File([ab], name)

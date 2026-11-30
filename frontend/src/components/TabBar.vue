@@ -5,7 +5,8 @@ import {t} from '../i18n'
 
 import {copyText as ClipboardSetText} from '../utils/clipboard'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
-import {OpenTerminalWindow, OpenSFTPWindow} from '../../bindings/ding-ssh/internal/apphost/app'
+import {OpenTerminalWindow, OpenSFTPWindow} from '../services/backend'
+import {isWebMode} from '../services/web-runtime'
 import Icon from './Icon.vue'
 import SessionTabLabel from './SessionTabLabel.vue'
 import {useSessionsStore} from '../stores/sessions'
@@ -535,11 +536,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="divider-h my-1"></div>
-      <button v-if="tabMenuTab?.sessionId" class="!flex items-center gap-1.5" @click="openDetachedTerminal(tabMenuTab)">
+      <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" @click="openDetachedTerminal(tabMenuTab)">
         <Icon name="terminal" :size="13" />
         {{ $t('独立窗口终端') }}
       </button>
-      <button v-if="tabMenuTab?.sessionId && tabMenuTab?.kind !== 'local'" class="!flex items-center gap-1.5" @click="openDetachedSFTP(tabMenuTab)">
+      <button v-if="!isWebMode() && tabMenuTab?.sessionId && tabMenuTab?.kind !== 'local'" class="!flex items-center gap-1.5" @click="openDetachedSFTP(tabMenuTab)">
         <Icon name="folder" :size="13" />
         {{ $t('独立窗口 SFTP') }}
       </button>

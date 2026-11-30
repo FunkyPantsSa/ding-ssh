@@ -1,6 +1,7 @@
 import {t} from '../i18n'
 import {ref} from 'vue'
 import {DEFAULT_NON_CJK_RANGE} from './font-catalog'
+import {sha256Hex} from '../utils/sha256'
 
 export const customFontSizes = ref<Record<string, number>>({})
 export const customFontChinese = ref<Record<string, boolean>>({})
@@ -44,8 +45,7 @@ export async function importCustomFont(file: File) {
   if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) throw new Error(t("不是字体文件，请选择 TTF、OTF、WOFF 或 WOFF2 字体。"))
   validateFontHeader(await file.slice(0, 12).arrayBuffer())
   const data = await file.arrayBuffer()
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  const id = Array.from(new Uint8Array(digest)).map(v => v.toString(16).padStart(2, '0')).join('')
+  const id = await sha256Hex(data)
   const name = `${PREFIX}${file.name.replace(/[^\p{L}\p{N} ._-]/gu, '')}-${id.slice(0, 12)}`
   // Validate before persisting or exposing the font in the selector.
   try { await new FontFace(name, data).load() }

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import {PreviewSSHConfig, SelectSSHConfig, ImportSSHConfig} from '../../bindings/ding-ssh/internal/apphost/app'
+import {PreviewSSHConfig, SelectSSHConfig, ImportSSHConfig} from '../services/backend'
+import {PreviewSSHConfigContent, ImportSSHConfigContent} from '../services/backend'
+import {isWebMode} from '../services/web-runtime'
+import {chooseBrowserFiles} from '../services/browser-files'
 import {errorText} from '../i18n'
 
 import {t as $t} from '../i18n'
@@ -16,6 +19,7 @@ interface Entry {alias: string; node: ServerNode; jumps: string[]; warnings: str
 const entries = ref<Entry[]>([])
 const choices = ref<Record<string, string>>({})
 const path = ref('')
+const uploadedContent = ref('')
 const error = ref('')
 const busy = ref(false)
 function conflict(entry: Entry) { return servers.servers.find(s => s.name === entry.node.name || s.importAlias === entry.alias && s.importSource === entry.node.importSource) }
@@ -28,14 +32,17 @@ function diff(entry: Entry) {
 }
 async function preview() {
  busy.value = true; error.value = ''
- try { entries.value = await PreviewSSHConfig(path.value); choices.value = Object.fromEntries(entries.value.map(e => [e.alias, e.warnings.length || conflict(e) ? 'skip' : 'copy'])) }
+ try { entries.value = isWebMode() ? uploadedContent.value ? await PreviewSSHConfigContent(uploadedContent.value) : [] : await PreviewSSHConfig(path.value); choices.value = Object.fromEntries(entries.value.map(e => [e.alias, e.warnings.length || conflict(e) ? 'skip' : 'copy'])) }
  catch (e) { error.value = errorText(e); entries.value = [] }
  finally { busy.value = false }
 }
-async function choose() { try { const selected = await SelectSSHConfig(); if (selected) { path.value = selected; await preview() } } catch (e) { error.value = errorText(e) } }
+async function choose() { try {
+ if (isWebMode()) { const [file] = await chooseBrowserFiles(); if (file) {path.value = file.name; uploadedContent.value = await file.text(); await preview()} }
+ else {const selected = await SelectSSHConfig(); if (selected) { path.value = selected; await preview() }}
+} catch (e) { error.value = errorText(e) } }
 async function save() {
  busy.value = true
- try { await ImportSSHConfig(path.value, entries.value.map(e => ({alias: e.alias, strategy: choices.value[e.alias]}))); await servers.load(); show.value = false }
+ try { const selection = entries.value.map(e => ({alias: e.alias, strategy: choices.value[e.alias]})); if (isWebMode()) await ImportSSHConfigContent(uploadedContent.value, selection); else await ImportSSHConfig(path.value, selection); await servers.load(); show.value = false }
  catch (e) { error.value = errorText(e) }
  finally { busy.value = false }
 }
@@ -45,7 +52,7 @@ watch(show, value => { if (value) preview() })
  <Dialog v-model="show" :title="$t('导入 SSH Config')">
   <div class="space-y-4">
    <p class="text-xs text-mist">{{ $t('生成配置快照，不修改源文件。带有不支持配置项的主机需要人工检查，不能直接导入。跳板依赖请一并选中。') }}</p>
-   <div class="flex flex-wrap items-center gap-2"><Input class="flex-1 basis-48" v-model="path" :placeholder="$t('留空使用 ~/.ssh/config')" /><Button size="sm" @click="choose">{{ $t('选择文件') }}</Button><Button size="sm" :disabled="busy" @click="preview">{{ $t('预览') }}</Button></div>
+   <div class="flex flex-wrap items-center gap-2"><Input class="flex-1 basis-48" v-model="path" :readonly="isWebMode()" :placeholder="isWebMode() ? $t('选择浏览器中的 SSH Config 文件') : $t('留空使用 ~/.ssh/config')" /><Button size="sm" @click="choose">{{ $t('选择文件') }}</Button><Button size="sm" :disabled="busy" @click="preview">{{ $t('预览') }}</Button></div>
    <p v-if="error" role="alert" class="text-sm text-rose-400">{{ error }}</p>
    <div v-for="entry in entries" :key="entry.alias" class="border-t border-slate-700/40 pt-3 space-y-2">
     <p class="text-sm font-medium">{{ entry.alias }} · {{ entry.node.host }}:{{ entry.node.port }} · {{ entry.node.user }}</p>

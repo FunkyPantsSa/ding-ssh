@@ -3,6 +3,7 @@ import {t as $t} from '../i18n'
 
 import Icon from '@/components/Icon.vue'
 import {Button} from '@/components/ui'
+import {isWebMode, logoutWeb} from '../services/web-runtime'
 import type {SessionTab} from '@/types'
 
 defineProps<{
@@ -79,6 +80,7 @@ const emit = defineEmits<{
 
     <!-- 右侧上下文操作胶囊 -->
     <div class="flex items-center gap-1.5 shrink-0">
+      <Button v-if="isWebMode()" variant="ghost" size="sm" @click="logoutWeb">{{ $t('退出登录') }}</Button>
       <button
         v-if="workspace"
         class="topbar-chip-btn"

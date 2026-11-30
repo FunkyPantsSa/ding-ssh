@@ -2,6 +2,7 @@
 import {t as $t} from '../i18n'
 
 import {t} from '../i18n'
+import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime'
 
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import Icon from '@/components/Icon.vue'
@@ -119,13 +120,14 @@ function onBrandClick() {
             <span v-if="onlineCount" class="nav-count">{{ onlineCount }}</span>
           </button>
           <button
+            v-if="serverTerminalEnabled()"
             class="nav-item"
             data-ui="nav-item-local"
-            :title="$t('本地终端')"
+            :title="$t(localTerminalLabel())"
             @click="ui.showWorkspace(); sessions.openLocalTab()"
           >
             <Icon name="monitor" :size="15" extra-class="nav-ico" />
-            <span class="nav-text">{{ $t('本地终端') }}</span>
+            <span class="nav-text">{{ $t(localTerminalLabel()) }}</span>
           </button>
           <button
             class="nav-item"

@@ -1,5 +1,7 @@
 <script lang="ts" setup>
-import {GetAgentIdentities} from '../../bindings/ding-ssh/internal/apphost/app'
+import {GetAgentIdentities} from '../services/backend'
+import {isWebMode} from '../services/web-runtime'
+import {chooseBrowserFiles} from '../services/browser-files'
 import {errorText} from '../i18n'
 
 import {t as $t} from '../i18n'
@@ -184,6 +186,11 @@ watch(
 
 async function pickKeyFile() {
   try {
+    if (isWebMode()) {
+      const [file] = await chooseBrowserFiles()
+      if (file) { form.keyContent = await file.text(); form.keyPath = ''; keySource.value = 'content'; clearCredentialRef() }
+      return
+    }
     const path = await sshService.selectKeyFile()
     if (path) form.keyPath = path
   } catch (e) {
@@ -472,12 +479,12 @@ onMounted(() => {
         <div class="seg mt-1">
           <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">{{ $t('密码') }}</button>
           <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="form.authType = 'privateKey'">{{ $t('私钥') }}</button>
-          <button type="button" :class="form.authType === 'agent' ? 'active' : ''" @click="form.authType = 'agent'">SSH Agent</button>
-          <button type="button" :class="form.authType === 'auto' ? 'active' : ''" @click="form.authType = 'auto'">{{ $t('自动选择') }}</button>
+          <button v-if="!isWebMode()" type="button" :class="form.authType === 'agent' ? 'active' : ''" @click="form.authType = 'agent'">SSH Agent</button>
+          <button v-if="!isWebMode()" type="button" :class="form.authType === 'auto' ? 'active' : ''" @click="form.authType = 'auto'">{{ $t('自动选择') }}</button>
         </div>
       </div>
 
-      <div v-if="form.authType === 'agent' || form.authType === 'auto'" class="space-y-3">
+      <div v-if="!isWebMode() && (form.authType === 'agent' || form.authType === 'auto')" class="space-y-3">
         <Field :label="$t('Agent 地址（留空使用系统默认）')"><Input v-model="form.identityAgent" placeholder="SSH_AUTH_SOCK / Windows OpenSSH Agent" /></Field>
         <Field :label="$t('身份文件（每行一个路径）')"><Textarea :model-value="(form.identityFiles ?? []).join('\n')" @update:model-value="value => form.identityFiles = String(value).split('\n').filter(Boolean)" /></Field>
         <Button size="sm" @click="inspectAgent">{{ $t('查看 Agent 公钥') }}</Button>
@@ -511,7 +518,7 @@ onMounted(() => {
             <p class="text-xs text-mist mt-2">{{ $t('本机 →') }} {{ (form.jumpServerIds ?? []).map(id => servers.servers.find(s => s.id === id)?.name ?? t('请选择')).concat(form.name || t('目标服务器')).join(' → ') }}</p>
           </Field>
           <Field :label="$t('主机密钥别名（可选）')"><Input v-model="form.hostKeyAlias" /></Field>
-          <Field :label="$t('额外 known_hosts 文件（每行一个，只读）')"><Textarea :model-value="(form.knownHostsSources ?? []).join('\n')" @update:model-value="value => form.knownHostsSources = String(value).split('\n').filter(Boolean)" /></Field>
+          <Field v-if="!isWebMode()" :label="$t('额外 known_hosts 文件（每行一个，只读）')"><Textarea :model-value="(form.knownHostsSources ?? []).join('\n')" @update:model-value="value => form.knownHostsSources = String(value).split('\n').filter(Boolean)" /></Field>
         </div>
       </div>
 

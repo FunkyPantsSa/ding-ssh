@@ -1,5 +1,6 @@
 import {confirmTabs, needsTabConfirmation} from '../services/closeConfirmation'
 import {t} from '../i18n'
+import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime'
 import {defineStore} from 'pinia'
 import type {PaneDirection, PaneNode, ServerNode, SessionTab, SplitDirection} from '../types'
 
@@ -141,7 +142,8 @@ export const useSessionsStore = defineStore('sessions', {
       return tab
     },
     openLocalTab(shellLabel = ''): SessionTab {
-      shellLabel = shellLabel.trim() || t('本地终端')
+      if (!serverTerminalEnabled()) throw new Error(t('服务端终端未启用'))
+      shellLabel = shellLabel.trim() || t(localTerminalLabel())
       const node: ServerNode = {
         id: '__local__',
         name: shellLabel,
@@ -175,7 +177,7 @@ export const useSessionsStore = defineStore('sessions', {
       if (!tab) return
       tab.sessionId = sessionId
       if (tab.kind === 'local') {
-        tab.serverName = serverName?.trim() || t('本地终端')
+        tab.serverName = serverName?.trim() || t(localTerminalLabel())
         tab.node.name = tab.serverName
       }
     },

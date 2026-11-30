@@ -43,6 +43,12 @@ html, body, #app {
   background: transparent !important;
 }
 html { background: transparent !important; }
+/* Solid mode also closes transparent gaps and rounded corners in the WebView. */
+html[data-material="solid"],
+html[data-material="solid"] body,
+html[data-material="solid"] #app {
+  background: var(--app-bg) !important;
+}
 body {
   font-family: var(--font-sans);
   background: transparent !important;
@@ -229,8 +235,6 @@ body.col-resizing * { cursor: col-resize !important; }
   display: flex;
   flex-direction: column;
   min-height: 0;
-  backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(140%);
   border-radius: 10px !important;
   overflow: hidden;
   z-index: 60;
@@ -239,15 +243,11 @@ html[data-tone="dark"] .nav,
 html:not([data-tone="light"]) .nav {
   background: var(--sidebar-primary-gradient, var(--sidebar-primary-bg, rgba(22, 24, 29, 0.75)));
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(140%);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.20) !important;
 }
 html[data-tone="light"] .nav {
   background: var(--sidebar-primary-gradient, var(--sidebar-primary-bg, rgba(255, 255, 255, 0.72)));
   border: 1px solid rgba(0, 0, 0, 0.07) !important;
-  backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 24px)) saturate(160%);
   box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.05) !important;
 }
 html[data-glass="on"][data-tone="light"] .nav {
@@ -513,7 +513,7 @@ html[data-tone="light"] .topbar {
 .searchbtn:hover {
   color: var(--foreground);
   background: var(--interactive-active-bg);
-  border-color: var(--glass-border);
+  border: var(--glass-border);
 }
 .searchbtn .grow { flex: 1; text-align: left; }
 
@@ -536,7 +536,7 @@ html[data-tone="light"] .topbar {
 .topbar-chip-btn:hover {
   background: var(--interactive-active-bg, rgba(255, 255, 255, 0.08));
   color: var(--text-primary);
-  border-color: var(--glass-border);
+  border: var(--glass-border);
 }
 .topbar-chip-btn.active {
   background: var(--arc-active-tab-gradient, var(--interactive-active-bg));
@@ -1087,7 +1087,7 @@ html[data-tone="light"] .topbar-chip-btn.active {
 .tab:hover {
   color: var(--foreground);
   background: var(--interactive-hover-bg);
-  border-color: var(--glass-border);
+  border: var(--glass-border);
 }
 .tab.active {
   color: var(--foreground);
@@ -1131,8 +1131,6 @@ html[data-tone="light"] .topbar-chip-btn.active {
   flex-direction: column;
   min-height: 0;
   background: var(--surface-bg);
-  backdrop-filter: blur(var(--glass-shell-blur, 0px)) saturate(120%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 0px)) saturate(120%);
   box-shadow: inset 1px 0 0 var(--border-subtle);
   flex-shrink: 0;
   /* 宽度可拖动（最窄 260px）：兜底裁剪，避免内部不换行的工具条把内容溢出到终端上。
@@ -1475,8 +1473,8 @@ html[data-tone="light"] .topbar-chip-btn.active {
   border-radius: var(--radius-card, 16px);
   border: 1px solid color-mix(in srgb, var(--accent-border) 32%, var(--border-default));
   background: var(--surface-overlay-bg);
-  backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
+  backdrop-filter: var(--glass-overlay-filter, none);
+  -webkit-backdrop-filter: var(--glass-overlay-filter, none);
   box-shadow: var(--shadow-floating);
   /* 面板内部重绘不外溢：开合位移时模糊阴影与列表内容不会牵连整屏 */
   contain: paint;
@@ -1643,14 +1641,8 @@ html[data-tone="light"] ::-webkit-scrollbar-thumb:hover {
 .server-list-panel{background:var(--surface-bg)}
 .panel,.neo,.neo-flat{background:var(--surface-bg)}
 
-html[data-glass="on"] :is(.nav, .app-layout-content){
-  backdrop-filter: blur(var(--glass-shell-blur, 24px));
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 24px));
-}
 html[data-glass="on"] :is(.home-panel, .server-sidebar, .server-list-panel, .neo, .set-block, .page-card, .theme-editor, .theme-preview, .font-editor, .font-preview){
   background: var(--surface-bg);
-  backdrop-filter: blur(var(--glass-overlay-blur, 20px));
-  -webkit-backdrop-filter: blur(var(--glass-overlay-blur, 20px));
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card, 14px);
   box-shadow: var(--shadow-sm);
@@ -1663,8 +1655,6 @@ html[data-glass="on"] :is(.theme-editor, .theme-preview, .font-editor, .font-pre
 }
 html[data-glass="on"] .tool{
   background: var(--surface-bg);
-  backdrop-filter: blur(var(--glass-overlay-blur, 20px));
-  -webkit-backdrop-filter: blur(var(--glass-overlay-blur, 20px));
   border-radius: var(--radius-layout);
 }
 .app-layout-content {
@@ -1683,16 +1673,12 @@ html:not([data-tone="light"]) .app-layout-content {
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   border-radius: 10px !important;
   background: transparent;
-  backdrop-filter: blur(var(--glass-shell-blur, 16px)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 16px)) saturate(140%);
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.35) !important;
 }
 html[data-tone="light"] .app-layout-content {
   background: transparent;
   border: 1px solid rgba(0, 0, 0, 0.07) !important;
   border-radius: 10px !important;
-  backdrop-filter: blur(var(--glass-shell-blur, 20px)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 20px)) saturate(150%);
   box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.06), 0 2px 8px -2px rgba(0, 0, 0, 0.04) !important;
 }
 html[data-glass="on"][data-tone="dark"] .app-layout-content,
@@ -1738,16 +1724,11 @@ html[data-tone="light"] .status-bar {
    and themed border tokens across solid, soft, and clear materials in both tones. */
 :root body :is(.menu-pop,.qconn,.modal,.ui-dialog,.overlay-backdrop > .neo,.toast-item,.config-popover,.update-panel,.completion-panel){
   background: var(--surface-overlay-bg);
-  backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
+  backdrop-filter: var(--glass-overlay-filter, none);
+  -webkit-backdrop-filter: var(--glass-overlay-filter, none);
   border: 1px solid color-mix(in srgb, var(--accent-border) 32%, var(--border-default));
   border-radius: var(--radius-card, 16px);
   box-shadow: var(--shadow-floating);
-}
-/* Update panel ensures real Gaussian blur even if glass blur is low, falling back to opaque in solid mode */
-:root body .update-panel{
-  backdrop-filter: blur(max(var(--glass-overlay-blur, 28px), 24px)) saturate(160%);
-  -webkit-backdrop-filter: blur(max(var(--glass-overlay-blur, 28px), 24px)) saturate(160%);
 }
 /* Config popover: same themed overlay material with a slightly stronger accent edge. */
 :root body .config-popover.config-popover{

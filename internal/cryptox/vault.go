@@ -64,7 +64,7 @@ func OpenVault(configDir string) (*Vault, error) {
 		logx.Errorf("[cryptox] 创建保险库目录失败: dir=%q err=%v", configDir, err)
 		return nil, err
 	}
-	v := &Vault{dir: configDir, isolated: appdir.IsDevOverride()}
+	v := &Vault{dir: configDir, isolated: appdir.IsDevOverride() || appdir.IsServer()}
 	if err := v.loadMeta(); err != nil {
 		logx.Errorf("[cryptox] 读取保险库元数据失败: dir=%q err=%v", configDir, err)
 		return nil, err

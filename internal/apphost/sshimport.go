@@ -78,6 +78,10 @@ func (a *App) ImportSSHConfig(path string, choices []SSHImportChoice) (int, erro
 		logx.Debugf("[apphost] 导入 SSH 配置中止（解析源文件失败）: path=%q err=%v", path, err)
 		return 0, err
 	}
+	return a.importSSHConfigPreviews(path, choices, preview, start)
+}
+
+func (a *App) importSSHConfigPreviews(path string, choices []SSHImportChoice, preview []sshconfig.Preview, start time.Time) (int, error) {
 	existing, err := a.store.List()
 	if err != nil {
 		logx.Errorf("[apphost] 导入 SSH 配置失败（读取现有服务器）: path=%q err=%v", path, err)

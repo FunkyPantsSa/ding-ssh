@@ -1,4 +1,5 @@
 import {t} from './i18n'
+import {localTerminalLabel, serverTerminalEnabled} from './services/web-runtime'
 // 命令面板的**唯一定义**（M9 抽取）。
 //
 // 背景：命令面板的定义原先在 App.vue 的组件内部（cmdItems）与 debug/bridge.ts 里各维护一份，
@@ -123,7 +124,7 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
       },
     },
     {
-      id: 'local', get title() { return t("打开本地终端") }, get section() { return t("工作区") }, ...commandEffect('local'),
+      id: 'local', get title() { return t(localTerminalLabel() === '服务端终端' ? '打开服务端终端' : '打开本地终端') }, get section() { return t("工作区") }, ...commandEffect('local'),
       run: () => {
         ui.showWorkspace()
         sessions.openLocalTab()
@@ -131,6 +132,7 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
       },
     },
   ]
+  if (!serverTerminalEnabled()) items.splice(items.findIndex(item => item.id === 'local'), 1)
   if (sessions.sftpVisible) {
     items.push({
       id: 'hide-tool', get title() { return t("收起侧栏工具") }, get section() { return t("工作区") }, ...commandEffect('hide-tool'),

@@ -52,7 +52,7 @@ import {
   ConnectLocal,
   GetPlatform,
   GetLocalShellOptions,
-} from '../../bindings/ding-ssh/internal/apphost/app'
+} from './backend'
 import {EventsOn} from './desktop'
 import type {
   ConnectResult,

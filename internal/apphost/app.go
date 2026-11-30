@@ -25,6 +25,7 @@ import (
 	"ding-ssh/internal/localterm"
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/resourcemonitor"
 	"ding-ssh/internal/sshx"
 	"ding-ssh/internal/store"
 
@@ -35,6 +36,7 @@ import (
 
 // App 是 Wails 绑定到前端的应用对象。
 type App struct {
+	web           *webRuntime
 	desktop       *application.App
 	window        *application.WebviewWindow
 	tray          *application.SystemTray
@@ -80,6 +82,14 @@ type App struct {
 	startedAt int64
 	// dataDir 数据目录（SQLite / 设置所在目录，用于 app.health 展示）。
 	dataDir string
+
+	// resourceMonitor is shared by all native windows. It is intentionally
+	// independent from the debug service so the performance page works in
+	// normal daily use as well.
+	resourceMonitor       *resourcemonitor.Monitor
+	performanceMu         sync.Mutex
+	performanceEnabled    bool
+	performanceBackground bool
 }
 
 // 高频路径限流器（apphost 内的绑定方法）：
@@ -119,7 +129,14 @@ func (a *App) startup(ctx context.Context) {
 	notify := func(eventName string, payload interface{}) {
 		// 事件推送是高频路径：只采样记录事件名，不记录 payload 内容。
 		logx.DebugSampled(eventPushLog, "[apphost] 推送事件: event=%s", eventName)
-		a.emit(eventName, payload)
+		if a.web == nil || !strings.HasPrefix(eventName, "ssh:output:") {
+			a.emit(eventName, payload)
+		}
+		if a.web != nil && strings.HasPrefix(eventName, "ssh:status:") {
+			if status, ok := payload.(models.StatusEvent); ok {
+				a.web.updateStatus(status.SessionID, status.Status)
+			}
+		}
 		// 调试模式：同一份事件同时投递给 SSE 订阅者（GET /v1/stream）
 		if a.debug != nil && a.debug.hub != nil {
 			a.debug.hub.PublishRaw(eventName, payload)
@@ -200,6 +217,7 @@ func (a *App) startup(ctx context.Context) {
 		logx.Errorf("[apphost] 读取设置失败: err=%v", err)
 	}
 	a.applyLogSettings(settings)
+	a.syncNativeAppearance(settings.Appearance)
 	a.syncSystemTray(settings.TrayIconEnabled)
 	a.configureDebugAudit(settings.Debug)
 	logx.Debugf("[apphost] 设置已加载并应用日志开关: elapsed=%s", time.Since(start))
@@ -274,6 +292,7 @@ func (a *App) initJSONStores() {
 		logx.Errorf("[apphost] 读取设置失败: err=%v", err)
 	}
 	a.applyLogSettings(settings)
+	a.syncNativeAppearance(settings.Appearance)
 	a.logStartupSelfCheck(settings)
 	logx.Infof("[apphost] 应用启动（JSON 兜底）: consoleLog=%v", settings.LogEnabled)
 
@@ -305,7 +324,17 @@ func (a *App) shutdown() {
 	defer func() {
 		logx.Infof("[apphost] 应用退出清理完成: elapsed=%s", time.Since(start))
 	}()
-	defer a.installPendingUpdate()
+	a.performanceMu.Lock()
+	performanceMonitor := a.resourceMonitor
+	a.performanceMu.Unlock()
+	if performanceMonitor != nil {
+		performanceMonitor.Stop()
+	}
+	if a.web == nil {
+		defer a.installPendingUpdate()
+	} else {
+		a.web.close()
+	}
 	a.stopDebug()
 	if a.local != nil {
 		a.local.CloseAll()
@@ -514,7 +543,7 @@ func (a *App) GetSettings() models.Settings {
 	}
 	logx.Debugf("[apphost] 读取设置: consoleLog=%v fileLog=%v level=%s debugEnabled=%v",
 		settings.LogEnabled, settings.LogToFile, settings.LogLevel, settings.Debug.Enabled)
-	syncNativeAppearance(settings.Appearance.BaseTone)
+	a.syncNativeAppearance(settings.Appearance)
 	return settings
 }
 
@@ -581,7 +610,7 @@ func (a *App) SaveSettings(settings models.Settings) error {
 	if !reflect.DeepEqual(previous.Debug, settings.Debug) && a.audits != nil {
 		a.audits.Append(debugsrv.AuditRecord{Source: "ui", Tool: "authorization.settings", ClientID: "local-owner", OK: true})
 	}
-	syncNativeAppearance(settings.Appearance.BaseTone)
+	a.syncNativeAppearance(settings.Appearance)
 	a.syncSystemTray(settings.TrayIconEnabled)
 	// 日志四项开关（控制台 / 文件 / 级别 / 调用日志）立即生效
 	a.applyLogSettings(settings)
@@ -1583,19 +1612,20 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 		BackgroundColour: application.NewRGB(15, 23, 42),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
-			Backdrop: application.MacBackdropTranslucent,
+			Backdrop: application.MacBackdropTransparent,
 		},
 		Windows: application.WindowsWindow{
-			BackdropType: application.Acrylic,
+			BackdropType: application.None,
 		},
 	}
 	if a.desktop.Screen != nil {
 		opts.Screen = a.desktop.Screen.GetPrimary()
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		opts.BackgroundType = application.BackgroundTypeTranslucent
+		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	win := a.desktop.Window.NewWithOptions(opts)
+	a.setupNativeAppearance(win)
 	win.Show()
 	win.Focus()
 	return nil
@@ -1629,19 +1659,20 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 		BackgroundColour: application.NewRGB(15, 23, 42),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
-			Backdrop: application.MacBackdropTranslucent,
+			Backdrop: application.MacBackdropTransparent,
 		},
 		Windows: application.WindowsWindow{
-			BackdropType: application.Acrylic,
+			BackdropType: application.None,
 		},
 	}
 	if a.desktop.Screen != nil {
 		opts.Screen = a.desktop.Screen.GetPrimary()
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		opts.BackgroundType = application.BackgroundTypeTranslucent
+		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	win := a.desktop.Window.NewWithOptions(opts)
+	a.setupNativeAppearance(win)
 	win.Show()
 	win.Focus()
 	return nil
@@ -2039,7 +2070,6 @@ func (a *App) ExportConfig(passphrase string) (string, error) {
 
 // ImportConfig 从用户选择的 .dingpack 导入配置；overwrite=true 时同 ID 覆盖。
 func (a *App) ImportConfig(passphrase string, overwrite bool) (models.ImportConfigResult, error) {
-	start := time.Now()
 	var empty models.ImportConfigResult
 	logx.Debugf("[apphost] 导入配置包开始: overwrite=%v", overwrite)
 	if err := a.ensureUnlocked(); err != nil {
@@ -2064,54 +2094,5 @@ func (a *App) ImportConfig(passphrase string, overwrite bool) (models.ImportConf
 		logx.Errorf("[apphost] 导入配置包失败（读取或解密）: path=%q err=%v", path, err)
 		return empty, err
 	}
-	existingServers, _ := a.store.List()
-	existIDs := map[string]bool{}
-	for _, s := range existingServers {
-		existIDs[s.ID] = true
-	}
-	result := models.ImportConfigResult{}
-	for _, s := range payload.Servers {
-		if s.ID == "" {
-			s.ID = uuid.NewString()
-		}
-		if existIDs[s.ID] && !overwrite {
-			continue
-		}
-		if err := a.store.Save(s); err != nil {
-			logx.Errorf("[apphost] 导入配置包失败（写入服务器）: id=%s err=%v", s.ID, err)
-			return result, err
-		}
-		result.Servers++
-	}
-	existingCreds, _ := a.credentials.List()
-	existCred := map[string]bool{}
-	for _, c := range existingCreds {
-		existCred[c.ID] = true
-	}
-	for _, c := range payload.Credentials {
-		if c.ID == "" {
-			c.ID = uuid.NewString()
-		}
-		if existCred[c.ID] && !overwrite {
-			continue
-		}
-		if err := a.credentials.Save(c); err != nil {
-			logx.Errorf("[apphost] 导入配置包失败（写入凭证）: id=%s err=%v", c.ID, err)
-			return result, err
-		}
-		result.Credentials++
-	}
-	for _, g := range payload.Groups {
-		if g == "" {
-			continue
-		}
-		if err := a.groups.Add(g); err != nil {
-			// 保持既有行为：分组导入失败不影响整体导入结果，只留痕。
-			logx.Warnf("[apphost] 导入配置包时新增分组失败，已跳过: name=%q err=%v", g, err)
-		}
-		result.Groups++
-	}
-	logx.Infof("[apphost] 导入配置包完成: path=%q servers=%d credentials=%d groups=%d elapsed=%s",
-		path, result.Servers, result.Credentials, result.Groups, time.Since(start))
-	return result, nil
+	return a.importDingpack(payload, overwrite)
 }

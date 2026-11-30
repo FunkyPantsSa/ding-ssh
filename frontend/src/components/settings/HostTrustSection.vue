@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {GetHostTrust, DeleteHostTrust} from '../../../bindings/ding-ssh/internal/apphost/app'
+import {GetHostTrust, DeleteHostTrust} from '../../services/backend'
 import {errorText} from '../../i18n'
 
 import {t as $t} from '../../i18n'

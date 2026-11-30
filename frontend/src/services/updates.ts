@@ -1,6 +1,6 @@
 import {computed, ref} from 'vue'
 import {errorText} from '../i18n'
-import {GetUpdateChannel, CheckUpdate, DownloadUpdate, InstallUpdateNow} from '../../bindings/ding-ssh/internal/apphost/app'
+import {GetUpdateChannel, CheckUpdate, DownloadUpdate, InstallUpdateNow} from './backend'
 import {EventsOn} from './desktop'
 
 function readPreference(key: string): string | null {
@@ -19,6 +19,7 @@ const updateMessageSource = ref('')
 export const updateMessage = computed(() => errorText(updateMessageSource.value))
 export const updateProgress = ref('')
 export const updateVisible = ref(false)
+export const updatePresentation = ref<'floating' | 'about'>('floating')
 let dismissedCommit = ''
 
 export function setUpdateChannel(channel: string) {
@@ -37,9 +38,10 @@ export function dismissUpdate() {
   dismissedCommit = updateInfo.value?.manifest.commit ?? ''
   updateVisible.value = false
 }
-export async function checkUpdates(manual = false) {
+export async function checkUpdates(manual = false, presentation: 'floating' | 'about' = 'floating') {
   if (updateBusy.value || updateReady.value) return
   updateBusy.value = true
+  updatePresentation.value = presentation
   updateMessageSource.value = '正在检查更新…'
   try {
     const result = await CheckUpdate(updateChannel.value)

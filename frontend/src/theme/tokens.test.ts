@@ -67,6 +67,35 @@ describe('design token single source', () => {
     expect(components).toContain('--card-bg: var(--surface-bg)')
   })
 
+  it('uses complete border tokens only in border shorthand properties', () => {
+    const styles = walk(join(process.cwd(), 'src'))
+      .filter(path => /\.(?:css|vue)$/.test(path))
+      .map(path => {
+        const source = readFileSync(path, 'utf8')
+        const css = path.endsWith('.css') ? source
+          : [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n')
+        return {path, css}
+      })
+    const shorthandTokens = new Set(styles.flatMap(({css}) =>
+      [...css.matchAll(/(--[\w-]+)\s*:\s*\d+(?:\.\d+)?(?:px|rem|em)\s+(?:solid|dashed|dotted|double)\s+[^;}]+/g)]
+        .map(match => match[1]!),
+    ))
+    expect(shorthandTokens.size).toBeGreaterThan(0)
+    const invalid: string[] = []
+    for (const {path, css} of styles) {
+      for (const [, property, value] of css.matchAll(/([\w-]+)\s*:\s*([^;{}]+)/g)) {
+        if (!property || !value || property.startsWith('--')) continue
+        for (const [, token] of value.matchAll(/var\((--[\w-]+)/g)) {
+          if (token && shorthandTokens.has(token)
+            && !/^border(?:-(?:top|right|bottom|left|block(?:-start|-end)?|inline(?:-start|-end)?))?$/.test(property)) {
+            invalid.push(`${path}: ${property} cannot use the complete border token ${token}`)
+          }
+        }
+      }
+    }
+    expect(invalid).toEqual([])
+  })
+
   it('paints ambient gradients from engine tokens with base-colour fallbacks', () => {
     const style = read('../style.css')
     expect(style).toContain('var(--sidebar-primary-gradient, var(--sidebar-primary-bg')
@@ -74,6 +103,30 @@ describe('design token single source', () => {
     // Only the two shell regions may receive an ambient gradient; cards and
     // controls keep their solid semantic token.
     expect(style.match(/linear-gradient\(\s*135deg/g)?.length ?? 0).toBe(0)
+  })
+
+  it('restricts CSS backdrop filters to floating surfaces', () => {
+    const shellRegions = /\.(?:app-shell|nav|topbar|status-bar|app-layout-main|app-layout-content|home-panel|home-shortcuts-dock|server-sidebar|server-list-panel|neo|set-block|page-card|theme-editor|theme-preview|font-editor|font-preview|tool)(?![\w-])/
+    const violations: string[] = []
+    let overlayFilters = 0
+    for (const path of walk(join(process.cwd(), 'src')).filter(path => /\.(?:css|vue)$/.test(path))) {
+      const source = readFileSync(path, 'utf8')
+      const css = (path.endsWith('.css') ? source
+        : [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n'))
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        for (const [, value] of body!.matchAll(/(?:^|;)\s*(?:-webkit-)?backdrop-filter\s*:\s*([^;]+)/g)) {
+          if (/^none(?:\s*!important)?\s*$/.test(value!)) continue
+          overlayFilters++
+          // Dialog cards reuse .neo, but inline .neo cards are part of the shell.
+          const shellSelector = selector!.replace(/\.overlay-backdrop\s*>\s*\.neo(?![\w-])/g, '')
+          if (shellRegions.test(shellSelector)) violations.push(`${path}: ${selector!.trim()}`)
+          expect(value!.trim(), `${path}: ${selector!.trim()}`).toBe('var(--glass-overlay-filter, none)')
+        }
+      }
+    }
+    expect(overlayFilters).toBeGreaterThan(0)
+    expect(violations).toEqual([])
   })
 })
 

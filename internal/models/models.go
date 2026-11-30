@@ -490,7 +490,7 @@ type UIAppearance struct {
 	Secondary              string `json:"secondary"`    // custom：辅色（hex）
 	UiText                 string `json:"uiText"`       // custom：界面主文字色（hex；旧字段）
 	GlassOpacity           int    `json:"glassOpacity"` // 应用玻璃表面不透明度（60–100）
-	GlassBlur              int    `json:"glassBlur"`    // 应用玻璃表面模糊强度（0–60px）
+	GlassBlur              int    `json:"glassBlur"`    // 浮层对应用内容的模糊强度（0–60px），不影响原生桌面材质
 }
 
 // Fonts 字体设置。

@@ -9,6 +9,7 @@ import {monitorFrontendRuntime} from './utils/runtime-status'
 import {installKeyboardNavigation} from './utils/keyboard-navigation'
 import 'virtual:ding-bundled-fonts.css'
 import './style.css'
+import {initializeWebRuntime, isWebMode} from './services/web-runtime'
 
 const app = createApp(App)
 app.use(createPinia())
@@ -23,7 +24,7 @@ installDebugUI(app)
 
 // Install the probes before mount so setup/render/startup errors are visible,
 // including in production builds. Ready is an explicit lifecycle milestone.
-void syncBackendLanguage().catch(console.error).finally(() => {
+void initializeWebRuntime().then(() => syncBackendLanguage().catch(console.error)).then(() => {
   try {
     app.mount('#app')
     markDebugReady()
@@ -31,9 +32,14 @@ void syncBackendLanguage().catch(console.error).finally(() => {
     recordDebugError(error, 'startup')
     throw error
   }
+  if (!isWebMode()) {
+    installDebugBridge()
+    monitorFrontendRuntime()
+  }
+}).catch(error => {
+  recordDebugError(error, 'startup')
+  const root = document.getElementById('app')
+  if (root) root.textContent = String(error)
 })
 
 // 调试模式的前端桥：请求由后端调试服务触发；桌面主窗口每秒发送轻量心跳。
-installDebugBridge()
-
-monitorFrontendRuntime()

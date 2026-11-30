@@ -145,7 +145,7 @@ export interface UIAppearance {
   secondary: string // custom：辅色（hex）
   uiText: string // custom：界面主文字色（hex；旧字段，仅兼容）
   glassOpacity: number // 应用玻璃表面不透明度（60–100）
-  glassBlur: number // 应用玻璃表面模糊强度（0–60px）
+  glassBlur: number // 浮层对应用内容的模糊强度（0–60px），不影响原生桌面材质
 }
 
 // 字体设置（对应 Go 端 models.Fonts）。

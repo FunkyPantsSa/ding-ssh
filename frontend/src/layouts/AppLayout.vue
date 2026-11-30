@@ -40,8 +40,6 @@ defineProps<{collapsed?: boolean; resizing?: boolean}>()
   border: var(--glass-border);
   border-radius: 10px;
   background: transparent;
-  backdrop-filter: blur(var(--glass-shell-blur, 16px));
-  -webkit-backdrop-filter: blur(var(--glass-shell-blur, 16px));
   box-shadow: var(--shadow-canvas);
   position: relative;
 }

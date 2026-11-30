@@ -28,6 +28,7 @@ func ConfigureDesktop(a *App, desktop *application.App, window *application.Webv
 	a.window = window
 	a.notifications = ns
 	a.dock = ds
+	a.setupNativeAppearance(window)
 	setupTerminalStream(a, desktop)
 	setupApplicationMenu(a, desktop)
 	setupGlobalShortcut(a, desktop, window)
@@ -174,7 +175,7 @@ func (a *App) isTrayIconEnabled() bool {
 func (a *App) syncSystemTray(enabled bool) {
 	a.trayMu.Lock()
 	defer a.trayMu.Unlock()
-	if a.desktop == nil {
+	if a.desktop == nil || a.web != nil {
 		return
 	}
 	if enabled {
@@ -412,6 +413,10 @@ func (a *App) ServiceShutdown() error {
 }
 
 func (a *App) emit(name string, data ...any) {
+	if a.web != nil {
+		a.web.emit(name, data...)
+		return
+	}
 	if a.desktop != nil {
 		a.desktop.Event.Emit(name, data...)
 	}

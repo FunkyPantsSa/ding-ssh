@@ -6,9 +6,11 @@ import {
   GetSecurityStatus,
   ImportConfig,
   UnlockWithMasterPassword,
-} from '../../bindings/ding-ssh/internal/apphost/app'
+} from './backend'
 import type {ImportConfigResult, SecurityStatus} from '../types'
 import {errorText, t} from '../i18n'
+import {isWebMode} from './web-runtime'
+import {chooseBrowserFiles, requireOK, saveBrowserResponse} from './browser-files'
 
 /** Startup must remain locked when the security boundary cannot be checked. */
 export async function getStartupSecurityStatus(): Promise<SecurityStatus> {
@@ -31,7 +33,19 @@ export const securityService = {
   disableMasterPassword: (password: string): Promise<void> => DisableMasterPassword(password),
   changeMasterPassword: (oldPassword: string, newPassword: string): Promise<void> =>
     ChangeMasterPassword(oldPassword, newPassword),
-  exportConfig: (passphrase: string): Promise<string> => ExportConfig(passphrase),
-  importConfig: (passphrase: string, overwrite: boolean): Promise<ImportConfigResult> =>
-    ImportConfig(passphrase, overwrite),
+  exportConfig: async (passphrase: string): Promise<string> => {
+    if (!isWebMode()) return ExportConfig(passphrase)
+    await saveBrowserResponse(await fetch('/api/files/config/export', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({passphrase})}), 'ding-ssh.dingpack')
+    return 'ding-ssh.dingpack'
+  },
+  importConfig: async (passphrase: string, overwrite: boolean): Promise<ImportConfigResult> => {
+    if (!isWebMode()) return ImportConfig(passphrase, overwrite)
+    const [file] = await chooseBrowserFiles({accept: '.dingpack'})
+    if (!file) return {servers: 0, credentials: 0, groups: 0}
+    const form = new FormData()
+    form.append('file', file)
+    form.append('passphrase', passphrase)
+    form.append('overwrite', String(overwrite))
+    return (await requireOK(await fetch('/api/files/config/import', {method: 'POST', body: form}))).json()
+  },
 }

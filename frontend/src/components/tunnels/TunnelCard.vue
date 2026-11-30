@@ -174,5 +174,5 @@ onBeforeUnmount(() => {
 .tunnel-menu-trigger{display:flex;align-items:center;gap:5px;cursor:pointer;list-style:none;padding:0 8px;height:28px;font-size:12px;border-radius:var(--radius-md);color:var(--foreground-secondary)}
 .tunnel-menu-trigger::-webkit-details-marker{display:none}
 .tunnel-menu-trigger:hover{background:var(--button-ghost-hover)}
-.tunnel-menu-panel{position:absolute;z-index:5;right:0;top:calc(100% + 4px);display:grid;min-width:max-content;padding:4px;background:var(--surface-overlay-bg);backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);-webkit-backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);box-shadow:var(--shadow-floating)}
+.tunnel-menu-panel{position:absolute;z-index:5;right:0;top:calc(100% + 4px);display:grid;min-width:max-content;padding:4px;background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);box-shadow:var(--shadow-floating)}
 </style>

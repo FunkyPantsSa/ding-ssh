@@ -1,5 +1,7 @@
 <script lang="ts" setup>
-import {ResolveAppClose} from '../bindings/ding-ssh/internal/apphost/app'
+import {ResolveAppClose} from './services/backend'
+import {GetWebSessions} from './services/backend'
+import {isWebMode} from './services/web-runtime'
 import UpdatePanel from './components/UpdatePanel.vue'
 import {checkUpdates} from './services/updates'
 import {errorText} from './i18n'
@@ -202,7 +204,7 @@ const commandStore = useCommandStore()
 const toast = useToast()
 const isMacOS = navigator.userAgent.includes('Macintosh')
 const isWindows = navigator.userAgent.includes('Windows')
-document.documentElement.style.setProperty('--window-titlebar-h', isMacOS || isWindows ? '32px' : '0px')
+document.documentElement.style.setProperty('--window-titlebar-h', !isWebMode() && (isMacOS || isWindows) ? '32px' : '0px')
 
 // 左侧导航折叠状态：同时把导航宽度写到 <html>，供 Teleport 到 body 的浮层
 // （快速连接侧栏、遮罩等）正确定位。
@@ -487,6 +489,21 @@ async function maybeRestoreLastServers() {
     clearTimeout(lastServersSyncTimer)
     lastServersSyncTimer = null
   }
+  if (isWebMode()) {
+    for (const session of await GetWebSessions()) {
+      if (sessions.tabs.some(tab => tab.sessionId === session.sessionId)) continue
+      const node = session.node ?? servers.servers.find(server => server.host === session.host && server.user === session.user)
+      if (session.kind !== 'local' && !node) continue
+      const tab = session.kind === 'local' ? sessions.openLocalTab(session.serverName) : sessions.openTab(node!)
+      tab.clientId = session.sessionId
+      tab.sessionId = session.sessionId
+      tab.serverName = session.serverName
+      tab.status = 'connected'
+      sessions.activateTab(tab.clientId)
+    }
+    if (sessions.tabs.length) ui.showWorkspace()
+    return
+  }
   if (!settings.loaded || !settings.autoLoginLastServer) return
   try {
     if (sessionStorage.getItem(RESTORE_PROMPT_SESSION_KEY) === '1') return
@@ -574,9 +591,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UpdatePanel />
+  <UpdatePanel v-if="!isWebMode()" />
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
-    <AppTitleBar v-if="isMacOS || isWindows" :windows="isWindows" :online-count="onlineCount" />
+    <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineCount" />
 
     <!-- 独立终端窗口模式 -->
     <div v-if="detachedMode === 'detached-terminal'" class="w-full h-full bg-[#0f172a] overflow-hidden flex flex-col p-1">

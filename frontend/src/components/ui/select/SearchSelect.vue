@@ -230,7 +230,7 @@ function onKeydown(event: KeyboardEvent) {
 .search-select-input :deep(input.has-clear){padding-right:72px}
 .search-select-input :deep(.ui-input-clear){right:24px}
 .search-select-input :deep(svg){position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted-foreground)}
-.search-select-list{position:fixed;z-index:1100;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;margin:0;padding:4px;list-style:none;background:var(--surface-overlay-bg);backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);-webkit-backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);color:var(--foreground);box-shadow:var(--shadow-floating)}
+.search-select-list{position:fixed;z-index:1100;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;margin:0;padding:4px;list-style:none;background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);color:var(--foreground);box-shadow:var(--shadow-floating)}
 .search-select-list li{padding:6px 8px;overflow-wrap:anywhere;border-radius:var(--radius-sm);cursor:pointer}
 .search-select-list li:not(.disabled):hover,.search-select-list li.active{background:var(--interactive-hover-bg)}
 .search-select-list li[aria-selected='true']{color:var(--primary-hover)}

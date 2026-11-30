@@ -43,6 +43,9 @@ func TestLocalTerminalRealPTYLifecycle(t *testing.T) {
 	if !m.Has("audit") || m.SessionName("audit") == "" {
 		t.Fatal("missing live session")
 	}
+	if pids := m.RootPIDs(); len(pids) != 1 || pids[0] <= 0 {
+		t.Fatalf("missing live shell process: %v", pids)
+	}
 	if err := m.Write("audit", "invalid%"); err == nil {
 		t.Fatal("invalid base64 accepted")
 	}
@@ -72,6 +75,9 @@ func TestLocalTerminalRealPTYLifecycle(t *testing.T) {
 	if m.Has("audit") {
 		t.Fatal("disconnected session retained")
 	}
+	if pids := m.RootPIDs(); len(pids) != 0 {
+		t.Fatalf("disconnected shell still exposed to resource monitor: %v", pids)
+	}
 	if err := m.Write("audit", "eA=="); err == nil {
 		t.Fatal("closed session accepted input")
 	}
@@ -81,6 +87,9 @@ func TestLocalTerminalRealPTYLifecycle(t *testing.T) {
 	m.CloseAll()
 	if m.Has("audit") {
 		t.Fatal("close all retained session")
+	}
+	if pids := m.RootPIDs(); len(pids) != 0 {
+		t.Fatalf("closed shells still exposed to resource monitor: %v", pids)
 	}
 }
 

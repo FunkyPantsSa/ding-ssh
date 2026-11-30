@@ -169,7 +169,7 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
   <div v-if="open" class="modal-root" data-ui="modal" @click.self="close">
     <div ref="dialog" class="modal command-palette" role="dialog" @keydown="keydown" aria-modal="true" :aria-label="$t('命令面板')" data-ui="command-palette">
       <div class="command-search">
-        <Icon name="search" :size="15" extra-class="text-mist" />
+        <Icon name="search" :size="15" class="command-search-icon" />
         <input ref="input" v-model="query" :aria-label="$t('搜索命令或服务器')" role="combobox" aria-controls="command-results" :aria-activedescendant="activeId ? `command-${activeId}` : undefined" :aria-expanded="open" aria-autocomplete="list" :placeholder="$t('搜索命令、服务器或操作…')" />
         <span class="kbd">ESC</span>
       </div>
@@ -195,32 +195,60 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
   border-radius: var(--radius-card, 16px);
   border: 1px solid color-mix(in srgb, var(--accent-border) 32%, var(--border-default));
   background: var(--surface-overlay-bg);
-  backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-overlay-blur, 28px)) saturate(160%);
+  backdrop-filter: var(--glass-overlay-filter, none);
+  -webkit-backdrop-filter: var(--glass-overlay-filter, none);
   box-shadow: var(--shadow-floating);
 }
 .command-search {
-  height: 50px;
+  height: 44px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
+  gap: 10px;
+  margin: 12px 12px 4px;
+  padding: 0 12px;
   background: var(--interactive-hover-bg);
-  border-bottom: 1px solid var(--border-subtle);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 18%, transparent);
+  border-radius: var(--radius-control, 8px);
+  transition: border-color var(--dur) var(--ease);
+}
+.command-search:focus-within {
+  border-color: color-mix(in srgb, var(--text-secondary) 32%, transparent);
+}
+.command-search-icon {
+  color: var(--text-muted);
+  transition: color var(--dur) var(--ease);
+}
+.command-search:focus-within .command-search-icon {
+  color: var(--text-secondary);
 }
 .command-search input {
   flex: 1;
   min-width: 0;
   height: 100%;
+  padding: 0;
   border: 0;
   background: transparent;
   font-size: 14px;
   color: var(--text-primary);
+  caret-color: var(--accent-bg);
+}
+.command-search input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 .command-search input:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: -2px;
-  border-radius: var(--radius-control);
+  outline: none;
+}
+.command-search .kbd {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-small, 4px);
+  border-color: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  box-shadow: none;
 }
 .command-list {
   max-height: 420px;

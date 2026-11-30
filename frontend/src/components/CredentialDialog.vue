@@ -8,6 +8,8 @@ import {t} from '../i18n'
 import {reactive, ref, watch} from 'vue'
 import Icon from './Icon.vue'
 import {sshService} from '../services/ssh'
+import {isWebMode} from '../services/web-runtime'
+import {chooseBrowserFiles} from '../services/browser-files'
 import {useCredentialsStore} from '../stores/credentials'
 import type {Credential} from '../types'
 import {Button, Dialog, Field, Input, Textarea} from './ui'
@@ -50,6 +52,11 @@ watch(
 
 async function pickKeyFile() {
   try {
+    if (isWebMode()) {
+      const [file] = await chooseBrowserFiles()
+      if (file) {form.keyContent = await file.text(); form.keyPath = ''; keySource.value = 'content'}
+      return
+    }
     const path = await sshService.selectKeyFile()
     if (path) form.keyPath = path
   } catch (e) {

@@ -1,9 +1,7 @@
-//go:build !darwin || !cgo
+//go:build (!darwin && !windows) || (darwin && !cgo) || server
 
 package apphost
 
-import "ding-ssh/internal/logx"
+import "unsafe"
 
-func syncNativeAppearance(tone string) {
-	logx.Debugf("[apphost] 当前平台无需同步原生外观，已跳过: tone=%s", tone)
-}
+func syncNativeWindowAppearance(window unsafe.Pointer, tone string, glassEnabled bool) {}

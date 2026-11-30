@@ -64,7 +64,8 @@ describe('theme engine', () => {
     expect(glass['--theme-bg-sidebar']).toContain('rgba(')
     // The terminal stays opaque even when shell glass is enabled.
     expect(glass['--terminal-bg']).toMatch(/^#[0-9a-f]{6}$/)
-    expect(glass['--glass-shell-blur']).toBe('24px')
+    expect(glass['--glass-shell-blur']).toBe('0px')
+    expect(glass['--glass-overlay-filter']).toBe('blur(24px) saturate(160%)')
 
     const unsupported = computeUiCssVars(appearance, FONTS, 'dark', PLAIN)
     expect(unsupported['--theme-bg-sidebar']).toMatch(/^#[0-9a-f]{6}$/)
@@ -165,6 +166,7 @@ describe('theme engine', () => {
       )
       expect(solid['--glass-opacity']).toBe('100%')
       expect(solid['--glass-overlay-blur']).toBe('0px')
+      expect(solid['--glass-overlay-filter']).toBe('none')
       expect(solid['--theme-bg-surface']).not.toContain('rgba(')
     }
   })

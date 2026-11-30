@@ -127,6 +127,7 @@
   :root {
     --glass-shell-blur: 0px !important;
     --glass-overlay-blur: 0px !important;
+    --glass-overlay-filter: none !important;
     --glass-opacity: 100% !important;
     --glass-blur-sm: 0px !important;
     --glass-blur-md: 0px !important;

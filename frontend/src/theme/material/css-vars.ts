@@ -190,6 +190,7 @@ export function rolesToCssVars(roles: ColorRoles, plan: MaterialPlan): Record<st
     // Material descriptions consumed by the CSS material layer.
     '--glass-shell-blur': `${plan.shellBlurPx}px`,
     '--glass-overlay-blur': `${plan.overlayBlurPx}px`,
+    '--glass-overlay-filter': plan.overlayBlurPx > 0 ? `blur(${plan.overlayBlurPx}px) saturate(160%)` : 'none',
     '--glass-opacity': `${Math.round(alpha.workspace * 100)}%`,
     '--glass-tint': rgba(roles.sidebarPrimaryBg, 0.2),
 
@@ -344,6 +345,7 @@ export const MANAGED_ROOT_VARS = [
   '--terminal-glow',
   '--glass-shell-blur',
   '--glass-overlay-blur',
+  '--glass-overlay-filter',
   '--glass-opacity',
   '--glass-tint',
   '--arc-ambient-gradient',

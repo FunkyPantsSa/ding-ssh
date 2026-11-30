@@ -37,4 +37,3 @@ func (c *debugController) NativeInput(ctx context.Context, windowID string, inpu
 	}
 	return desktopcapture.SendInput(ctx, selected.NativeWindow(), selected.Name(), input)
 }
-

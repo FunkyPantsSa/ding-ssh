@@ -1,16 +1,22 @@
-//go:build darwin && cgo
+//go:build darwin && cgo && !server
 
 package apphost
 
 /*
 #cgo LDFLAGS: -framework Cocoa
-void dingSetAppearance(int tone);
+void dingSetAppearance(void *window, int tone, int glassEnabled);
 */
 import "C"
 
-import "ding-ssh/internal/logx"
+import (
+	"ding-ssh/internal/logx"
+	"unsafe"
+)
 
-func syncNativeAppearance(tone string) {
+func syncNativeWindowAppearance(window unsafe.Pointer, tone string, glassEnabled bool) {
+	if window == nil {
+		return
+	}
 	value := 0
 	if tone == "light" {
 		value = 1
@@ -18,6 +24,10 @@ func syncNativeAppearance(tone string) {
 	if tone == "dark" {
 		value = 2
 	}
-	C.dingSetAppearance(C.int(value))
-	logx.Debugf("[apphost] 同步 macOS 原生外观: tone=%s value=%d", tone, value)
+	glass := 0
+	if glassEnabled {
+		glass = 1
+	}
+	C.dingSetAppearance(window, C.int(value), C.int(glass))
+	logx.Debugf("[apphost] 同步 macOS 原生外观: tone=%s glass=%v", tone, glassEnabled)
 }

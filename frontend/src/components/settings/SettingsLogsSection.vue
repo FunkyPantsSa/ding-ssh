@@ -16,8 +16,9 @@ import {
   OpenLogFolder,
   ReadLogTail,
   SetLogOptions,
-} from '../../../bindings/ding-ssh/internal/apphost/app'
+} from '../../services/backend'
 import {useSettingsStore} from '../../stores/settings'
+import {isWebMode} from '../../services/web-runtime'
 import type {LogLevel} from '../../types'
 
 const settings = useSettingsStore()
@@ -228,7 +229,7 @@ onMounted(() => {
         <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('打开目录手动查看，或清理 / 导出。') }}</p>
       </div>
       <div class="px-5 py-4 flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" :disabled="saving" @click="openLogFolder">
+        <Button v-if="!isWebMode()" variant="ghost" size="sm" :disabled="saving" @click="openLogFolder">
           <Icon name="folder" :size="14" />{{ $t('打开日志文件夹') }}</Button>
         <template v-if="!confirmClearLogs">
           <Button variant="ghost" size="sm" :disabled="logBusy" @click="confirmClearLogs = true">{{ $t('清理日志') }}</Button>
@@ -237,7 +238,7 @@ onMounted(() => {
           <Button variant="danger" size="sm" :loading="logBusy" @click="clearLogs">{{ logBusy ? t('清理中…') : t('确认清理') }}</Button>
           <Button variant="ghost" size="sm" :disabled="logBusy" @click="confirmClearLogs = false">{{ $t('取消') }}</Button>
         </template>
-        <Button variant="primary" size="sm" :loading="logBusy" data-testid="settings-export-diagnostics" @click="exportDiagnostics">
+        <Button v-if="!isWebMode()" variant="primary" size="sm" :loading="logBusy" data-testid="settings-export-diagnostics" @click="exportDiagnostics">
           <Icon name="package" :size="14" />
           {{ logBusy ? t('处理中…') : t('导出诊断包') }}
         </Button>

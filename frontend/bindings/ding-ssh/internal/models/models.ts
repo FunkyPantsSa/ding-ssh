@@ -1276,7 +1276,7 @@ export class UIAppearance {
     "glassOpacity": number;
 
     /**
-     * 应用玻璃表面模糊强度（0–60px）
+     * 浮层对应用内容的模糊强度（0–60px），不影响原生桌面材质
      */
     "glassBlur": number;
 

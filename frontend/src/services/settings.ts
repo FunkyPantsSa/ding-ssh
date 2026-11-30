@@ -1,5 +1,5 @@
 // 封装设置相关的 Wails 绑定。
-import {GetSettings, SaveSettings} from '../../bindings/ding-ssh/internal/apphost/app'
+import {GetSettings, SaveSettings} from './backend'
 import {Settings as SettingsModel} from '../../bindings/ding-ssh/internal/models/models'
 import type {Settings} from '../types'
 

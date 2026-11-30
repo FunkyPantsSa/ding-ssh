@@ -30,6 +30,7 @@ ding-ssh 是一个本地优先的桌面 SSH 工作台：终端是中心，SFTP�
 - [四、界面地图](#四界面地图)
 - [五、快捷键](#五快捷键)
 - [六、从源码构建](#六从源码构建)
+- [浏览器服务器模式（Linux）](#浏览器服务器模式linux)
 - [七、代码地图](#七代码地图)
 - [八、数据与安全](#八数据与安全)
 - [九、调试模式：给 AI 的本机控制面](#九调试模式给-ai-的本机控制面)
@@ -234,9 +235,66 @@ Windows 上仓库提供两个辅助入口，只为解决「装完 Go/Node 之前
 | `package-macos.sh` | `ding-ssh-<ver>-macos-<arch>.dmg` / `.app.zip`（`arm64` 为 M 系列，`amd64` 为 Intel） |
 | `package-windows.ps1` | `ding-ssh-<ver>-windows-amd64.zip` / `-setup.exe` |
 | `package-linux.sh` | `.tar.gz` / `.deb`（nfpm，声明 gtk3 + webkit2gtk-4.1 依赖）/ `.AppImage` |
+| `package-server.sh` | 无 GTK 的 `ding-ssh-server` Linux `amd64` / `arm64` 压缩包与 `SHA256SUMS.txt` |
 | `set-version.py` | 写入 macOS 与 Windows 原生产物的版本元数据 |
 | `update-manifest.py` | 生成分支更新通道的 `update.json` |
 | `debug.ps1` | 调试控制面辅助脚本（端口与 token 自动读 `debug.json`） |
+
+## 浏览器服务器模式（Linux）
+
+Linux 服务器部署使用独立的 `ding-ssh-server` 产物。它不需要 GTK、WebKitGTK
+或桌面窗口，在主机上提供浏览器工作区、管理员登录和 SSH 会话；桌面版的配置目录、
+钥匙串和凭据不会被复用。管理员身份首次由初始化命令创建，可通过管理命令重置密码；
+默认以专用的非 root 用户运行。
+
+首次部署时，把管理员密码放入权限为 `0600` 的临时文件，只通过初始化命令读取一次：
+
+```bash
+# Ensure the dedicated ding-ssh user/group exists first.
+install -d -o ding-ssh -g ding-ssh -m 700 /var/lib/ding-ssh-server
+install -o ding-ssh -g ding-ssh -m 600 /dev/null /etc/ding-ssh-admin-password
+${EDITOR:-vi} /etc/ding-ssh-admin-password
+sudo -u ding-ssh ding-ssh-server admin init \
+  --data-dir /var/lib/ding-ssh-server \
+  --password-file /etc/ding-ssh-admin-password
+```
+
+初始化不会覆盖已有管理员校验文件。完成后可以删除密码文件。启动服务时使用独立的
+数据目录、显式指定 Web 模式和监听地址；`--data-dir` 与 `--model web` 都是必填项：
+
+```bash
+ding-ssh-server serve \
+  --model web \
+  --host 127.0.0.1 \
+  --port 20090 \
+  --data-dir /var/lib/ding-ssh-server
+```
+
+如需重置管理员密码，使用 `ding-ssh-server admin reset --data-dir /var/lib/ding-ssh-server`，
+请先停止服务，随后按提示输入并确认新密码；也可以提供权限为 `0600` 的
+`--password-file`。重置完成后再启动服务。管理员密码只能在服务所在主机通过管理命令设置或重置，
+不通过浏览器注册。
+
+推荐让反向代理处理 HTTPS，再把浏览器请求转发到 `127.0.0.1:20090`；受控局域网也可
+使用 `--host 0.0.0.0 --port 20090` 直接监听。代理公开地址与内部 Host 不同的时候，
+同时设置 `--public-origin https://ssh.example.test`。也可以直接用 `--tls-cert` 和
+`--tls-key` 启用 HTTPS。服务端 shell 默认关闭，只有明确传入
+`--allow-server-terminal` 才会打开主机命令能力。
+
+仓库提供 `build/server/ding-ssh-server.service`，单元以 `ding-ssh` 用户运行，启用
+`ProtectSystem=strict`、`PrivateTmp` 和专用 `StateDirectory`，不应改成 root 服务。完整
+的安装与 systemd 步骤见 [`build/server/README-server.md`](build/server/README-server.md)。
+
+构建两个 Linux 架构的服务端包：
+
+```bash
+APP_VERSION=0.0.0-dev task build:server
+APP_VERSION=0.0.0-dev task package:server
+```
+
+产物分别为 `linux-amd64` 和 `linux-arm64` 压缩包，并附带 `SHA256SUMS.txt`。命令行
+`-h` / `--help` 同时显示中英文帮助。`serve` 必须使用 `--model web --data-dir DIR`，
+管理员初始化和重置也必须指定同一个 `--data-dir`。
 
 ## 七、代码地图
 

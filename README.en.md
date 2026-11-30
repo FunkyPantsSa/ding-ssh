@@ -238,6 +238,39 @@ On Windows, two helpers work around a terminal whose PATH predates the Go/Node i
 | `update-manifest.py` | Generates `update.json` for branch update channels |
 | `debug.ps1` | Debug control-plane helper (reads port and token from `debug.json`) |
 
+### Browser server (Linux)
+
+The standalone `ding-ssh-server` build provides a browser workspace on Linux,
+separate from the desktop profile and keychain. Initialize an administrator
+before starting the service. The password is entered twice without terminal
+echo, or read from a private file with mode `0600`; it is never passed as a
+command-line value:
+
+```sh
+install -d -o ding-ssh -g ding-ssh -m 700 /var/lib/ding-ssh-server
+ding-ssh-server admin init --data-dir /var/lib/ding-ssh-server
+```
+
+Stop the service before resetting the password on the server host with
+`ding-ssh-server admin reset --data-dir /var/lib/ding-ssh-server`, then enter
+and confirm the replacement. Restart the service after the reset.
+For non-interactive initialization or reset, pass `--password-file FILE` with
+an owner-only regular file. Both `--data-dir` and, when serving,
+`--model web` are required:
+
+```sh
+ding-ssh-server serve --model web \
+  --host 127.0.0.1 --port 20090 \
+  --data-dir /var/lib/ding-ssh-server
+```
+
+Use a TLS reverse proxy in front of the local listener, or configure
+`--public-origin` when the proxy's public origin differs. The server-side shell
+is disabled unless `--allow-server-terminal` is supplied. `-h` / `--help`
+prints Chinese and English usage. See
+[`build/server/README-server.md`](build/server/README-server.md) for the
+systemd deployment steps.
+
 ## 7. Code map
 
 ```

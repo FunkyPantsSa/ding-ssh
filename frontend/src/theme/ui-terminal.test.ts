@@ -44,16 +44,25 @@ describe('UI and terminal independence', () => {
       materialMode: 'soft' as const,
       glassOpacity: 85,
     }
-    const a = computeUiCssVars({...appearance, glassBlur: 0}, defaultFonts(), 'light', NATIVE)
-    const b = computeUiCssVars({...appearance, glassBlur: 45}, defaultFonts(), 'light', NATIVE)
-    expect(a['--theme-bg-sidebar']).toBe(b['--theme-bg-sidebar'])
-    expect(parseFloat(a['--glass-opacity']!)).toBeLessThan(100)
-    expect(a['--glass-overlay-blur']).toBe('0px')
-    expect(b['--glass-overlay-blur']).toBe('45px')
-    // The shell blur matches the blur setting.
-    expect(a['--glass-shell-blur']).toBe('0px')
-    expect(b['--glass-shell-blur']).toBe('45px')
-    expect(a['--terminal-bg']).toMatch(/^#[0-9a-f]{6}$/)
+    for (const materialMode of ['soft', 'clear'] as const) {
+      for (const tone of ['light', 'dark'] as const) {
+        const a = computeUiCssVars({...appearance, materialMode, glassBlur: 0}, defaultFonts(), tone, NATIVE)
+        const b = computeUiCssVars({...appearance, materialMode, glassBlur: 45}, defaultFonts(), tone, NATIVE)
+        expect(a['--theme-bg-sidebar']).toBe(b['--theme-bg-sidebar'])
+        expect(a['--workspace-bg']).toBe(b['--workspace-bg'])
+        expect(a['--surface-bg']).toBe(b['--surface-bg'])
+        expect(parseFloat(a['--glass-opacity']!)).toBeLessThan(100)
+        expect(a['--glass-overlay-blur']).toBe('0px')
+        expect(b['--glass-overlay-blur']).toBe('45px')
+        expect(a['--glass-overlay-filter']).toBe('none')
+        expect(b['--glass-overlay-filter']).toBe('blur(45px) saturate(160%)')
+        // Native materials own desktop blur; this slider never filters the shell.
+        expect(a['--glass-shell-blur']).toBe('0px')
+        expect(b['--glass-shell-blur']).toBe('0px')
+        expect(a['--terminal-bg']).toBe(b['--terminal-bg'])
+        expect(a['--terminal-bg']).toMatch(/^#[0-9a-f]{6}$/)
+      }
+    }
   })
 
   it('reacts to shared OS light/dark changes in auto mode', async () => {

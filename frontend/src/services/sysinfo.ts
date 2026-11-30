@@ -4,7 +4,7 @@ import {
   SetSysInfoRealtime,
   StartSysInfoCollector,
   StopSysInfoCollector,
-} from '../../bindings/ding-ssh/internal/apphost/app'
+} from './backend'
 import {EventsOn} from './desktop'
 import type {SysInfoSnapshot} from '../types'
 

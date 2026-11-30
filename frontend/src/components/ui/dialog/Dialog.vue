@@ -145,7 +145,7 @@ onBeforeUnmount(cleanup)
 
 <style scoped>
 .ui-dialog-root{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:var(--space-4);background:var(--overlay)}
-.ui-dialog{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:var(--space-5);background:var(--surface-overlay-bg);backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(135%);-webkit-backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(135%);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);box-shadow:var(--shadow-pop)}
+.ui-dialog{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:var(--space-5);background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);box-shadow:var(--shadow-pop)}
 .ui-dialog:focus{outline:none}
 .ui-dialog:focus-visible{outline:2px solid var(--focus-ring-color);outline-offset:2px}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3)}

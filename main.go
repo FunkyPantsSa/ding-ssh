@@ -1,3 +1,5 @@
+//go:build !server
+
 package main
 
 import (
@@ -95,14 +97,15 @@ func main() {
 		BackgroundColour:   application.NewRGBA(0, 0, 0, 0),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
-			Backdrop: application.MacBackdropTranslucent,
+			Backdrop: application.MacBackdropTransparent,
 		},
 		Windows: application.WindowsWindow{
-			BackdropType: application.Acrylic,
+			BackdropType: application.None,
 		},
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		windowOptions.BackgroundType = application.BackgroundTypeTranslucent
+		// Material is enabled from saved settings once the native view is ready.
+		windowOptions.BackgroundType = application.BackgroundTypeTransparent
 	}
 	window = desktop.Window.NewWithOptions(windowOptions)
 	apphost.ConfigureDesktop(host, desktop, window, notifyService, dockService)

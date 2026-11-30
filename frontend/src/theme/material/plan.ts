@@ -121,7 +121,8 @@ export function planMaterial(options: MaterialPlanOptions): MaterialPlan {
       toolbar: alpha(base.toolbar, 0.42),
       field: alpha(base.field, 0.68),
     },
-    shellBlurPx: clamp(options.blurPx ?? 24, 0, 60),
+    // The native window owns desktop blur. CSS only blurs floating content.
+    shellBlurPx: 0,
     overlayBlurPx: clamp(options.blurPx ?? 24, 0, 60),
     surfaceOpacity,
   }

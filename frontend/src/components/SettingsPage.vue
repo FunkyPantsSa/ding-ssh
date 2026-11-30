@@ -1,7 +1,8 @@
 <script lang="ts" setup>
 import {t} from '../i18n'
 
-import {onMounted, ref, watch, nextTick} from 'vue'
+import {computed, onMounted, ref, watch, nextTick} from 'vue'
+import {isWebMode} from '../services/web-runtime'
 import {storeToRefs} from 'pinia'
 import {useUIStore, type SettingsSection} from '../stores/ui'
 import SettingsNavigation from './settings/SettingsNavigation.vue'
@@ -16,28 +17,32 @@ import SettingsLogsSection from './settings/SettingsLogsSection.vue'
 import SettingsAuditSection from './settings/SettingsAuditSection.vue'
 import SettingsMigrateSection from './settings/SettingsMigrateSection.vue'
 import SettingsAboutSection from './settings/SettingsAboutSection.vue'
+import SettingsPerformanceSection from './settings/SettingsPerformanceSection.vue'
 import {useSettingsStore} from '../stores/settings'
 
 const settings = useSettingsStore()
 const contentRef = ref<HTMLElement | null>(null)
 
-// 一级菜单：通用 / 快捷键 / 连接说明 / 外观 / 凭证 / 安全 / 调试 / 日志 / AI 记录 / 导入导出 / 关于
-const menuItems = [
+// 一级菜单：通用 / 快捷键 / 连接说明 / 外观 / 凭证 / 安全 / 性能 / 调试 / 日志 / AI 记录 / 导入导出 / 关于
+const allMenuItems = [
   {key: 'general', get label() { return t("通用") }, icon: 'clock'},
   {key: 'hotkeys', get label() { return t("快捷键") }, icon: 'command'},
   {key: 'connectionInfo', get label() { return t("连接说明") }, icon: 'info'},
   {key: 'theme', get label() { return t("外观") }, icon: 'palette'},
   {key: 'credentials', get label() { return t("保存的凭证") }, icon: 'key'},
   {key: 'security', get label() { return t("安全") }, icon: 'lock'},
+  {key: 'performance', get label() { return t("性能") }, icon: 'activity'},
   {key: 'debug', get label() { return t("调试模式") }, icon: 'terminal'},
   {key: 'logs', get label() { return t("日志") }, icon: 'file'},
   {key: 'audit', get label() { return t("AI 记录") }, icon: 'activity'},
   {key: 'migrate', get label() { return t("导入导出") }, icon: 'package'},
   {key: 'about', get label() { return t("关于") }, icon: 'info'},
 ] as const
+const menuItems = computed(() => allMenuItems.filter(item => !isWebMode() || !['debug', 'audit'].includes(item.key)))
 const {settingsSection: section, view} = storeToRefs(useUIStore())
 
 watch(section, () => {
+  if (isWebMode() && ['debug', 'audit'].includes(section.value)) {section.value = 'general'; return}
   nextTick(() => {
     if (contentRef.value) {
       contentRef.value.scrollTop = 0
@@ -64,9 +69,10 @@ onMounted(() => {
         <SettingsThemeSection v-else-if="section === 'theme'" />
         <SettingsCredentialsSection v-else-if="section === 'credentials'" />
         <SettingsSecuritySection v-else-if="section === 'security'" />
-        <SettingsDebugSection v-else-if="section === 'debug'" />
+        <SettingsPerformanceSection v-else-if="section === 'performance'" :active="view === 'settings'" />
+        <SettingsDebugSection v-else-if="!isWebMode() && section === 'debug'" />
         <SettingsLogsSection v-else-if="section === 'logs'" />
-        <SettingsAuditSection v-else-if="section === 'audit'" />
+        <SettingsAuditSection v-else-if="!isWebMode() && section === 'audit'" />
         <SettingsMigrateSection v-else-if="section === 'migrate'" />
         <SettingsAboutSection v-else :active="view === 'settings'" />
       </div>

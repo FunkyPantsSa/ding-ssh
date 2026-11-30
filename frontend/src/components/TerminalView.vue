@@ -10,6 +10,7 @@ import {guardProgrammaticSelection} from '../utils/selection-copy-guard'
 import {isTerminalSearchShortcut} from '../utils/terminal-search'
 import {hasOpenModal, shouldFocusTerminal} from '../utils/terminal-focus'
 import {encodeTerminalInput} from '../utils/terminal-input'
+import {handleTerminalPasteEvent, handleTerminalPasteShortcut, isTerminalCopyShortcut} from '../utils/terminal-clipboard'
 import {SearchAddon} from '@xterm/addon-search'
 import {Button, Input} from './ui'
 import {FitAddon} from '@xterm/addon-fit'
@@ -45,6 +46,7 @@ import {
 import {registerDebugTerminal, unregisterDebugTerminal, type DebugTerminalEntry} from '../debug/registry'
 import Icon from './Icon.vue'
 import TerminalContextMenu from './terminal/TerminalContextMenu.vue'
+import TerminalPasteDialog from './terminal/TerminalPasteDialog.vue'
 import TerminalCompletionPanel from './terminal/TerminalCompletionPanel.vue'
 import TerminalConnectionOverlay from './terminal/TerminalConnectionOverlay.vue'
 import TerminalTransferOverlay from './terminal/TerminalTransferOverlay.vue'
@@ -60,7 +62,9 @@ import {loadTerminalFonts, terminalFontReadyKeys} from '../theme/terminal-fonts'
 import {remoteFontStatus} from '../theme/remote-fonts'
 import {systemTone} from '../composables/useSystemTone'
 import {ClipboardGetText} from '../services/desktop'
-import {LogClient, SetLogTrace} from '../../bindings/ding-ssh/internal/apphost/app'
+import {LogClient, SetLogTrace} from '../services/backend'
+import {AttachWebSession, DetachWebSession} from '../services/backend'
+import {isWebMode} from '../services/web-runtime'
 import {effectiveBrand, isManagedTerminalBackground, monoFontStack, readableOn, rgba, resolveTerminalForeground, resolveTerminalSurface, terminalAccentColor, terminalForegroundColor, terminalSurfaceColor} from '../theme/engine'
 import {presetById, resolveActiveTerminalPalette} from '../theme/presets'
 import {recordRecentServer} from '../services/recent'
@@ -80,6 +84,7 @@ const container = ref<HTMLElement>()
 const terminalRoot = ref<HTMLElement>()
 const connectionOverlay = ref<{focus: () => void} | null>(null)
 const menu = ref<{x: number; y: number} | null>(null)
+const pasteDialogOpen = ref(false)
 const fontSize = ref(settings.fonts.terminalFontSize || 13)
 const zmodemMsg = ref('')
 const zmodemProgress = ref<ZmodemProgress | null>(null)
@@ -446,6 +451,7 @@ function tryEnableWebGL() {
 
 /** 上报一条渲染诊断日志到后端（失败静默忽略，绝不能影响终端初始化）。 */
 function logClient(level: string, message: string) {
+  if (isWebMode()) return
   try {
     void LogClient(level, message).catch(() => {})
   } catch {
@@ -458,6 +464,7 @@ const logTracking = computed(() => settings.logTraceTabs.includes(props.tab.clie
 
 /** 右键菜单：开始 / 停止跟踪此会话日志（切换后刷新设置里的追踪列表）。 */
 async function toggleLogTrace() {
+  if (isWebMode()) return
   const id = props.tab.clientId
   const next = !logTracking.value
   closeMenu()
@@ -528,7 +535,7 @@ function fit() {
   if (props.tab.sessionId && (cols !== term.cols || rows !== term.rows)) {
     if (terminalStream && terminalStream.isOpen()) {
       terminalStream.sendResize(term.cols, term.rows)
-    } else {
+    } else if (!isWebMode()) {
       sshService.resize(props.tab.sessionId, term.cols, term.rows).catch(() => {})
     }
   }
@@ -599,8 +606,9 @@ function focusTerminal() {
 async function readClipboardText(): Promise<string> {
   try {
     const text = await ClipboardGetText()
-    if (typeof text === 'string' && text.length > 0) return text
-  } catch {
+    return typeof text === 'string' ? text : ''
+  } catch (error) {
+    if (isWebMode()) throw error
     /* 忽略：dev 浏览器 / 权限受限时退回 Clipboard API */
   }
   try {
@@ -622,26 +630,24 @@ function pasteText(text: string) {
 
 async function pasteFromClipboard() {
   if (!canSendInput()) return
-  const text = await readClipboardText()
-  if (text) pasteText(text)
-  focusTerminal()
+  closeMenu()
+  try {
+    const text = await readClipboardText()
+    if (text) pasteText(text)
+    focusTerminal()
+  } catch {
+    // HTTP LAN pages and denied clipboard permissions still allow a user paste
+    // into a normal text field. Keep it pending until the user submits it.
+    if (!disposed && canSendInput()) pasteDialogOpen.value = true
+  }
 }
 
-/** 键盘粘贴组合键：Ctrl+V / Cmd+V（含 Shift）与 Shift+Insert。 */
-function isPasteCombo(e: KeyboardEvent): boolean {
-  if (e.altKey) return false
-  if (e.key === 'Insert' && e.shiftKey) return true
-  if ((e.key === 'v' || e.key === 'V') && (e.ctrlKey || e.metaKey)) return true
-  return false
+async function pasteDialogText(text: string) {
+  await nextTick() // Remove the modal before checking terminal input ownership.
+  pasteText(text)
 }
 
-/** 键盘复制组合键：macOS Cmd+C / 其他平台 Ctrl+Shift+C（Ctrl+C 必须留给 SIGINT）。 */
-function isCopyCombo(e: KeyboardEvent): boolean {
-  if (e.key !== 'c' && e.key !== 'C') return false
-  if (e.altKey) return false
-  if (e.metaKey && !e.ctrlKey) return true
-  return e.ctrlKey && e.shiftKey
-}
+watch(pasteDialogOpen, open => { if (!open) void nextTick(focusTerminal) })
 
 function doCopySelection() {
   const sel = term?.getSelection()
@@ -653,11 +659,7 @@ function doCopySelection() {
  */
 function onPasteEvent(e: ClipboardEvent) {
   if (!canSendInput()) return
-  const text = e.clipboardData?.getData('text/plain') ?? ''
-  if (!text) return
-  e.preventDefault()
-  e.stopPropagation()
-  pasteText(text)
+  handleTerminalPasteEvent(e, pasteText)
 }
 
 function openMenu(e: MouseEvent) {
@@ -733,15 +735,12 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
 
-  // 剪贴板快捷键：WebView2 下 Wails 关闭了浏览器加速键，原生 Ctrl+V / Cmd+C 不会生效，
-  // 这里在捕获阶段自行处理并阻止冒泡，避免 xterm 把 Ctrl+V 当成控制字符 \x16 发给远端。
-  if (canSendInput() && isPasteCombo(e)) {
-    e.preventDefault()
-    e.stopPropagation()
-    void pasteFromClipboard()
-    return
-  }
-  if (isCopyCombo(e) && term?.hasSelection()) {
+  // Web needs the trusted native paste event; WebView2 uses the desktop runtime.
+  if (canSendInput() && handleTerminalPasteShortcut(e, isWebMode(), () => { void pasteFromClipboard() })) return
+  if (isTerminalCopyShortcut(e) && term?.hasSelection()) {
+    // Native browser copy lets xterm fill clipboardData without Clipboard API
+    // permissions. Ctrl+Shift+C keeps the explicit copy path on other platforms.
+    if (isWebMode() && e.metaKey && !e.ctrlKey) return
     e.preventDefault()
     e.stopPropagation()
     doCopySelection()
@@ -799,6 +798,7 @@ async function setupZmodem(sessionId: string) {
   zmodem = null
   try {
     zmodem = await attachZmodem({
+      writeInput: isWebMode() ? bytes => terminalStream?.send(bytes) : undefined,
       term,
       sessionId,
       writeOutput,
@@ -855,6 +855,7 @@ async function connect(keepBuffer = false): Promise<boolean> {
  *   登录横幅开头清掉，历史也仍留在回滚里可查。仅在用户显式重连/新会话时才清屏。
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
+  const attaching = isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true)
   cancelAutoReconnect()
   sudo.reset()
   disposers.forEach((d) => d())
@@ -865,7 +866,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   // 新会话：清掉上一个会话的挂起半行、alt-buffer 闸门与命令回显记录
   colorize.reset()
 
-  const sid = props.tab.clientId
+  const sid = attaching ? props.tab.sessionId : props.tab.clientId
   props.tab.sessionId = sid
   if (keepBuffer) {
     term?.write(t("\r\n\u001b[33m── 重新连接 ──\u001b[0m\r\n"))
@@ -940,6 +941,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     handleTerminalBytes(bytes)
   }, (ready) => {
     streamReady = ready
+    if (!ready && terminalStream?.wasTakenOver?.()) sessions.setStatus(props.tab.clientId, 'disconnected', t('会话已在另一页面接管，可手动重新连接'))
   })
   if (terminalStream) {
     disposers.push(() => {
@@ -954,18 +956,19 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       sudo.handleEvent(event)
     }),
     onSessionOutput(sid, (data) => {
-      if (disposed || !term || streamReady) return
+      if (isWebMode() || disposed || !term || streamReady) return
       handleTerminalBytes(base64ToBytes(data))
     }),
   )
 
   try {
     const isLocal = props.tab.kind === 'local'
-    const result = isLocal
+    const result = attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
       ? await sshService.connectLocal(sid, term?.cols ?? 80, term?.rows ?? 24)
       : await sshService.connect(sid, props.tab.node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
     if (disposed) {
-      sshService.disconnect(result.sessionId).catch(() => {})
+      const keepSession = isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId)
+      void (keepSession ? DetachWebSession(result.sessionId) : sshService.disconnect(result.sessionId)).catch(() => {})
       return false
     }
     sessions.bindSession(props.tab.clientId, result.sessionId, result.server)
@@ -1047,8 +1050,11 @@ async function reconnectSession(countLogin = true): Promise<boolean> {
   if (!term) return false
   cancelAutoReconnect()
   const prevStatus = props.tab.status
+  // Taking a browser stream back does not require a new SSH connection. A real
+  // SSH disconnect must still use Reconnect, which restores the remote PTY.
+  if (isWebMode() && prevStatus === 'disconnected' && terminalStream?.wasTakenOver?.()) return connect(true)
   // 本机终端无 SSH Reconnect；closed/error 或本机会话一律走完整 connect
-  if (props.tab.kind !== 'local' && prevStatus === 'disconnected' && props.tab.sessionId) {
+  if (props.tab.kind !== 'local' && (prevStatus === 'disconnected' || (isWebMode() && prevStatus === 'connected')) && props.tab.sessionId) {
     sessions.setStatus(props.tab.clientId, 'connecting')
     resetSteps()
     try {
@@ -1061,6 +1067,15 @@ async function reconnectSession(countLogin = true): Promise<boolean> {
       return true
     } catch (e) {
       sessions.setStatus(props.tab.clientId, 'disconnected', errorText(e))
+      return false
+    }
+  }
+  if (isWebMode() && props.tab.sessionId) {
+    try {
+      await sshService.disconnect(props.tab.sessionId)
+      sessions.setStatus(props.tab.clientId, 'disconnected')
+    } catch (e) {
+      sessions.setStatus(props.tab.clientId, 'error', errorText(e))
       return false
     }
   }
@@ -1138,7 +1153,7 @@ function writeRaw(data: string, commandHint?: string, fromUser = true, binary = 
     } else {
       terminalStream.send(data)
     }
-  } else {
+  } else if (!isWebMode()) {
     const send = (encoded: string) => fromUser
       ? sshService.writeInteractive(props.tab.sessionId, encoded, command)
       : sshService.write(props.tab.sessionId, encoded)
@@ -1410,7 +1425,8 @@ onBeforeUnmount(() => {
   zmodem?.dispose()
   disableWebGL()
   if (props.tab.sessionId) {
-    void sshService.disconnect(props.tab.sessionId).catch(() => {})
+    const keepSession = isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId)
+    void (keepSession ? DetachWebSession(props.tab.sessionId) : sshService.disconnect(props.tab.sessionId)).catch(() => {})
   }
   // 补写挂起的半行（没有换行结尾的最后一段输出，否则会随终端一起丢掉）
   if (term) {
@@ -1477,6 +1493,7 @@ onBeforeUnmount(() => {
     <TerminalSudoPopover v-if="sudoPrompt && isActiveTab" v-model:password="sudoPassword" :prompt="sudoPrompt" :anchor="sudoAnchor" :bounds="sudoBounds" :server-name="tab.serverName" :automatic="sudoAutomatic" :submitting="sudoSubmitting" :error="sudoError" @submit="sudo.submit" @cancel="sudo.cancel()" @manual="sudo.manual" @interrupt="interruptSudo" />
 
     <TerminalContextMenu v-if="menu" :position="menu" :log-tracking="logTracking" @copy="doCopy" @paste="doPaste" @select-all="doSelectAll" @clear="doClear" @font="adjustFontSize" @fullscreen="toggleFullscreen" @log-trace="toggleLogTrace" @close="closeMenu(true)" />
+    <TerminalPasteDialog v-model="pasteDialogOpen" @paste="pasteDialogText" />
   </div>
 </template>
 
@@ -1516,6 +1533,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-.terminal-search{position:absolute;z-index:35;top:8px;right:8px;display:flex;align-items:center;gap:4px;padding:6px;width:min(400px,calc(100% - 16px));flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);background:var(--surface-overlay-bg);backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);-webkit-backdrop-filter:blur(var(--glass-overlay-blur,0px)) saturate(160%);color:var(--foreground);box-shadow:var(--shadow-floating)}
+.terminal-search{position:absolute;z-index:35;top:8px;right:8px;display:flex;align-items:center;gap:4px;padding:6px;width:min(400px,calc(100% - 16px));flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-md);background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);color:var(--foreground);box-shadow:var(--shadow-floating)}
 .terminal-search input{flex-basis:120px}
 </style>
