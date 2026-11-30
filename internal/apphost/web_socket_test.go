@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,9 @@ func TestWebSocketHandlerRequiresGatewayAuthentication(t *testing.T) {
 }
 
 func TestWebSocketGatewayEventsReplayTakeoverAndLogout(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("server gateway authentication requires POSIX file permissions")
+	}
 	host := &App{}
 	f := NewWebFacade(host, false)
 	t.Cleanup(host.web.close)

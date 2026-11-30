@@ -170,7 +170,9 @@ func TestLauncherStartsOnceAndWaitsForFrontend(t *testing.T) {
 		writeDiscovery(t, filepath.Join(profile, "debug.json"), debugInfo{PID: 123, InstanceID: "new", Profile: profile, URL: server.URL, Token: "isolated", BuildID: "expected"})
 		return 123, make(chan error), nil
 	}}
-	cfg, err := prepareTarget(context.Background(), options{launch: "if-needed", appPath: binary, profile: profile, waitReadyMs: 2000, expectedBuildID: "expected"}, &logf2{quiet: true}, deps)
+	// Use the production readiness budget: creating the SQLite profile can take
+	// several seconds on Windows runners before the mock application starts.
+	cfg, err := prepareTarget(context.Background(), options{launch: "if-needed", appPath: binary, profile: profile, expectedBuildID: "expected"}, &logf2{quiet: true}, deps)
 	if err != nil || cfg.discovery.InstanceID != "new" || starts.Load() != 1 || checks.Load() < 2 {
 		t.Fatalf("cold boot failed: cfg=%+v err=%v starts=%d checks=%d", cfg, err, starts.Load(), checks.Load())
 	}
@@ -235,7 +237,7 @@ func TestLauncherCancellationAndEarlyExit(t *testing.T) {
 		done <- errors.New("exit 7")
 		return 123, done, nil
 	}
-	_, err = prepareTarget(context.Background(), options{launch: "if-needed", appPath: binary, profile: profile, waitReadyMs: 2000, expectedBuildID: "expected"}, &logf2{quiet: true}, deps)
+	_, err = prepareTarget(context.Background(), options{launch: "if-needed", appPath: binary, profile: profile, expectedBuildID: "expected"}, &logf2{quiet: true}, deps)
 	if err == nil || !strings.Contains(err.Error(), "LAUNCH_EXITED") || launchedAt.IsZero() || time.Since(launchedAt) > time.Second {
 		t.Fatalf("early exit not reported promptly: %v", err)
 	}
