@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,7 @@ func TestPasswordFilePermissionsAndContent(t *testing.T) {
 }
 
 func TestAcquireLockIsExclusiveAndKeepsLockFile(t *testing.T) {
+	requireLockSupported(t)
 	dir := filepath.Join(t.TempDir(), "data")
 	release, err := AcquireLock(dir)
 	if err != nil {
@@ -174,6 +176,7 @@ func TestAcquireLockIsExclusiveAndKeepsLockFile(t *testing.T) {
 }
 
 func TestAcquireLockRejectsSymlink(t *testing.T) {
+	requireLockSupported(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
@@ -184,5 +187,21 @@ func TestAcquireLockRejectsSymlink(t *testing.T) {
 	}
 	if _, err := AcquireLock(dir); err == nil {
 		t.Fatal("lock file symlink accepted")
+	}
+}
+
+func requireLockSupported(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("data-directory locking is unsupported on this platform")
+	}
+}
+
+func TestAcquireLockUnsupportedOnOtherPlatforms(t *testing.T) {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		t.Skip("this test covers platforms without the flock implementation")
+	}
+	if _, err := AcquireLock(t.TempDir()); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("AcquireLock() error = %v, want unsupported-platform error", err)
 	}
 }
