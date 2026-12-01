@@ -1,4 +1,6 @@
 build/bin
+build/server/bin/
+build/packages/server/
 build/dmg-stage
 build/linux-stage
 build/AppDir

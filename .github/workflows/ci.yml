@@ -264,21 +264,52 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: update-${{ matrix.artifact }}
-          path: dist/*
+          path: dist/ding-ssh-${{ github.sha }}-${{ matrix.artifact }}*
+          if-no-files-found: error
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           # 名字里带上分支与 commit，方便测试按分支下载对应的包
           name: ding-ssh-${{ github.ref_name }}-${{ matrix.artifact }}-${{ github.sha }}
-          path: |
-            build/bin/*
-            dist/*
+          path: dist/ding-ssh-${{ github.sha }}-${{ matrix.artifact }}*
+          if-no-files-found: error
+
+  build-server:
+    name: ding-ssh-server
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    needs: [go-test, frontend]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Test headless server
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags server ./... -count=1 -timeout=120s
+      - name: Package Linux amd64 server
+        env:
+          APP_VERSION: ${{ github.sha }}
+          SKIP_FRONTEND: "true"
+        run: bash scripts/package-server.sh
+      - name: Upload server package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ding-ssh-server-${{ github.ref_name }}-linux-amd64-${{ github.sha }}
+          path: build/packages/server/*
           if-no-files-found: error
 
   publish-update:
     name: Publish branch update
-    needs: build-artifacts
+    needs: [build-artifacts, build-server]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     runs-on: ubuntu-24.04
     permissions:
@@ -290,6 +321,11 @@ jobs:
           pattern: update-*
           path: dist
           merge-multiple: true
+      - name: Download server package
+        uses: actions/download-artifact@v4
+        with:
+          name: ding-ssh-server-${{ github.ref_name }}-linux-amd64-${{ github.sha }}
+          path: server-dist
       - name: Generate manifest
         env:
           UPDATE_CHANNEL: ${{ github.ref_name }}
@@ -302,4 +338,4 @@ jobs:
         run: |
           tag="${UPDATE_CHANNEL}-latest"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease --title "${UPDATE_CHANNEL} builds" --target "$GITHUB_SHA" --notes "Automatic branch builds."
-          gh release upload "$tag" dist/* --clobber
+          gh release upload "$tag" dist/* server-dist/*.tar.gz --clobber

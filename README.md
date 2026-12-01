@@ -235,14 +235,14 @@ Windows 上仓库提供两个辅助入口，只为解决「装完 Go/Node 之前
 | `package-macos.sh` | `ding-ssh-<ver>-macos-<arch>.dmg` / `.app.zip`（`arm64` 为 M 系列，`amd64` 为 Intel） |
 | `package-windows.ps1` | `ding-ssh-<ver>-windows-amd64.zip` / `-setup.exe` |
 | `package-linux.sh` | `.tar.gz` / `.deb`（nfpm，声明 gtk3 + webkit2gtk-4.1 依赖）/ `.AppImage` |
-| `package-server.sh` | 无 GTK 的 `ding-ssh-server` Linux `amd64` / `arm64` 压缩包与 `SHA256SUMS.txt` |
+| `package-server.sh` | 独立的无 GTK `ding-ssh-server` Linux `amd64` 压缩包与 `SHA256SUMS.txt`，输出至 `build/packages/server/` |
 | `set-version.py` | 写入 macOS 与 Windows 原生产物的版本元数据 |
 | `update-manifest.py` | 生成分支更新通道的 `update.json` |
 | `debug.ps1` | 调试控制面辅助脚本（端口与 token 自动读 `debug.json`） |
 
 ## 浏览器服务器模式（Linux）
 
-Linux 服务器部署使用独立的 `ding-ssh-server` 产物。它不需要 GTK、WebKitGTK
+Linux amd64 服务器部署使用独立的 `ding-ssh-server` 产物。它不需要 GTK、WebKitGTK
 或桌面窗口，在主机上提供浏览器工作区、管理员登录和 SSH 会话；桌面版的配置目录、
 钥匙串和凭据不会被复用。管理员身份首次由初始化命令创建，可通过管理命令重置密码；
 默认以专用的非 root 用户运行。
@@ -285,14 +285,24 @@ ding-ssh-server serve \
 `ProtectSystem=strict`、`PrivateTmp` 和专用 `StateDirectory`，不应改成 root 服务。完整
 的安装与 systemd 步骤见 [`build/server/README-server.md`](build/server/README-server.md)。
 
-构建两个 Linux 架构的服务端包：
+单独构建 Linux amd64 服务端及安装包：
 
 ```bash
-APP_VERSION=0.0.0-dev task build:server
+task build:server
 APP_VERSION=0.0.0-dev task package:server
 ```
 
-产物分别为 `linux-amd64` 和 `linux-arm64` 压缩包，并附带 `SHA256SUMS.txt`。命令行
+二进制输出至 `build/server/bin/ding-ssh-server-linux-amd64`，安装包
+`ding-ssh-server-<version>-linux-amd64.tar.gz` 与 `SHA256SUMS.txt` 输出至
+`build/packages/server/`，与桌面产物分开。安装包保留服务端二进制、README、systemd 单元
+和 LICENSE。已有前端构建或 CI 已下载 `frontend/dist` 时可复用：
+
+```bash
+SKIP_FRONTEND=true APP_VERSION=0.0.0-dev task package:server
+```
+
+`task build:server` 同样支持 `SKIP_FRONTEND=true`；缺少或为空的
+`frontend/dist/index.html` 会明确报错。命令行
 `-h` / `--help` 同时显示中英文帮助。`serve` 必须使用 `--model web --data-dir DIR`，
 管理员初始化和重置也必须指定同一个 `--data-dir`。
 

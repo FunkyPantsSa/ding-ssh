@@ -1,6 +1,6 @@
 # ding-ssh browser server
 
-This package runs the browser version of ding-ssh on a Linux host. It stores
+This standalone package runs the browser version of ding-ssh on a Linux amd64 host. It stores
 its administrator verifier and application data in a dedicated data directory;
 it does not use the desktop application's profile or system keyring. Run it as
 a dedicated unprivileged service account.
@@ -73,11 +73,23 @@ running the service with root privileges.
 From the repository root:
 
 ```sh
-APP_VERSION=0.0.0-dev task build:server
+task build:server
 APP_VERSION=0.0.0-dev task package:server
 ```
 
-The package task emits separate Linux `amd64` and `arm64` archives plus
-`SHA256SUMS.txt`. The server CLI requires `--model web --data-dir DIR` when
+Only Linux `amd64` is built. The binary is written to
+`build/server/bin/ding-ssh-server-linux-amd64`; the package task writes
+`ding-ssh-server-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` to
+`build/packages/server/`, separately from desktop artifacts. The archive contains
+`ding-ssh-server`, this README, the systemd service unit, and the license.
+
+To reuse a frontend build or the `frontend/dist` artifact downloaded by CI:
+
+```sh
+SKIP_FRONTEND=true APP_VERSION=0.0.0-dev task package:server
+```
+
+`SKIP_FRONTEND=true` also works with `task build:server`; it fails if
+`frontend/dist/index.html` is missing or empty. The server CLI requires `--model web --data-dir DIR` when
 serving; initialization and reset also require an explicit data directory.
 `-h` / `--help` prints Chinese and English usage.

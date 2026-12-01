@@ -234,13 +234,14 @@ On Windows, two helpers work around a terminal whose PATH predates the Go/Node i
 | `package-macos.sh` | `ding-ssh-<ver>-macos-<arch>.dmg` / `.app.zip` (`arm64` for Apple Silicon, `amd64` for Intel) |
 | `package-windows.ps1` | `ding-ssh-<ver>-windows-amd64.zip` / `-setup.exe` |
 | `package-linux.sh` | `.tar.gz` / `.deb` (nfpm, depends on gtk3 + webkit2gtk-4.1) / `.AppImage` |
+| `package-server.sh` | Standalone GTK-free `ding-ssh-server` Linux `amd64` archive and `SHA256SUMS.txt` in `build/packages/server/` |
 | `set-version.py` | Stamps macOS and Windows native package metadata |
 | `update-manifest.py` | Generates `update.json` for branch update channels |
 | `debug.ps1` | Debug control-plane helper (reads port and token from `debug.json`) |
 
 ### Browser server (Linux)
 
-The standalone `ding-ssh-server` build provides a browser workspace on Linux,
+The standalone `ding-ssh-server` build provides a browser workspace on Linux amd64,
 separate from the desktop profile and keychain. Initialize an administrator
 before starting the service. The password is entered twice without terminal
 echo, or read from a private file with mode `0600`; it is never passed as a
@@ -270,6 +271,26 @@ is disabled unless `--allow-server-terminal` is supplied. `-h` / `--help`
 prints Chinese and English usage. See
 [`build/server/README-server.md`](build/server/README-server.md) for the
 systemd deployment steps.
+
+Build the Linux amd64 server and package separately:
+
+```sh
+task build:server
+APP_VERSION=0.0.0-dev task package:server
+```
+
+The binary is written to `build/server/bin/ding-ssh-server-linux-amd64`.
+The archive `ding-ssh-server-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt`
+are written to `build/packages/server/`, separately from desktop artifacts.
+The archive includes the server binary, README, systemd unit, and license.
+To reuse a frontend build or the `frontend/dist` artifact downloaded by CI:
+
+```sh
+SKIP_FRONTEND=true APP_VERSION=0.0.0-dev task package:server
+```
+
+`task build:server` also supports `SKIP_FRONTEND=true`; it fails if
+`frontend/dist/index.html` is missing or empty.
 
 ## 7. Code map
 

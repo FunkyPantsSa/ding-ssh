@@ -121,35 +121,37 @@ tasks:
   server:frontend:
     desc: Build the frontend embedded by the headless server
     cmds:
-      - npm --prefix frontend ci
-      - npm --prefix frontend run build
+      - |
+        if [ "{{.SKIP_FRONTEND}}" = "true" ] || [ "${SKIP_FRONTEND:-false}" = "true" ]; then
+          if [ ! -s frontend/dist/index.html ]; then
+            echo "SKIP_FRONTEND=true requires frontend/dist/index.html; build or download the frontend first." >&2
+            exit 1
+          fi
+        else
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+        fi
 
   server:compile:
     internal: true
-    vars:
-      SERVER_ARCH: '{{.SERVER_ARCH | default "amd64"}}'
-      SERVER_OUT: '{{.SERVER_OUT | default "build/bin/ding-ssh-server"}}'
     cmds:
-      - node -e "require('node:fs').mkdirSync(process.argv[1], {recursive:true})" "build/bin"
+      - node -e "require('node:fs').mkdirSync(process.argv[1], {recursive:true})" "build/server/bin"
       - >-
-        CGO_ENABLED=0 GOOS=linux GOARCH={{.SERVER_ARCH}}
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64
         go build -tags server,production -trimpath
-        -o "{{.SERVER_OUT}}" .
+        -o "build/server/bin/ding-ssh-server-linux-amd64" .
 
   build:server:
-    desc: Build the headless browser server for Linux amd64 and arm64
+    desc: Build the standalone headless browser server for Linux amd64
     cmds:
       - task: server:frontend
       - task: server:compile
-        vars: {SERVER_ARCH: amd64, SERVER_OUT: build/bin/ding-ssh-server-linux-amd64}
-      - task: server:compile
-        vars: {SERVER_ARCH: arm64, SERVER_OUT: build/bin/ding-ssh-server-linux-arm64}
 
   package:server:
-    desc: Package the headless browser server for Linux
+    desc: Package the standalone headless browser server for Linux amd64
     env:
       APP_VERSION: '{{.APP_VERSION | default ""}}'
-      SERVER_ARCHES: '{{.SERVER_ARCHES | default "amd64 arm64"}}'
+      SKIP_FRONTEND: '{{.SKIP_FRONTEND}}'
     cmds:
       - scripts/package-server.sh
 
