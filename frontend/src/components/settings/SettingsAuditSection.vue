@@ -31,7 +31,7 @@ const undoAudit = (rec: AuditRecordView) => auditSection.undo(rec)
 const formatAuditTime = (ts: number): string => {
   const d = new Date(ts)
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 const AUDIT_SOURCE_LABEL: Record<string, string> = {mcp: 'MCP', http: 'HTTP', get ui() { return t("界面") }}
 const auditSourceLabel = (source: string): string => AUDIT_SOURCE_LABEL[source] ?? source
@@ -100,7 +100,7 @@ onMounted(async () => {
         class="px-5 py-3 border-b border-slate-800/60 text-xs space-y-1"
       >
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="font-mono text-slate-500">{{ formatAuditTime(rec.ts) }}</span>
+          <time :datetime="new Date(rec.ts).toISOString()" class="font-mono text-slate-500 whitespace-nowrap">{{ formatAuditTime(rec.ts) }}</time>
           <span class="px-1.5 py-0.5 rounded bg-surface-raised text-slate-300">{{ auditSourceLabel(rec.source) }}</span>
           <span class="font-mono text-slate-200 break-all">{{ rec.tool }}</span>
           <span v-if="rec.cap" class="font-mono text-[11px] text-signal break-all">{{ rec.cap }}</span>

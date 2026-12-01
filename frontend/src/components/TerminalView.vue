@@ -192,7 +192,7 @@ const sudo = useSudoAssistant({
   focusTerminal,
   resetInput,
 })
-const {prompt: sudoPrompt, sensitive: sudoSensitive, automatic: sudoAutomatic, password: sudoPassword, submitting: sudoSubmitting, error: sudoError} = sudo
+const {prompt: sudoPrompt, sensitive: sudoSensitive, automatic: sudoAutomatic, remainingSeconds: sudoRemainingSeconds, password: sudoPassword, submitting: sudoSubmitting, error: sudoError} = sudo
 const sudoAnchor = ref<CursorAnchor | null>(null)
 const sudoBounds = ref({width: 0, height: 0})
 function positionSudo() {
@@ -1490,7 +1490,7 @@ onBeforeUnmount(() => {
 
     <TerminalCompletionPanel v-if="suggestions.length && panelPos" ref="panelEl" :items="suggestions" :position="panelPos" :navigating="navigating" :selected-index="selectedIdx" :hotkey-label="formatHotkeyLabel(settings.completionNavHotkey || DEFAULT_COMPLETION_NAV_HOTKEY)" :source-label="sourceLabel" @hover="enterNavigation" @accept="acceptSuggestion" />
 
-    <TerminalSudoPopover v-if="sudoPrompt && isActiveTab" v-model:password="sudoPassword" :prompt="sudoPrompt" :anchor="sudoAnchor" :bounds="sudoBounds" :server-name="tab.serverName" :automatic="sudoAutomatic" :submitting="sudoSubmitting" :error="sudoError" @submit="sudo.submit" @cancel="sudo.cancel()" @manual="sudo.manual" @interrupt="interruptSudo" />
+    <TerminalSudoPopover v-if="sudoPrompt && isActiveTab" v-model:password="sudoPassword" :prompt="sudoPrompt" :anchor="sudoAnchor" :bounds="sudoBounds" :server-name="tab.serverName" :automatic="sudoAutomatic" :remaining-seconds="sudoRemainingSeconds" :submitting="sudoSubmitting" :error="sudoError" @submit="sudo.submit" @cancel="sudo.cancel()" @manual="sudo.manual" @interrupt="interruptSudo" />
 
     <TerminalContextMenu v-if="menu" :position="menu" :log-tracking="logTracking" @copy="doCopy" @paste="doPaste" @select-all="doSelectAll" @clear="doClear" @font="adjustFontSize" @fullscreen="toggleFullscreen" @log-trace="toggleLogTrace" @close="closeMenu(true)" />
     <TerminalPasteDialog v-model="pasteDialogOpen" @paste="pasteDialogText" />

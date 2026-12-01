@@ -62,17 +62,34 @@ jobs:
           fi
       - name: Go tests
         run: go test -tags gtk3 ./internal/... ./cmd/...
-      - name: Frontend typecheck
+      - name: Install frontend dependencies
         working-directory: frontend
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
+      - name: Frontend typecheck and build
+        working-directory: frontend
+        run: npm run build
       - name: Upload frontend dist
         uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
           path: frontend/dist
           if-no-files-found: error
+
+  go-test-windows:
+    name: Windows Go tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test native terminals, SSH, SFTP and storage
+        run: go test ./internal/... ./cmd/... -count=1 -timeout=120s
 
   build:
     name: Build ${{ matrix.artifact }}
@@ -303,7 +320,7 @@ jobs:
 
   publish:
     name: GitHub Release
-    needs: [build, build-server]
+    needs: [build, build-server, go-test-windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     steps:

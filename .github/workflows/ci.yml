@@ -94,8 +94,12 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run build
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Frontend tests
+        run: npm test
+      - name: Frontend typecheck and build
+        run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
       - name: Upload frontend dist

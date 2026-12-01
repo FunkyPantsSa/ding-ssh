@@ -77,6 +77,17 @@ func (a *App) GetPerformanceSnapshot() map[string]any {
 	if a.manager != nil {
 		backend["sessionCount"] = len(a.manager.List())
 	}
+	// Runtime-only values are part of the performance snapshot so the UI has a
+	// single source of truth instead of polling a second status endpoint.
+	var runtimeStatus = map[string]int64{}
+	if a.startedAt > 0 {
+		runtimeStatus["uptimeSec"] = (time.Now().UnixMilli() - a.startedAt) / 1000
+	}
+	addProcessUsage(runtimeStatus)
+	backend["uptimeSec"] = runtimeStatus["uptimeSec"]
+	if peak, ok := runtimeStatus["processPeakRSSBytes"]; ok {
+		backend["processPeakRSSBytes"] = peak
+	}
 	summary := map[string]any{
 		"cpuPercent":          snap.Summary.CPUPercent,
 		"rssBytes":            snap.Summary.RSSBytes,

@@ -2,6 +2,7 @@ import {ref} from 'vue'
 import {errorText} from '../i18n'
 import {sshService} from '../services/ssh'
 import type {SudoPromptEvent} from '../types'
+import {normalizeSudoAutoSubmitDelaySeconds} from '../utils/sudo'
 
 interface Options {
   sessionId: () => string
@@ -15,16 +16,25 @@ export function useSudoAssistant(options: Options) {
   const prompt = ref<SudoPromptEvent | null>(null)
   const sensitive = ref(false)
   const automatic = ref(false)
+  const remainingSeconds = ref(0)
   const password = ref('')
   const submitting = ref(false)
   const error = ref('')
   let autoTimer: ReturnType<typeof setTimeout> | undefined
+  let countdownTimer: ReturnType<typeof setInterval> | undefined
   let expiryTimer: ReturnType<typeof setTimeout> | undefined
   let sequence = 0
 
+  function stopAutoSubmit() {
+    clearTimeout(autoTimer); clearInterval(countdownTimer)
+    autoTimer = undefined; countdownTimer = undefined
+    remainingSeconds.value = 0
+  }
+
   function stopTimers() {
-    clearTimeout(autoTimer); clearTimeout(expiryTimer)
-    autoTimer = undefined; expiryTimer = undefined
+    stopAutoSubmit()
+    clearTimeout(expiryTimer)
+    expiryTimer = undefined
   }
 
   function hide() {
@@ -44,8 +54,7 @@ export function useSudoAssistant(options: Options) {
   }
 
   function manual(initial = '') {
-    clearTimeout(autoTimer)
-    autoTimer = undefined
+    stopAutoSubmit()
     automatic.value = false
     password.value = initial
   }
@@ -56,8 +65,7 @@ export function useSudoAssistant(options: Options) {
     if (!options.active() || Date.now() >= current.expiresAt) { cancel(false); return }
     const useSaved = automatic.value
     if (!useSaved && !password.value) return
-    clearTimeout(autoTimer)
-    autoTimer = undefined
+    stopAutoSubmit()
     submitting.value = true
     error.value = ''
     const entered = password.value
@@ -99,7 +107,15 @@ export function useSudoAssistant(options: Options) {
     }
     prompt.value = event
     automatic.value = event.hasSavedPassword && !event.retry
-    if (automatic.value) autoTimer = setTimeout(() => { void submit() }, 1000)
+    if (automatic.value) {
+      const delaySeconds = normalizeSudoAutoSubmitDelaySeconds(event.autoSubmitDelaySeconds)
+      const deadline = Date.now() + delaySeconds * 1000
+      remainingSeconds.value = delaySeconds
+      autoTimer = setTimeout(() => { void submit() }, delaySeconds * 1000)
+      countdownTimer = setInterval(() => {
+        remainingSeconds.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+      }, 1000)
+    }
     expiryTimer = setTimeout(() => cancel(), Math.max(0, event.expiresAt - Date.now()))
   }
 
@@ -115,5 +131,5 @@ export function useSudoAssistant(options: Options) {
     sequence = 0
   }
 
-  return {prompt, sensitive, automatic, password, submitting, error, handleEvent, submit, manual, cancel, terminalInput, reset}
+  return {prompt, sensitive, automatic, remainingSeconds, password, submitting, error, handleEvent, submit, manual, cancel, terminalInput, reset}
 }

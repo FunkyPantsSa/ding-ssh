@@ -3,6 +3,8 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {t as $t, errorText} from '../../i18n'
 import Icon from '../Icon.vue'
 import ToggleSwitch from '../ToggleSwitch.vue'
+import PerformanceTrendChart from './PerformanceTrendChart.vue'
+import {sampleTime} from './performance-chart'
 import {Button, Select} from '../ui'
 import {isWebMode} from '../../services/web-runtime'
 import {frontendRuntimeStatus} from '../../utils/runtime-status'
@@ -24,6 +26,7 @@ const intervalMs = ref(2000)
 const sortKey = ref<'cpuPercent' | 'rssBytes'>('cpuPercent')
 const expanded = ref(false)
 const exportMessage = ref('')
+const bridgeMs = ref<number>()
 let timer: number | undefined
 
 const webMode = computed(() => isWebMode())
@@ -37,7 +40,8 @@ const processes = computed(() => {
 })
 const history = computed(() => {
   const source = Array.isArray(snapshot.value?.history) && snapshot.value!.history!.length ? snapshot.value!.history! : localHistory.value
-  return source.slice(-150)
+  const end = sampleTime(snapshot.value?.sampledAt) ?? Date.now()
+  return source.filter(item => (sampleTime(item.at) ?? end) >= end - 300000).slice(-300)
 })
 
 function hasValue(value: unknown): value is number {
@@ -57,25 +61,17 @@ function fmtNumber(value: unknown, digits = 1) {
 function fmtPercent(value: unknown) {
   return hasValue(value) ? `${Number(value).toFixed(1)}%` : $t('不可用')
 }
-function chart(values: number[]) {
-  if (values.length < 2) return ''
-  const max = Math.max(1, ...values)
-  return values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(2)},${(36 - value / max * 31).toFixed(2)}`).join(' ')
-}
-const cpuPoints = computed(() => chart(history.value.map((item) => Number(item.cpuPercent)).filter(Number.isFinite)))
-const memoryPoints = computed(() => {
-  const values = history.value.map((item) => Number(item.rssBytes)).filter(Number.isFinite)
-  if (values.length < 2) return ''
-  const min = Math.min(...values), max = Math.max(min + 1, ...values)
-  return values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(2)},${(36 - (value - min) / (max - min) * 31).toFixed(2)}`).join(' ')
-})
-const gpuPoints = computed(() => {
+const cpuSamples = computed(() => history.value.map(item => ({at: item.at, value: item.cpuPercent})))
+const memorySamples = computed(() => history.value.map(item => ({at: item.at, value: item.rssBytes})))
+const gpuSamples = computed(() => {
   const reportedInterval = Number(snapshot.value?.intervalMs)
   const sampleInterval = reportedInterval > 0 ? reportedInterval : intervalMs.value
-  const values = history.value.map((item) => hasValue(item.gpuPercent)
-    ? Number(item.gpuPercent)
-    : hasValue(item.gpuTimeMs) && sampleInterval > 0 ? Number(item.gpuTimeMs) / sampleInterval * 100 : Number.NaN)
-  return chart(values.filter(Number.isFinite))
+  return history.value.map((item, index, entries) => {
+    const previousTime = sampleTime(entries[index - 1]?.at)
+    const currentTime = sampleTime(item.at)
+    const elapsed = previousTime !== null && currentTime !== null && currentTime > previousTime ? currentTime - previousTime : sampleInterval
+    return {at: item.at, value: hasValue(item.gpuPercent) ? Number(item.gpuPercent) : hasValue(item.gpuTimeMs) ? Number(item.gpuTimeMs) / elapsed * 100 : null}
+  })
 })
 const gpuValueAvailable = computed(() => gpu.value?.status === 'available' && hasValue(gpu.value.directTimeMs))
 const gpuStateText = computed(() => {
@@ -97,6 +93,8 @@ function mergeFrontend(s: PerformanceSnapshot): PerformanceSnapshot {
       domCount: browser.domCount,
       pendingOutputBytes: browser.pendingOutputBytes ?? s.frontend?.outputBacklog,
       jsHeapBytes: browser.jsHeapBytes,
+      maxDelayMs: browser.maxDelayMs,
+      peakOutputBytes: browser.peakOutputBytes,
     },
   }
 }
@@ -105,16 +103,18 @@ async function refresh() {
   if (!props.active || refreshing.value) return
   refreshing.value = true
   error.value = ''
+  const started = performance.now()
   try {
     const next = mergeFrontend(await GetPerformanceSnapshot())
     snapshot.value = next
+    bridgeMs.value = Math.round(performance.now() - started)
     localHistory.value = [...localHistory.value, {
-      at: Date.now(),
+      at: next.sampledAt || Date.now(),
       cpuPercent: Number(next.summary?.cpuPercent),
       rssBytes: Number(next.summary?.rssBytes),
       gpuTimeMs: hasValue(next.gpu?.directTimeMs) ? Number(next.gpu?.directTimeMs) : null,
       gpuPercent: hasValue(next.gpu?.directPercent) ? Number(next.gpu?.directPercent) : null,
-    }].filter((item) => Number.isFinite(item.cpuPercent) || Number.isFinite(item.rssBytes)).slice(-150)
+    }].filter((item) => Number.isFinite(item.cpuPercent) || Number.isFinite(item.rssBytes)).slice(-300)
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -246,6 +246,20 @@ onBeforeUnmount(() => {
         <div class="neo px-4 py-3"><p class="text-[11px] text-slate-500">{{ $t('所属进程数') }}</p><p class="mt-1.5 text-lg font-semibold font-mono text-slate-100">{{ summary.processCount ?? processes.length }}</p></div>
       </div>
 
+      <div class="neo px-5 py-4">
+        <div class="flex items-center justify-between gap-3">
+          <h4 class="text-sm font-medium text-slate-200">{{ $t('应用运行状态') }}</h4>
+          <span class="text-xs text-slate-500">{{ snapshot.sampledAt ? $t('性能采样：{0}', [new Date(snapshot.sampledAt).toLocaleString()]) : '—' }}</span>
+        </div>
+        <div class="metric-list mt-2">
+          <div><span>{{ $t('应用桥接') }}</span><b>{{ bridgeMs === undefined ? $t('不可用') : $t('已响应（{0} ms）', [bridgeMs]) }}</b></div>
+          <div><span>{{ $t('已运行') }}</span><b>{{ hasValue(backend.uptimeSec) ? $t('{0} 秒', [backend.uptimeSec]) : $t('不可用') }}</b></div>
+          <div><span>{{ $t('主进程峰值常驻内存') }}</span><b>{{ fmtBytes(backend.processPeakRSSBytes) }}</b></div>
+          <div><span>{{ $t('前端定时器峰值延迟') }}</span><b>{{ hasValue(frontend.maxDelayMs) ? `${fmtNumber(frontend.maxDelayMs, 0)} ms` : $t('不可用') }}</b></div>
+          <div><span>{{ $t('单终端待解析输出峰值') }}</span><b>{{ fmtBytes(frontend.peakOutputBytes) }}</b></div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="neo px-4 py-3"><p class="text-[11px] text-slate-500">{{ $t('本地终端任务 CPU') }}</p><p class="mt-1.5 text-lg font-semibold font-mono text-slate-100">{{ fmtPercent(summary.localTaskCpuPercent) }}</p></div>
         <div class="neo px-4 py-3"><p class="text-[11px] text-slate-500">{{ $t('本地终端任务 RSS') }}</p><p class="mt-1.5 text-lg font-semibold font-mono text-slate-100">{{ fmtBytes(summary.localTaskRssBytes) }}</p></div>
@@ -255,10 +269,10 @@ onBeforeUnmount(() => {
 
       <div class="neo px-5 py-4 space-y-4">
         <div class="flex items-center justify-between"><h4 class="text-sm font-medium text-slate-200">{{ $t('最近 5 分钟') }}</h4><span class="text-xs text-slate-500">{{ snapshot.sampledAt ? new Date(snapshot.sampledAt).toLocaleTimeString() : '—' }}</span></div>
-        <div class="grid md:grid-cols-3 gap-4">
-          <div><div class="flex justify-between text-xs text-slate-500"><span>{{ $t('CPU') }}</span><span>{{ fmtPercent(summary.cpuPercent) }}</span></div><svg viewBox="0 0 100 40" preserveAspectRatio="none" class="perf-chart" role="img" :aria-label="$t('CPU 趋势')"><polyline v-if="cpuPoints" :points="cpuPoints" /></svg><p v-if="!cpuPoints" class="chart-empty">{{ $t('等待采样…') }}</p></div>
-          <div><div class="flex justify-between text-xs text-slate-500"><span>{{ $t('内存（RSS）') }}</span><span>{{ fmtBytes(summary.rssBytes) }}</span></div><svg viewBox="0 0 100 40" preserveAspectRatio="none" class="perf-chart memory" role="img" :aria-label="$t('内存趋势')"><polyline v-if="memoryPoints" :points="memoryPoints" /></svg><p v-if="!memoryPoints" class="chart-empty">{{ $t('等待采样…') }}</p></div>
-          <div><div class="flex justify-between text-xs text-slate-500"><span>{{ $t('直接 GPU 时间占比') }}</span><span>{{ gpuValueAvailable ? fmtPercent(gpu?.directPercent) : gpuStateText }}</span></div><svg viewBox="0 0 100 40" preserveAspectRatio="none" class="perf-chart gpu" role="img" :aria-label="$t('GPU 趋势')"><polyline v-if="gpuPoints" :points="gpuPoints" /></svg><p v-if="!gpuPoints" class="chart-empty">{{ gpuStateText }}</p></div>
+        <div class="performance-trends">
+          <div class="min-w-0"><div class="flex justify-between gap-2 text-xs text-slate-500"><span>{{ $t('CPU') }}</span><span class="shrink-0 font-mono">{{ fmtPercent(summary.cpuPercent) }}</span></div><PerformanceTrendChart :samples="cpuSamples" unit="%" :label="$t('CPU 趋势')" :sampled-at="snapshot.sampledAt" :interval-ms="intervalMs" /></div>
+          <div class="min-w-0"><div class="flex justify-between gap-2 text-xs text-slate-500"><span>{{ $t('内存（RSS）') }}</span><span class="shrink-0 font-mono">{{ fmtBytes(summary.rssBytes) }}</span></div><PerformanceTrendChart :samples="memorySamples" unit="bytes" :label="$t('内存趋势')" tone="memory" :sampled-at="snapshot.sampledAt" :interval-ms="intervalMs" /></div>
+          <div class="min-w-0"><div class="flex justify-between gap-2 text-xs text-slate-500"><span>{{ $t('直接 GPU 时间占比') }}</span><span class="shrink-0 font-mono">{{ gpuValueAvailable ? fmtPercent(gpu?.directPercent) : gpuStateText }}</span></div><PerformanceTrendChart :samples="gpuSamples" unit="%" :label="$t('GPU 趋势')" tone="gpu" :sampled-at="snapshot.sampledAt" :interval-ms="intervalMs" :empty-text="gpuStateText" /></div>
         </div>
       </div>
 
@@ -291,9 +305,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.perf-chart{width:100%;height:92px;margin-top:8px;border-radius:var(--radius-small);background:linear-gradient(to bottom,color-mix(in srgb,var(--text-primary) 4%,transparent),transparent)}
-.perf-chart polyline{fill:none;stroke:var(--accent-bg);stroke-width:1.5;vector-effect:non-scaling-stroke}.perf-chart.memory polyline{stroke:var(--status-success)}.perf-chart.gpu polyline{stroke:var(--status-warning)}
-.chart-empty{height:92px;margin-top:8px;display:grid;place-items:center;border-radius:var(--radius-small);background:color-mix(in srgb,var(--text-primary) 3%,transparent);font-size:11px;color:var(--text-secondary)}
+.performance-trends{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:24px}
 .metric-list>div{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--border-subtle);font-size:12px}.metric-list>div:last-child{border-bottom:0}.metric-list span{color:var(--text-secondary)}.metric-list b{font-family:var(--font-mono);font-weight:500;color:var(--text-primary)}
 table th,table td{padding:10px 20px;text-align:left;border-bottom:1px solid var(--border-subtle);white-space:nowrap}table th{color:var(--text-secondary);font-weight:500}table td{color:var(--text-primary)}.process-name{display:block;max-width:24rem;overflow:hidden;text-overflow:ellipsis}.ownership{display:block;margin-top:3px;color:var(--text-secondary);font-size:11px}.performance-error{color:var(--status-error)}
 </style>

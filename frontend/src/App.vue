@@ -15,6 +15,7 @@ import {EventsOn} from './services/desktop'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from './components/Icon.vue'
 import {useWorkspaceLayout} from './composables/useWorkspaceLayout'
+import {usePageMeta} from './composables/usePageMeta'
 import SftpPanel from './components/SftpPanel.vue'
 import SysInfoPanel from './components/SysInfoPanel.vue'
 import TransferHistoryPanel from './components/TransferHistoryPanel.vue'
@@ -240,16 +241,7 @@ const unlocking = ref(false)
 
 watch(() => sessions.activeId, id => { if (id) ui.showWorkspace() })
 
-const pageMeta: Record<string, [string, string]> = {
-  home: [t("首页"), t("连接 · 会话 · 概览")],
-  workspace: [t("终端"), t("终端 · 会话 · 文件")],
-  servers: [t("服务器管理"), t("节点 · 分组 · 在线状态")],
-  tunnel: [t("SSH 隧道"), t("本地 / 远程 / 动态转发")],
-  settings: [t("设置"), t("通用 · 连接说明 · 外观 · 安全 · 迁移")],
-}
-
-const pageTitle = computed(() => pageMeta[ui.view]?.[0] ?? t("工作区"))
-const pageSub = computed(() => pageMeta[ui.view]?.[1] ?? '')
+const {pageTitle, pageSub} = usePageMeta(() => ui.view)
 
 const onlineCount = computed(() => sessions.tabs.filter((t) => t.status === 'connected').length)
 

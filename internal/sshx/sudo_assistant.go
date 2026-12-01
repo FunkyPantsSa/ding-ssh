@@ -47,6 +47,7 @@ func (s *Session) sudoEventLocked(state string, sensitive bool) models.SudoPromp
 		HasSavedPassword: !s.sudo.submitted && s.sudo.user == s.server.User &&
 			(s.server.AuthType == "password" || s.server.AuthType == "") && s.server.Password != "",
 		Retry: s.sudo.submitted, Sensitive: sensitive, ExpiresAt: s.sudo.until.UnixMilli(),
+		AutoSubmitDelaySeconds: models.NormalizeSudoAutoSubmitDelaySeconds(s.server.SudoAutoSubmitDelaySeconds),
 	}
 }
 

@@ -468,6 +468,7 @@ export class SecurityStatus {
 
 export class ServerNode {
     "sudoAutoFill"?: boolean;
+    "sudoAutoSubmitDelaySeconds"?: number;
     "jumpServerMode"?: boolean;
     "identityFiles"?: string[];
     "identityAgent"?: string;

@@ -13,6 +13,7 @@ const props = defineProps<{
   bounds: {width: number; height: number}
   serverName: string
   automatic: boolean
+  remainingSeconds: number
   submitting: boolean
   error: string
 }>()
@@ -60,7 +61,7 @@ onBeforeUnmount(() => observer?.disconnect())
     @keydown="onKey" @pointerdown.stop @click.stop>
     <div class="flex items-center gap-2 font-medium"><Icon name="lock" :size="14" /><span>{{ t('sudo 身份验证') }}</span></div>
     <p class="sudo-identity" :title="`${prompt.user} · ${serverName}`">{{ prompt.user }} · {{ serverName }}</p>
-    <p v-if="automatic" class="sudo-hint" role="status">{{ t('将使用保存的登录密码，1 秒后自动提交') }}</p>
+    <p v-if="automatic" class="sudo-hint" role="status">{{ submitting ? t('处理中…') : t('将使用保存的登录密码，{0} 秒后自动提交', [remainingSeconds]) }}</p>
     <template v-else>
       <p v-if="prompt.retry" class="sudo-hint">{{ t('密码未通过验证，请重新输入') }}</p>
       <Input ref="input" v-model="password" type="password" autocomplete="off" :clearable="false" :disabled="submitting" :aria-label="t('sudo 密码')" :placeholder="t('输入密码，仅用于本次验证')" />

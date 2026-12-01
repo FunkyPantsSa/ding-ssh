@@ -286,9 +286,33 @@ onBeforeUnmount(() => {
         </div>
         <div class="sys-card neo-flat p-4 process-card" :style="{order: order.indexOf('processes')}">
           <h4 class="text-xs font-semibold mb-3">{{ $t('进程 ·') }} {{ snap?.processes?.length ?? 0 }}</h4>
-          <input v-model="search" :aria-label="$t('搜索进程')" :placeholder="$t('搜索 PID、用户或命令')" class="w-full bg-transparent border rounded px-2 py-1 text-xs mb-3" />
-          <div class="process-scroll" tabindex="0" :aria-label="$t('进程表，可横向滚动')"><table class="process-table text-xs"><thead><tr><th>{{ $t('PID / 用户') }}</th><th><button @click="sort='cpu'">CPU % {{ sort === 'cpu' ? '↓' : '' }}</button></th><th><button @click="sort='memory'">{{ $t('内存 %') }} {{ sort === 'memory' ? '↓' : '' }}</button></th><th>{{ $t('驻留内存') }}</th><th>{{ $t('状态') }}</th><th>{{ $t('累计 CPU 时间') }}</th><th>{{ $t('命令') }}</th></tr></thead>
-          <tbody><tr v-for="p in processes" :key="p.pid"><td class="pr-3 py-2">{{ p.pid }}<small class="block text-mist">{{ p.user }}</small></td><td class="pr-3">{{ p.cpu.toFixed(1) }}</td><td class="pr-3">{{ p.memory.toFixed(1) }}</td><td class="pr-3">{{ p.resident }}</td><td class="pr-3">{{ p.state }}</td><td class="pr-3">{{ p.time }}</td><td><details><summary class="max-w-48 truncate cursor-pointer" :title="p.command">{{ p.command }}</summary><p class="whitespace-normal max-w-96 break-all">{{ p.command }}</p></details></td></tr></tbody></table></div>
+          <input v-model="search" :aria-label="$t('搜索进程')" :placeholder="$t('搜索 PID、用户或命令')" class="process-search w-full bg-transparent border rounded px-2 py-1 text-xs" />
+          <div class="process-scroll" role="region" tabindex="0" :aria-label="$t('进程表，可横向滚动')">
+            <table class="process-table text-xs">
+              <thead>
+                <tr>
+                  <th scope="col">{{ $t('PID / 用户') }}</th>
+                  <th scope="col" class="process-number" :aria-sort="sort === 'cpu' ? 'descending' : 'none'"><button type="button" @click="sort='cpu'">CPU % <span aria-hidden="true">{{ sort === 'cpu' ? '↓' : '' }}</span></button></th>
+                  <th scope="col" class="process-number" :aria-sort="sort === 'memory' ? 'descending' : 'none'"><button type="button" @click="sort='memory'">{{ $t('内存 %') }} <span aria-hidden="true">{{ sort === 'memory' ? '↓' : '' }}</span></button></th>
+                  <th scope="col" class="process-number">{{ $t('驻留内存') }}</th>
+                  <th scope="col">{{ $t('状态') }}</th>
+                  <th scope="col" class="process-number">{{ $t('累计 CPU 时间') }}</th>
+                  <th scope="col">{{ $t('命令') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="p in processes" :key="p.pid">
+                  <th scope="row" class="process-identity">{{ p.pid }}<small class="block text-mist">{{ p.user }}</small></th>
+                  <td class="process-number">{{ p.cpu.toFixed(1) }}</td>
+                  <td class="process-number">{{ p.memory.toFixed(1) }}</td>
+                  <td class="process-number">{{ p.resident }}</td>
+                  <td>{{ p.state }}</td>
+                  <td class="process-number">{{ p.time }}</td>
+                  <td><details><summary class="max-w-48 truncate cursor-pointer" :title="p.command">{{ p.command }}</summary><p class="whitespace-normal max-w-96 break-all">{{ p.command }}</p></details></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <p v-if="!processes.length" class="text-xs text-mist mt-2">{{ $t('暂无匹配进程') }}</p>
           <p class="text-xs text-mist mt-3">{{ $t('进程 CPU 可超过 100%；驻留内存沿用 top 单位，无后缀时为 KiB。状态 R 运行、S 休眠、D 等待、Z 僵尸。') }}</p>
         </div>
@@ -310,12 +334,28 @@ onBeforeUnmount(() => {
 .resource-card svg { height: 36px; width: 100%; margin-top: 12px; }
 .process-card { grid-column: 1 / -1; }
 .status-footer { grid-column: 1 / -1; order: 100; }
-.process-scroll { max-width: 100%; overflow-x: auto; max-height: 520px; }
+.process-search { display: block; min-width: 0; margin-bottom: 12px; }
+.process-scroll {
+  /* Sticky cells need an opaque surface even when the surrounding card is glass. */
+  --process-cell-bg: var(--interactive-active-bg);
+  max-width: 100%; max-height: 520px; overflow: auto;
+  position: relative; isolation: isolate; overscroll-behavior: contain;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-control);
+  scrollbar-gutter: stable;
+}
+.process-scroll:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
 .process-table { width: 100%; min-width: 780px; border-collapse: separate; border-spacing: 0; text-align: left; white-space: nowrap; }
-.process-table th { position: sticky; top: 0; background: var(--background); z-index: 1; font-weight: 600; }
+.process-table thead th { position: sticky; top: 0; background: var(--process-cell-bg); z-index: 2; font-weight: 600; }
 .process-table th, .process-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
-.process-table th:first-child, .process-table td:first-child { padding-left: 0; }
-.process-table th button { white-space: nowrap; }
+.process-table tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--process-cell-bg); border-right: 1px solid var(--border-subtle); min-width: 100px; }
+.process-table thead th:first-child { z-index: 3; }
+.process-table .process-identity { font-weight: 400; }
+.process-table .process-number { text-align: right; font-variant-numeric: tabular-nums; }
+.process-table thead button { white-space: nowrap; min-height: 24px; }
+.process-table tbody tr:last-child > * { border-bottom: 0; }
 .process-table tbody tr:hover { background: var(--secondary-glow); }
+@supports (background: rgb(from red r g b / 1)) {
+  .process-scroll { --process-cell-bg: rgb(from var(--surface-raised-bg) r g b / 1); }
+}
 button:disabled { opacity: .45; cursor: default; }
 </style>

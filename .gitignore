@@ -1,6 +1,6 @@
 build/bin
 build/server/bin/
-build/packages/server/
+/build/packages/
 build/dmg-stage
 build/linux-stage
 build/AppDir
@@ -9,6 +9,7 @@ node_modules
 frontend/dist
 # 本地冒烟运行目录（调试日志、临时配置、截图等），不入版本控制
 .smoke/
+/output/
 # 本机构建缓存（沙箱内 go build 的 GOCACHE 落点）
 .go-cache/
 # 权限修复记录，不入版本控制

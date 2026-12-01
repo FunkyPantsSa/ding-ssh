@@ -10,7 +10,7 @@ vi.mock('../../services/backend', () => ({
 }))
 vi.mock('../../services/web-runtime', () => ({isWebMode: () => false}))
 vi.mock('../../utils/runtime-status', () => ({
-  frontendRuntimeStatus: () => ({lastDelayMs: 0, terminalCount: 0, webglCount: 0, domCount: 0, pendingOutputBytes: 0}),
+  frontendRuntimeStatus: () => ({lastDelayMs: 4, maxDelayMs: 329, terminalCount: 4, webglCount: 4, domCount: 0, pendingOutputBytes: 0, peakOutputBytes: 4665}),
 }))
 
 function snapshot(gpuStatus: 'available' | 'unsupported', gpuTime: number | null) {
@@ -59,6 +59,29 @@ describe('performance settings', () => {
     expect(wrapper.text()).toContain('0.0 ms')
     wrapper.unmount()
     expect(SetPerformanceMonitoring).toHaveBeenLastCalledWith(false, 2000, false)
+  })
+
+  it('shows runtime status details alongside performance metrics', async () => {
+    vi.mocked(GetPerformanceSnapshot).mockResolvedValue({
+      ...snapshot('unsupported', null),
+      backend: {heapBytes: 1024, runtimeBytes: 2048, goroutines: 4, gcCount: 1, sessionCount: 2, uptimeSec: 1476, processPeakRSSBytes: 135 * 1024 * 1024},
+      sampledAt: '2026-12-01T02:33:35.000Z',
+    })
+    const wrapper = mount(SettingsPerformanceSection)
+    await flushPromises()
+    const runtime = wrapper.get('.neo h4')
+    expect(runtime.text()).toBe('应用运行状态')
+    expect(wrapper.text()).toContain('已运行')
+    expect(wrapper.text()).toContain('1476 秒')
+    expect(wrapper.text()).toContain('主进程峰值常驻内存')
+    expect(wrapper.text()).toContain('135.0 MiB')
+    expect(wrapper.text()).toContain('前端定时器峰值延迟')
+    expect(wrapper.text()).toContain('329 ms')
+    expect(wrapper.text()).toContain('单终端待解析输出峰值')
+    expect(wrapper.text()).toContain('4.6 KB')
+    expect(wrapper.text()).toContain('应用桥接')
+    expect(wrapper.text()).toContain('性能采样：')
+    wrapper.unmount()
   })
 
   it('identifies executables and keeps unknown app children distinct from terminal tasks', async () => {

@@ -205,7 +205,8 @@ html[data-tone="light"][data-preset="arc-sunset"] {
 
 /* ---------- 主壳网格：导航 + 悬浮工作台 ---------- */
 .app-layout, .shell {
-  height: calc(100% - 32px) !important;
+  /* Web and Linux have no custom title bar to reserve space for. */
+  height: calc(100% - var(--window-titlebar-h, 0px)) !important;
   min-height: 0;
   display: grid !important;
   grid-template-columns: var(--nav-w) minmax(0, 1fr) !important;

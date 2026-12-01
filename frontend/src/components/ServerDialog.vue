@@ -15,6 +15,7 @@ import {useCredentialsStore} from '../stores/credentials'
 import {useServersStore} from '../stores/servers'
 import {useGroupsStore} from '../stores/groups'
 import {normalizeGroupPath, validateGroupNameInput} from '../utils/groupTree'
+import {DEFAULT_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, normalizeSudoAutoSubmitDelaySeconds} from '../utils/sudo'
 import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
 import type {Credential, ServerNode} from '../types'
@@ -163,6 +164,7 @@ watch(
       user: editing?.user ?? 'root',
       authType: editing?.authType ?? 'password',
       sudoAutoFill: editing?.sudoAutoFill ?? false,
+      sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(editing?.sudoAutoSubmitDelaySeconds),
       identityFiles: [...(editing?.identityFiles ?? [])],
       identityAgent: editing?.identityAgent ?? '',
       identitiesOnly: editing?.identitiesOnly ?? false,
@@ -233,6 +235,15 @@ function buildPayload(requireName: boolean): ServerNode | null {
     errorMsg.value = t("请填写用户名")
     return null
   }
+  const sudoDelay = form.sudoAutoSubmitDelaySeconds
+  if (form.sudoAutoFill && !form.jumpServerMode && (
+    typeof sudoDelay !== 'number' || !Number.isInteger(sudoDelay) ||
+    sudoDelay < MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS ||
+    sudoDelay > MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS
+  )) {
+    errorMsg.value = t('自动提交等待时间须为 {0}–{1} 秒的整数', [MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS])
+    return null
+  }
   const groupPath = normalizeGroupPath(form.group)
   if (groupPath) {
     const groupError = validateGroupNameInput(groupPath, groupMode.value === 'create' ? 6 : 8)
@@ -242,7 +253,7 @@ function buildPayload(requireName: boolean): ServerNode | null {
     }
     form.group = groupPath
   }
-  const node: ServerNode = {...form}
+  const node: ServerNode = {...form, sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(form.sudoAutoSubmitDelaySeconds)}
   if (form.authType === 'password' && !form.password) {
     errorMsg.value = t("请填写密码")
     return null
@@ -600,12 +611,18 @@ onMounted(() => {
         </Field>
       </div>
 
-      <div class="flex items-start justify-between gap-4 rounded-md border border-[var(--border)] p-3">
-        <div class="space-y-1">
-          <label for="server-sudo-autofill" class="field-label">{{ t('sudo 自动填写密码') }}</label>
-          <p class="text-[12px] text-mist">{{ t('检测到 sudo -i / sudo -s 的密码提示时，在终端光标处弹框并自动提交一次登录密码。保存后重新连接生效。') }}</p>
+      <div class="space-y-3 rounded-md border border-[var(--border)] p-3">
+        <div class="flex items-start justify-between gap-4">
+          <div class="space-y-1">
+            <label for="server-sudo-autofill" class="field-label">{{ t('sudo 自动填写密码') }}</label>
+            <p class="text-[12px] text-mist">{{ t('检测到 sudo -i / sudo -s 的密码提示时，在终端光标处弹框并自动提交一次登录密码。保存后重新连接生效。') }}</p>
+          </div>
+          <Switch id="server-sudo-autofill" v-model="form.sudoAutoFill" :label="t('sudo 自动填写密码')" :disabled="form.jumpServerMode" />
         </div>
-        <Switch id="server-sudo-autofill" v-model="form.sudoAutoFill" :label="t('sudo 自动填写密码')" :disabled="form.jumpServerMode" />
+        <Field v-if="form.sudoAutoFill" :label="t('自动提交等待时间（秒）')" html-for="server-sudo-delay">
+          <Input id="server-sudo-delay" v-model.number="form.sudoAutoSubmitDelaySeconds" type="number" :min="MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :max="MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :step="1" :disabled="form.jumpServerMode" :aria-label="t('自动提交等待时间（秒）')" aria-describedby="server-sudo-delay-hint" class="max-w-28" />
+          <p id="server-sudo-delay-hint" class="mt-1 text-[12px] text-mist">{{ t('可设置 {0}–{1} 秒，默认 {2} 秒；倒计时期间可立即提交或手动输入。', [MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, DEFAULT_SUDO_AUTO_SUBMIT_DELAY_SECONDS]) }}</p>
+        </Field>
       </div>
 
       <p v-if="errorMsg" class="text-xs text-rose-400 break-all" role="alert">{{ errorMsg }}</p>

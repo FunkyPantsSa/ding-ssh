@@ -16,7 +16,7 @@ import {detectCapabilities, hexToRgb, monoFontStack, readableOn} from '../../the
 import {TERMINAL_FONT_SCHEMES, loadTerminalFonts, fontPair, encodeFontPair, isSameTerminalFont, terminalFontRemoteTargets} from '../../theme/terminal-fonts'
 import {customFontSizes, formatFontSize, customFontChinese, customFonts, importCustomFont, restoreCustomFonts, removeCustomFont} from '../../theme/custom-fonts'
 import {remoteFontKey, remoteFontProgress, remoteFontStatus} from '../../theme/remote-fonts'
-import {BUNDLED_FONT_FAMILIES, isRemoteFont} from '../../theme/font-catalog'
+import {BUNDLED_FONT_FAMILIES} from '../../theme/font-catalog'
 
 const fontInput = ref<HTMLInputElement | null>(null)
 const importError = ref('')
@@ -83,7 +83,7 @@ function fontLabel(font: string) {
   if (font === 'system') return t("系统默认")
   const label = font.replace('DingCustom-', '').replace(/-[a-f0-9]{12}$/, '')
   if ((BUNDLED_FONT_FAMILIES as readonly string[]).includes(font)) return label + t("（内置）")
-  return isRemoteFont(font) ? label + t("（按需下载）") : label
+  return label
 }
 async function deleteFont(font: string) {
   try {

@@ -33,6 +33,7 @@ describe('window titlebar', () => {
 
   it('leaves macOS window controls to the native titlebar', () => {
     const view = mount(AppTitleBar, {props: {windows: false, onlineCount: 1}})
+    expect(view.get('.window-drag-title').text()).toBe('ding-ssh')
     expect(view.find('.window-controls').exists()).toBe(false)
     view.unmount()
   })

@@ -1,11 +1,7 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {afterEach, expect, it, vi} from 'vitest'
-import {GetRuntimeStatus} from '../../../bindings/ding-ssh/internal/apphost/app'
 import SettingsAboutSection from './SettingsAboutSection.vue'
 
-vi.mock('../../../bindings/ding-ssh/internal/apphost/app', () => ({
-  GetRuntimeStatus: vi.fn().mockResolvedValue({uptimeSec: 1, goroutines: 2, heapBytes: 3}),
-}))
 vi.mock('../../services/ssh', () => ({
   sshService: {getPlatform: vi.fn().mockResolvedValue('darwin')},
 }))
@@ -15,25 +11,13 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('refreshes only when enabled and switches off when the settings view is hidden', async () => {
-  vi.useFakeTimers()
-  const wrapper = mount(SettingsAboutSection, {props: {active: true}})
+it('keeps runtime metrics on the performance page instead of duplicating them here', async () => {
+  const wrapper = mount(SettingsAboutSection)
   try {
     await flushPromises()
-    const toggle = wrapper.get('button[aria-labelledby="runtime-auto-refresh-label"]')
-    expect(toggle.attributes('aria-checked')).toBe('false')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(GetRuntimeStatus).toHaveBeenCalledTimes(1)
-
-    await toggle.trigger('click')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(GetRuntimeStatus).toHaveBeenCalledTimes(3)
-
-    await wrapper.setProps({active: false})
-    await wrapper.setProps({active: true})
-    await vi.advanceTimersByTimeAsync(10000)
-    expect(toggle.attributes('aria-checked')).toBe('false')
-    expect(GetRuntimeStatus).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).not.toContain('当前运行状态')
+    expect(wrapper.text()).toContain('版本信息')
+    expect(wrapper.text()).toContain('性能')
   } finally {
     wrapper.unmount()
   }

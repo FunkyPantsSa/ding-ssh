@@ -74,7 +74,7 @@ onMounted(() => {
         <SettingsLogsSection v-else-if="section === 'logs'" />
         <SettingsAuditSection v-else-if="!isWebMode() && section === 'audit'" />
         <SettingsMigrateSection v-else-if="section === 'migrate'" />
-        <SettingsAboutSection v-else :active="view === 'settings'" />
+        <SettingsAboutSection v-else />
       </div>
     </div>
   </div>

@@ -37,7 +37,7 @@ func TestGetPerformanceSnapshotUsesFrontendShapeAndBackendMetrics(t *testing.T) 
 		t.Fatalf("summary=%v", snapshot["summary"])
 	}
 	backend, ok := snapshot["backend"].(map[string]any)
-	if !ok || backend["heapBytes"] == nil || backend["goroutines"] == nil || backend["gcCount"] == nil {
+	if !ok || backend["heapBytes"] == nil || backend["goroutines"] == nil || backend["gcCount"] == nil || backend["uptimeSec"] == nil || backend["processPeakRSSBytes"] == nil {
 		t.Fatalf("backend runtime metrics missing: %v", snapshot["backend"])
 	}
 	if gpu, ok := snapshot["gpu"].(resourcemonitor.GPU); !ok || gpu.Status == "" {

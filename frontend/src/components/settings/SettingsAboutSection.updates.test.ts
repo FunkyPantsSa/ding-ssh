@@ -8,7 +8,6 @@ import UpdatePanel from '../UpdatePanel.vue'
 import SettingsAboutSection from './SettingsAboutSection.vue'
 
 vi.mock('../../../bindings/ding-ssh/internal/apphost/app', () => ({
-  GetRuntimeStatus: vi.fn().mockResolvedValue({uptimeSec: 1}),
   GetUpdateChannel: vi.fn().mockResolvedValue('dev'),
   CheckUpdate: vi.fn(),
   DownloadUpdate: vi.fn(),

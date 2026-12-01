@@ -2,6 +2,7 @@
 
 export interface ServerNode {
   sudoAutoFill?: boolean
+  sudoAutoSubmitDelaySeconds?: number
   jumpServerMode?: boolean
   identityFiles?: string[]
   identityAgent?: string
@@ -73,6 +74,7 @@ export interface SudoPromptEvent {
   state: 'prompt' | 'input' | 'close'
   user: string
   hasSavedPassword: boolean
+  autoSubmitDelaySeconds?: number
   retry: boolean
   sensitive: boolean
   expiresAt: number

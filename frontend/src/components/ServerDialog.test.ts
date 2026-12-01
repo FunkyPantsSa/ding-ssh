@@ -9,6 +9,7 @@ vi.mock('../services/ssh', () => ({
   sshService: {
     selectKeyFile: vi.fn(),
     testServerLogin: vi.fn(),
+    saveServer: vi.fn(),
   },
 }))
 vi.mock('../services/credentials', () => ({
@@ -16,6 +17,7 @@ vi.mock('../services/credentials', () => ({
 }))
 
 const {credentialService} = await import('../services/credentials')
+const {sshService} = await import('../services/ssh')
 
 const node: ServerNode = {
   id: 's1',
@@ -50,6 +52,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   vi.clearAllMocks()
   vi.mocked(credentialService.list).mockResolvedValue([])
+  vi.mocked(sshService.saveServer).mockImplementation(async server => server)
 })
 
 afterEach(() => {
@@ -63,6 +66,65 @@ describe('server dialog', () => {
     document.body.innerHTML = ''
     await mountDialog({...node, sudoAutoFill: true})
     expect(document.querySelector('[aria-label="sudo 自动填写密码"]')?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows the default five-second delay only after sudo autofill is enabled', async () => {
+    await mountDialog()
+    expect(document.querySelector('#server-sudo-delay')).toBeNull()
+    document.querySelector<HTMLElement>('#server-sudo-autofill')!.click()
+    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('#server-sudo-delay')!
+    expect(input.value).toBe('5')
+    expect(input.min).toBe('1')
+    expect(input.max).toBe('20')
+    expect(input.step).toBe('1')
+  })
+
+  it('restores and saves a custom sudo delay, retaining it across disabling and enabling autofill', async () => {
+    await mountDialog({...node, password: 'secret', sudoAutoFill: true, sudoAutoSubmitDelaySeconds: 8})
+    const delay = () => document.querySelector<HTMLInputElement>('#server-sudo-delay')!
+    expect(delay().value).toBe('8')
+    delay().value = '12'
+    delay().dispatchEvent(new Event('input', {bubbles: true}))
+    document.querySelector<HTMLElement>('#server-sudo-autofill')!.click()
+    await flushPromises()
+    expect(document.querySelector('#server-sudo-delay')).toBeNull()
+    document.querySelector<HTMLElement>('#server-sudo-autofill')!.click()
+    await flushPromises()
+    expect(delay().value).toBe('12')
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === '保存')!.click()
+    await flushPromises()
+    expect(sshService.saveServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({sudoAutoFill: true, sudoAutoSubmitDelaySeconds: 12}))
+  })
+
+  it.each(['', '0', '21', '2.5'])('rejects the invalid sudo delay %j without saving', async value => {
+    await mountDialog({...node, password: 'secret', sudoAutoFill: true})
+    const input = document.querySelector<HTMLInputElement>('#server-sudo-delay')!
+    input.value = value
+    input.dispatchEvent(new Event('input', {bubbles: true}))
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === '保存')!.click()
+    await flushPromises()
+    expect(sshService.saveServer).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('自动提交等待时间须为 1–20 秒的整数')
+    expect(input.value).toBe(value)
+  })
+
+  it('keeps a saved delay when autofill is disabled and resets the form for another server', async () => {
+    const wrapper = await mountDialog({...node, password: 'secret', sudoAutoFill: true, sudoAutoSubmitDelaySeconds: 12})
+    document.querySelector<HTMLElement>('#server-sudo-autofill')!.click()
+    await flushPromises()
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === '保存')!.click()
+    await flushPromises()
+    expect(sshService.saveServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({sudoAutoFill: false, sudoAutoSubmitDelaySeconds: 12}))
+    await wrapper.setProps({modelValue: false})
+    await wrapper.setProps({modelValue: true, editing: {...node, id: 'other', sudoAutoFill: true}})
+    await flushPromises()
+    expect(document.querySelector<HTMLInputElement>('#server-sudo-delay')!.value).toBe('5')
+  })
+
+  it('disables the sudo delay for JumpServer connections', async () => {
+    await mountDialog({...node, jumpServerMode: true, sudoAutoFill: true, sudoAutoSubmitDelaySeconds: 10})
+    expect(document.querySelector<HTMLInputElement>('#server-sudo-delay')!.disabled).toBe(true)
   })
   it('never offers the "all" sentinel as a group option', async () => {
     await mountDialog(null, 'all')

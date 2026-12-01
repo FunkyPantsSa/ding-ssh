@@ -49,6 +49,37 @@ func armSudo(t *testing.T, s *Session) string {
 	return s.sudo.requestID
 }
 
+func TestSudoAssistantPromptUsesNormalizedSessionDelay(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		configured, want int
+	}{
+		{name: "legacy", configured: 0, want: 5},
+		{name: "minimum", configured: 1, want: 1},
+		{name: "custom", configured: 12, want: 12},
+		{name: "maximum", configured: 20, want: 20},
+		{name: "negative", configured: -1, want: 5},
+		{name: "too long", configured: 30, want: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, events := sudoFixture()
+			connected := s.server
+			connected.SudoAutoSubmitDelaySeconds = tc.configured
+			s.server = connected
+			// Later edits to the saved server apply only after reconnecting.
+			connected.SudoAutoSubmitDelaySeconds = 2
+			armSudo(t, s)
+			last := (*events)[len(*events)-1]
+			if last.AutoSubmitDelaySeconds != tc.want {
+				t.Fatalf("prompt delay = %d, want %d", last.AutoSubmitDelaySeconds, tc.want)
+			}
+			if time.Duration(last.AutoSubmitDelaySeconds)*time.Second >= sudoPromptLifetime {
+				t.Fatal("automatic submission delay must leave time before challenge expiry")
+			}
+		})
+	}
+}
+
 func TestSudoAssistantRequiresSubmittedCommandAndEnabledServer(t *testing.T) {
 	for _, name := range []string{"not-armed", "disabled", "jump-server", "complex-command", "automation"} {
 		t.Run(name, func(t *testing.T) {

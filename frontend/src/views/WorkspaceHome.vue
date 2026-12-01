@@ -164,12 +164,10 @@ function connect(server: (typeof servers.servers)[number]) {
             <kbd>⌘ K</kbd>
             <span>{{ $t('命令面板') }}</span>
           </button>
-          <span class="home-shortcut-sep"></span>
           <button v-if="serverTerminalEnabled()" type="button" class="home-shortcut-pill" :title="$t(localTerminalLabel())" @click="ui.showWorkspace(); sessions.openLocalTab()">
             <kbd>⌘ T</kbd>
             <span>{{ $t(localTerminalLabel()) }}</span>
           </button>
-          <span class="home-shortcut-sep"></span>
           <button type="button" class="home-shortcut-pill" :title="$t('偏好设置 (⌘,)')" @click="ui.showSettings('general')">
             <kbd>⌘ ,</kbd>
             <span>{{ $t('偏好设置') }}</span>
@@ -227,13 +225,12 @@ function connect(server: (typeof servers.servers)[number]) {
 .home-empty strong{font-size:13px;color:var(--foreground)}
 .home-empty p{margin:4px 0;font-size:12px}
 .home-shortcuts{display:flex;justify-content:center;padding-top:24px;padding-bottom:6px}
-.home-shortcuts-dock{display:inline-flex;align-items:center;gap:3px;padding:4px 6px;border:var(--glass-border);border-radius:9999px;background:var(--surface-bg, rgba(255, 255, 255, 0.65));box-shadow:0 4px 16px -2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04)}
-.home-shortcut-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:9999px;border:1px solid transparent;background:transparent;color:var(--text-secondary, var(--foreground));font-size:11.5px;font-weight:500;cursor:pointer;transition:all var(--dur-fast) var(--ease)}
-.home-shortcut-pill:hover{background:var(--interactive-hover-bg);color:var(--foreground);transform:translateY(-1px)}
-.home-shortcut-pill:active{transform:scale(0.97)}
-.home-shortcut-pill kbd{display:inline-flex;align-items:center;justify-content:center;padding:2px 5px;min-width:18px;height:18px;border:var(--glass-border-subtle);border-radius:4px;background:var(--interactive-active-bg, rgba(255, 255, 255, 0.08));color:var(--text-muted);font:500 10px/1 var(--font-mono);box-shadow:0 1px 2px rgba(0, 0, 0, 0.04);transition:all var(--dur-fast) var(--ease)}
-.home-shortcut-pill:hover kbd{color:var(--foreground);border-color:var(--accent-border);background:var(--interactive-hover-bg)}
-.home-shortcut-sep{width:1px;height:12px;background:var(--border-subtle, rgba(0, 0, 0, 0.08))}
+.home-shortcuts-dock{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:center;gap:4px;padding:6px;border:var(--glass-border);border-radius:var(--radius-card);background:var(--surface-bg)}
+.home-shortcut-pill{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--radius-control);border:1px solid transparent;background:transparent;color:var(--text-secondary, var(--foreground));font-size:12px;line-height:1;font-weight:500;white-space:nowrap;cursor:pointer;transition:background var(--duration-fast) var(--ease),color var(--duration-fast) var(--ease),border-color var(--duration-fast) var(--ease)}
+.home-shortcut-pill:hover{background:var(--interactive-hover-bg);border-color:var(--border-subtle);color:var(--foreground)}
+.home-shortcut-pill:active{background:var(--interactive-active-bg)}
+.home-shortcut-pill:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.home-shortcut-pill kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0 5px;min-width:30px;height:22px;border:var(--glass-border-subtle);border-radius:var(--radius-small);background:var(--interactive-hover-bg);color:var(--text-muted);font:500 10px/1 var(--font-mono)}
 .skeleton-row{background:var(--hover)}
 @container(max-width:720px){
  .home-content{width:calc(100% - 28px);padding-top:16px}

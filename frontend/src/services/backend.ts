@@ -46,6 +46,8 @@ export interface PerformanceSnapshot {
     domCount?: number
     pendingOutputBytes?: number
     jsHeapBytes?: number
+    maxDelayMs?: number
+    peakOutputBytes?: number
   }
   backend?: {
     heapBytes?: number
@@ -54,6 +56,8 @@ export interface PerformanceSnapshot {
     gcCount?: number
     lastGcPauseNs?: number
     sessionCount?: number
+    uptimeSec?: number
+    processPeakRSSBytes?: number
   }
   history?: Array<{at?: number | string; cpuPercent?: number; rssBytes?: number; gpuTimeMs?: number | null; gpuPercent?: number | null}>
   error?: string

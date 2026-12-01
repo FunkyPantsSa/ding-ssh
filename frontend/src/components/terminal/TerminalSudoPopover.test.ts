@@ -7,7 +7,7 @@ enableAutoUnmount(afterEach)
 function popover(automatic = true) {
   return mount(TerminalSudoPopover, {attachTo: document.body, props: {
     prompt: {sequence: 1, requestId: 'prompt', state: 'prompt', user: 'operator', hasSavedPassword: true, retry: !automatic, sensitive: true, expiresAt: Date.now() + 30_000},
-    anchor: {left: 240, top: 60, height: 20}, bounds: {width: 900, height: 600}, serverName: 'Test server', automatic, submitting: false, error: '', password: '',
+    anchor: {left: 240, top: 60, height: 20}, bounds: {width: 900, height: 600}, serverName: 'Test server', automatic, remainingSeconds: 5, submitting: false, error: '', password: '',
   }})
 }
 describe('terminal sudo popover', () => {
@@ -16,11 +16,20 @@ describe('terminal sudo popover', () => {
     expect(wrapper.get('[role="dialog"]').attributes('style')).toContain('left: 240px')
     expect(wrapper.find('[aria-modal]').exists()).toBe(false)
     expect(wrapper.find('input').exists()).toBe(false)
-    expect(wrapper.text()).toContain('1 秒后自动提交')
+    expect(wrapper.text()).toContain('5 秒后自动提交')
     await wrapper.trigger('keydown', {key: 'Escape'})
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     await wrapper.trigger('keydown', {key: 'Enter'})
     expect(wrapper.emitted('submit')).toHaveLength(1)
+  })
+  it('updates the countdown and shows progress while submitting', async () => {
+    const wrapper = popover()
+    await wrapper.setProps({remainingSeconds: 12})
+    expect(wrapper.get('[role="status"]').text()).toContain('12 秒后自动提交')
+    await wrapper.setProps({remainingSeconds: 11})
+    expect(wrapper.get('[role="status"]').text()).toContain('11 秒后自动提交')
+    await wrapper.setProps({submitting: true, remainingSeconds: 0})
+    expect(wrapper.get('[role="status"]').text()).toBe('处理中…')
   })
   it('uses a focused password field for retries and ignores IME Enter', async () => {
     const wrapper = popover(false)
@@ -61,6 +70,10 @@ describe('terminal sudo popover', () => {
   })
   it('localizes the prompt in English', () => {
     language.value = 'en'
-    try { expect(popover().text()).toContain('sudo authentication') } finally { language.value = 'zh-CN' }
+    try {
+      const wrapper = popover()
+      expect(wrapper.text()).toContain('sudo authentication')
+      expect(wrapper.get('[role="status"]').text()).toContain('Submitting in 5 seconds.')
+    } finally { language.value = 'zh-CN' }
   })
 })
