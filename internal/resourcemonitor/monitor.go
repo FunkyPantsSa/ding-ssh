@@ -41,6 +41,9 @@ type Process struct {
 	CPUReady         bool    `json:"cpuReady,omitempty"`
 	RSSBytes         int64   `json:"rssBytes"`
 	AppOwned         bool    `json:"appOwned"`
+
+	// Keep unreadable ancestors until task attribution has traversed the tree.
+	metricsUnavailable bool
 }
 
 // Summary contains the additive application and local-task totals.
@@ -110,7 +113,7 @@ type Snapshot struct {
 }
 
 // ProcessSource allows tests and platform adapters to provide process rows.
-// A production monitor uses the platform's ps-compatible process source.
+// A production monitor uses the platform's process source.
 type ProcessSource func(context.Context) ([]Process, error)
 
 // GPUProbe returns cumulative direct GPU time for the application's resource
@@ -216,6 +219,13 @@ func (m *Monitor) Sample(ctx context.Context) (Snapshot, error) {
 		localRoots = m.localTaskRoots()
 	}
 	rows = assignLocalTasks(rows, m.rootPID, localRoots)
+	measured := make([]Process, 0, len(rows))
+	for _, p := range rows {
+		if !p.metricsUnavailable {
+			measured = append(measured, p)
+		}
+	}
+	rows = measured
 	m.mu.RLock()
 	interval := m.interval
 	m.mu.RUnlock()

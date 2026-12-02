@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"testing"
+	"time"
 
 	"ding-ssh/internal/localterm"
 	"ding-ssh/internal/resourcemonitor"
@@ -73,8 +74,9 @@ func TestSetPerformanceMonitoringValidatesInterval(t *testing.T) {
 }
 
 func TestPerformanceSamplerUsesLiveLocalTerminalRoots(t *testing.T) {
+	shell := "bash"
 	if runtime.GOOS == "windows" {
-		t.Skip("process sampler is currently implemented on POSIX platforms")
+		shell = "cmd"
 	}
 	t.Setenv("HOME", t.TempDir())
 	a := NewApp(DebugBoot{})
@@ -82,36 +84,45 @@ func TestPerformanceSamplerUsesLiveLocalTerminalRoots(t *testing.T) {
 	t.Cleanup(a.local.CloseAll)
 	monitor := a.performanceSampler()
 	t.Cleanup(monitor.Stop)
-	if err := a.local.Connect("performance-attribution", "bash", 80, 24); err != nil {
+	if err := a.local.Connect("performance-attribution", shell, 80, 24); err != nil {
 		t.Fatal(err)
 	}
 	roots := a.local.RootPIDs()
 	if len(roots) != 1 {
 		t.Fatalf("expected one live terminal root, got %v", roots)
 	}
-	snapshot, err := monitor.Sample(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, p := range snapshot.Processes {
-		if p.PID == roots[0] {
-			found = true
-			if p.Role != "local-task" || p.AppOwned {
-				t.Fatalf("live terminal shell attributed to application: %+v", p)
+	// CreateProcess may return before the Windows shell has initialized its
+	// working set. Wait for measurable usage before asserting the totals.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		snapshot, err := monitor.Sample(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range snapshot.Processes {
+			if p.PID == roots[0] {
+				found = true
+				if p.Role != "local-task" || p.AppOwned {
+					t.Fatalf("live terminal shell attributed to application: %+v", p)
+				}
+			}
+			if p.Name == "/bin/ps" || p.Name == "ps" {
+				t.Fatalf("sampler included its own ps process: %+v", p)
 			}
 		}
-		if p.Name == "/bin/ps" || p.Name == "ps" {
-			t.Fatalf("sampler included its own ps process: %+v", p)
+		if found && snapshot.Summary.LocalTaskRSSBytes > 0 {
+			break
 		}
-	}
-	if !found || snapshot.Summary.LocalTaskRSSBytes <= 0 {
-		t.Fatalf("live terminal not included in snapshot: %+v", snapshot)
+		if time.Now().After(deadline) {
+			t.Fatalf("live terminal did not become measurable: %+v", snapshot)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if err := a.local.Disconnect("performance-attribution"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err = monitor.Sample(context.Background())
+	snapshot, err := monitor.Sample(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

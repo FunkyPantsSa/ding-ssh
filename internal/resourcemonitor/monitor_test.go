@@ -146,6 +146,42 @@ func TestSamplerExcludesOnlyItsOwnPSProcess(t *testing.T) {
 	}
 }
 
+func TestMonitorKeepsTaskAncestryThroughUnreadableProcesses(t *testing.T) {
+	rows := []Process{
+		{PID: 10, ParentPID: 1, Role: "go-main", AppOwned: true, CPUPercent: 1, RSSBytes: 100},
+		{PID: 20, ParentPID: 10, Role: "app-helper", AppOwned: true, CPUPercent: 2, RSSBytes: 200},
+		{PID: 21, ParentPID: 20, Role: "app-helper", AppOwned: true, metricsUnavailable: true},
+		{PID: 22, ParentPID: 21, Role: "app-helper", AppOwned: true, CPUPercent: 4, RSSBytes: 400},
+	}
+	m := New(Options{
+		RootPID:        10,
+		Source:         func(context.Context) ([]Process, error) { return rows, nil },
+		LocalTaskRoots: func() []int { return []int{20} },
+	})
+	for range 2 {
+		snapshot, err := m.Sample(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Processes) != 3 {
+			t.Fatalf("unreadable process was published: %+v", snapshot.Processes)
+		}
+		if snapshot.Summary.ProcessCount != 1 || snapshot.Summary.CPUPercent != 1 || snapshot.Summary.RSSBytes != 100 ||
+			snapshot.Summary.LocalTaskCPUPercent != 6 || snapshot.Summary.LocalTaskRSSBytes != 600 ||
+			snapshot.Summary.CombinedCPUPercent != 7 || snapshot.Summary.CombinedRSSBytes != 700 {
+			t.Fatalf("unreadable ancestor changed task attribution: %+v", snapshot.Summary)
+		}
+		for _, p := range snapshot.Processes {
+			if p.PID == 21 {
+				t.Fatalf("unreadable process was published: %+v", p)
+			}
+			if p.PID == 22 && (p.Role != "local-task" || p.AppOwned) {
+				t.Fatalf("readable descendant lost task attribution: %+v", p)
+			}
+		}
+	}
+}
+
 func TestMonitorHistoryBounded(t *testing.T) {
 	now := time.Now()
 	source := func(context.Context) ([]Process, error) {

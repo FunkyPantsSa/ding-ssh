@@ -99,7 +99,7 @@ The assistant is disabled by default and unavailable in JumpServer mode. Operati
 - **Settings → Performance:** application and local-terminal-task CPU / RSS, Go runtime metrics, frontend delay, output backlog, process details, and the last 5 minutes of CPU, memory, and available GPU trends.
 - Choose 1-second or 2-second sampling, pause, or refresh manually. Background recording is off by default; enabling it keeps sampling after leaving the page. Desktop builds can export performance diagnostics.
 - CPU uses 100% per core. Summed RSS may count shared pages multiple times; the Go heap is already included in the main process RSS. Direct GPU timing excludes composition performed by WindowServer; zero does not mean the app has no GPU cost.
-- Process and GPU metrics depend on platform support. **Windows process resource sampling is not implemented yet**; unsupported or failed measurements show an explicit status. Browser mode separates server-host resources from current browser-page metrics and cannot inspect the visitor's complete browser process usage.
+- Windows supports CPU and memory working-set sampling for the application process tree and local terminal tasks. GPU metrics depend on platform support. Unsupported or failed measurements show an explicit status. Browser mode separates server-host resources from current browser-page metrics and cannot inspect the visitor's complete browser process usage.
 
 ## Browser server mode
 
