@@ -160,8 +160,8 @@ function connect(server: (typeof servers.servers)[number]) {
 
       <footer class="home-shortcuts" :aria-label="$t('快捷操作')">
         <div class="home-shortcuts-dock">
-          <button type="button" class="home-shortcut-pill" :title="$t('打开命令面板 (⌘K)')" @click="ui.openCommandPalette()">
-            <kbd>⌘ K</kbd>
+          <button type="button" class="home-shortcut-pill" :title="$t('打开命令面板')" @click="ui.openCommandPalette()">
+            <Icon name="command" :size="13" />
             <span>{{ $t('命令面板') }}</span>
           </button>
           <button v-if="serverTerminalEnabled()" type="button" class="home-shortcut-pill" :title="$t(localTerminalLabel())" @click="ui.showWorkspace(); sessions.openLocalTab()">

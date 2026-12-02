@@ -74,7 +74,6 @@ const emit = defineEmits<{
       <button class="searchbtn topbar-search" data-ui="command-trigger" :aria-label="$t('打开命令面板')" :title="$t('打开命令面板')" @click="emit('command')">
         <Icon name="search" :size="13" extra-class="text-[var(--primary)] shrink-0" />
         <span class="grow truncate">{{ $t('搜索服务器、隧道与命令…') }}</span>
-        <kbd class="topbar-kbd">⌘K</kbd>
       </button>
     </div>
 
@@ -118,14 +117,5 @@ const emit = defineEmits<{
   padding: 0 10px;
   gap: 6px;
   border-radius: var(--radius-control, 8px);
-}
-.topbar-kbd {
-  font-size: 9px;
-  font-family: var(--font-mono);
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--interactive-hover-bg, rgba(255, 255, 255, 0.08));
-  color: var(--text-muted);
-  border: var(--glass-border-subtle);
 }
 </style>
