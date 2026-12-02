@@ -558,7 +558,10 @@ func (a *App) SaveSettings(settings models.Settings) error {
 		logx.Errorf("[apphost] 保存设置失败（读取旧设置）: err=%v", err)
 		return err
 	}
-	if err := a.approveDebugSettingsChange(previous.Debug, settings.Debug); err != nil {
+	previousDebug := models.NormalizeDebugSettings(previous.Debug)
+	settings.Debug = models.NormalizeDebugSettings(settings.Debug)
+	debugChanged := !reflect.DeepEqual(previousDebug, settings.Debug)
+	if err := a.approveDebugSettingsChange(previousDebug, settings.Debug); err != nil {
 		return err
 	}
 	if settings.AutoStart != previous.AutoStart {
@@ -603,11 +606,11 @@ func (a *App) SaveSettings(settings models.Settings) error {
 		logx.Errorf("[apphost] 保存设置失败: err=%v", err)
 		return fmt.Errorf(i18n.T("保存设置失败: %w"), err)
 	}
-	if !reflect.DeepEqual(previous.Debug, settings.Debug) && a.debug != nil && a.debug.srv != nil {
+	if debugChanged && a.debug != nil && a.debug.srv != nil {
 		a.debug.srv.InvalidateAuthorizations()
 	}
 	a.configureDebugAudit(settings.Debug)
-	if !reflect.DeepEqual(previous.Debug, settings.Debug) && a.audits != nil {
+	if debugChanged && a.audits != nil {
 		a.audits.Append(debugsrv.AuditRecord{Source: "ui", Tool: "authorization.settings", ClientID: "local-owner", OK: true})
 	}
 	a.syncNativeAppearance(settings.Appearance)

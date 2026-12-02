@@ -19,9 +19,12 @@ var (
 	sudoPrompt  = regexp.MustCompile(`(?i)^\[sudo\][ \t]+(?:password for ([^:\r\n]+):|([^:\r\n：]+?)[ \t]*的密码[：:])[ \t]*$`)
 	sudoColor   = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	sudoOSC     = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
-	// A nested interactive destination cannot be mapped back to the saved server.
-	// Conservatively disable the assistant until this SSH session is reconnected.
-	sudoNested = regexp.MustCompile(`(?:^|[;&| \t])(?:ssh|mosh|su|telnet|tmux|screen|docker|podman|kubectl|exec)(?:[ \t]|$)`)
+	// A plain su switches users on the same host. Subsequent sudo prompts still
+	// require the SSH login user before a saved password can be offered or sent.
+	sudoUserSwitch = regexp.MustCompile(`^(?:su|/usr/bin/su|/bin/su)(?:[ \t]+(?:-|--login|-l))?(?:[ \t]+[A-Za-z_][A-Za-z0-9_.-]*\$?)?[ \t]*$`)
+	// Other nested destinations (including su -c) cannot be mapped back to the
+	// saved server. Disable the assistant until this SSH session is reconnected.
+	sudoNested = regexp.MustCompile(`(?:^|[;&| \t])(?:ssh|mosh|(?:/(?:usr/)?bin/)?su|telnet|tmux|screen|docker|podman|kubectl|exec)(?:[ \t]|$)`)
 )
 
 // All fields are protected by Session.mu. No password is kept in this state.
@@ -129,7 +132,7 @@ func (s *Session) writeTerminal(data []byte, command string, interactive bool) e
 	hadPrompt := st.requestID != ""
 	hadOperation := !st.until.IsZero()
 	enter := string(data) == "\r" || string(data) == "\n"
-	if interactive && enter && command != "" && sudoNested.MatchString(command) {
+	if interactive && enter && command != "" && sudoNested.MatchString(command) && !sudoUserSwitch.MatchString(strings.TrimSpace(command)) {
 		st.disabled = true
 	}
 	if interactive && !enter && strings.ContainsAny(string(data), "\r\n") {

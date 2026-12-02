@@ -17,6 +17,20 @@ beforeEach(() => {
 })
 
 describe('settings defaults', () => {
+  it('coalesces concurrent startup loads and persists a migration once', async () => {
+    let resolveSettings!: (value: never) => void
+    vi.mocked(settingsService.getSettings).mockReturnValue(new Promise(resolve => { resolveSettings = resolve }) as never)
+    vi.mocked(settingsService.saveSettings).mockResolvedValue(undefined)
+    const store = useSettingsStore()
+    const firstLoad = store.load()
+    const secondLoad = store.load()
+    expect(settingsService.getSettings).toHaveBeenCalledTimes(1)
+
+    resolveSettings({uiSchema: 3} as never)
+    await Promise.all([firstLoad, secondLoad])
+    expect(settingsService.saveSettings).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps semantic terminal colors enabled by default (auto)', async () => {
     vi.mocked(settingsService.getSettings).mockResolvedValue({uiSchema: 2} as never)
     const store = useSettingsStore()

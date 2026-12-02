@@ -10,7 +10,7 @@ import ToggleSwitch from '../ToggleSwitch.vue'
 import UpdatePrompt from '../UpdatePrompt.vue'
 import {Button, Select} from '../ui'
 import {sshService} from '../../services/ssh'
-import {APP_COMMIT, APP_VERSION, buildDateLabel, buildTimeLabel, detectPlatform, platformLabel} from '../../version'
+import {APP_COMMIT, APP_TAG, APP_VERSION, buildDateLabel, buildTimeLabel, detectPlatform, platformLabel} from '../../version'
 import {isWebMode} from '../../services/web-runtime'
 
 import {updateChannel, checkUpdatesOnStartup, updateBusy, updateReady, updateMessage, updateVisible, updatePresentation, setUpdateChannel, setStartupCheck, checkUpdates} from '../../services/updates'
@@ -25,6 +25,7 @@ let copiedTimer: number | undefined
 
 const rows = computed(() => [
   {get label() { return t("版本标签") }, value: APP_VERSION || 'dev'},
+  {get label() { return t("Git 标签") }, value: APP_TAG || t("未知")},
   {get label() { return t("构建日期") }, value: buildDateLabel()},
   {get label() { return t("构建时间") }, value: buildTimeLabel()},
   {get label() { return t("代码提交") }, value: APP_COMMIT || t("未知")},

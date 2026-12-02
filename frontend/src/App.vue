@@ -231,6 +231,26 @@ watch(navCollapsed, (v) => {
   }
 })
 
+// 顶栏标签模式下，工作区临时收窄主导航，让会话标签成为主要切换入口。
+// 临时状态不写入用户的持久折叠偏好，离开该模式后自然恢复。
+const topTabWorkspace = computed(() => settings.tabBarPlacement === 'top' && ui.view === 'workspace' && sessions.tabs.length > 0)
+const topWorkspaceNavExpanded = ref(false)
+// 切换标签位置时同步主导航；首次载入设置仍保留用户的手动折叠偏好。
+watch(() => [settings.loaded, settings.tabBarPlacement] as const, ([loaded, placement], [previouslyLoaded, previousPlacement]) => {
+  if (!loaded || !previouslyLoaded || placement === previousPlacement) return
+  navCollapsed.value = placement === 'top'
+  topWorkspaceNavExpanded.value = false
+})
+watch(topTabWorkspace, enabled => { if (!enabled) topWorkspaceNavExpanded.value = false })
+function setNavCollapsed(collapsed: boolean) {
+  if (topTabWorkspace.value) topWorkspaceNavExpanded.value = !collapsed
+  else navCollapsed.value = collapsed
+}
+const effectiveNavCollapsed = computed({
+  get: () => topTabWorkspace.value ? !topWorkspaceNavExpanded.value : navCollapsed.value,
+  set: setNavCollapsed,
+})
+
 const {onSchemeChange} = useTheme(settings)
 
 const needsUnlock = ref(false)
@@ -254,7 +274,7 @@ const activeConnected = computed(() => {
   return tab
 })
 
-const {shellEl, toolRowEl, resizing, effectiveNavW, navMaxW, effectiveToolW, toolMaxW, toolVisible, NAV_W_MIN, TOOL_W_MIN, onNavResize, onToolResize, onNavDrag, onToolDrag, resetNavWidth, resetToolWidth} = useWorkspaceLayout(navCollapsed, activeConnected, computed(() => sessions.sftpVisible))
+const {shellEl, toolRowEl, resizing, effectiveNavW, navMaxW, effectiveToolW, toolMaxW, toolVisible, NAV_W_MIN, TOOL_W_MIN, onNavResize, onToolResize, onNavDrag, onToolDrag, resetNavWidth, resetToolWidth} = useWorkspaceLayout(effectiveNavCollapsed, activeConnected, computed(() => sessions.sftpVisible))
 
 // ---- 分屏：槽位显隐与定位 ----
 // 所有标签的 TerminalView 常驻（不随分屏卸载/重挂，避免重连/断会话）。
@@ -424,7 +444,7 @@ useHotkeys([
     enabled: () => sessions.tabs.length > index,
     run: (event: KeyboardEvent) => { event.preventDefault(); sessions.activateTab(sessions.tabs[index].clientId) },
   })),
-  {...hotkeyById('toggle-sidebar'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); navCollapsed.value = !navCollapsed.value }},
+  {...hotkeyById('toggle-sidebar'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); effectiveNavCollapsed.value = !effectiveNavCollapsed.value }},
   {...hotkeyById('toggle-context'), enabled: () => ui.view === 'workspace' && !!activeConnected.value, run: (event) => { event.preventDefault(); sessions.sftpVisible = !sessions.sftpVisible }},
 ])
 
@@ -577,6 +597,12 @@ function handleTogglePanel(panel: 'sftp' | 'sysinfo' | 'transfers') {
   }
 }
 
+/** 从任意页面通过全局会话切换器返回并激活指定终端。 */
+function selectSession(clientId: string) {
+  ui.showWorkspace()
+  sessions.activateTab(clientId)
+}
+
 onBeforeUnmount(() => {
   window.matchMedia?.('(prefers-color-scheme: light)').removeEventListener?.('change', onSchemeChange)
 })
@@ -607,17 +633,17 @@ onBeforeUnmount(() => {
       v-else
       ref="shellEl"
       class="shell"
-      :collapsed="navCollapsed"
+      :collapsed="effectiveNavCollapsed"
       :resizing="resizing"
     >
       <template #sidebar>
-        <AppSidebar v-model:collapsed="navCollapsed" :online-count="onlineCount" />
+        <AppSidebar v-model:collapsed="effectiveNavCollapsed" :online-count="onlineCount" />
       </template>
 
       <!-- 导航宽度分隔条：拖动改宽度，双击复位；折叠态与快速连接面板打开时不显示 -->
       <template #resizer>
       <WidthResizer
-        v-if="!navCollapsed && !ui.terminalSidebarOpen"
+        v-if="!effectiveNavCollapsed && !ui.terminalSidebarOpen"
         side="left"
         :inset="`calc(${effectiveNavW}px - 4px)`"
         :width="effectiveNavW"
@@ -631,19 +657,24 @@ onBeforeUnmount(() => {
       </template>
 
       <template #topbar>
+        <!-- 顶栏模式：工作区会话标签优先于工具栏，工具栏不再重复会话名和状态。 -->
+        <TabBar v-if="topTabWorkspace && !sideTabs" />
         <AppTopBar
           :title="pageTitle"
-          :subtitle="pageSub"
-          :nav-collapsed="navCollapsed"
+          :subtitle="topTabWorkspace ? '' : pageSub"
+          :nav-collapsed="effectiveNavCollapsed"
           :workspace="ui.view === 'workspace'"
+          :show-session-context="settings.tabBarPlacement === 'side'"
           :online-count="onlineCount"
           :context-visible="sessions.sftpVisible"
           :tab="sessions.activeTab"
+          :session-tabs="sessions.tabs"
           :right-panel="sessions.rightPanel"
-          @expand-nav="navCollapsed = false"
+          @expand-nav="effectiveNavCollapsed = false"
           @command="openCmd"
           @toggle-context="handleTogglePanel('sftp')"
           @toggle-panel="handleTogglePanel"
+          @select-session="selectSession"
         />
       </template>
 
@@ -659,8 +690,6 @@ onBeforeUnmount(() => {
                     @manage-servers="ui.showServers()"
                   />
             <TerminalWorkspace :active="ui.view === 'workspace' && sessions.tabs.length > 0">
-              <TabBar v-if="sessions.tabs.length && !sideTabs" />
-
               <div ref="toolRowEl" class="flex-1 min-h-0 flex relative">
                 <div
                   ref="terminalArea"
@@ -750,6 +779,8 @@ onBeforeUnmount(() => {
       :recent-ids="commandStore.recentIds"
       @close="closeCmd"
       @run="runCmd"
+      @edit-server="ui.requestEditServer($event)"
+      @duplicate-server="ui.requestDuplicateServer($event)"
       @clear-recent="commandStore.clear()"
     />
     <ToastProvider />

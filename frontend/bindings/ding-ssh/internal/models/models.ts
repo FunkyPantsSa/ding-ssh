@@ -544,22 +544,22 @@ export class ServerNode {
      * Creates a new ServerNode instance from a string or object.
      */
     static createFrom($$source: any = {}): ServerNode {
-        const $$createField2_0 = $$createType0;
-        const $$createField5_0 = $$createType0;
-        const $$createField7_0 = $$createType0;
-        const $$createField22_0 = $$createType1;
+        const $$createField3_0 = $$createType0;
+        const $$createField6_0 = $$createType0;
+        const $$createField8_0 = $$createType0;
+        const $$createField23_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("identityFiles" in $$parsedSource) {
-            $$parsedSource["identityFiles"] = $$createField2_0($$parsedSource["identityFiles"]);
+            $$parsedSource["identityFiles"] = $$createField3_0($$parsedSource["identityFiles"]);
         }
         if ("jumpServerIds" in $$parsedSource) {
-            $$parsedSource["jumpServerIds"] = $$createField5_0($$parsedSource["jumpServerIds"]);
+            $$parsedSource["jumpServerIds"] = $$createField6_0($$parsedSource["jumpServerIds"]);
         }
         if ("knownHostsSources" in $$parsedSource) {
-            $$parsedSource["knownHostsSources"] = $$createField7_0($$parsedSource["knownHostsSources"]);
+            $$parsedSource["knownHostsSources"] = $$createField8_0($$parsedSource["knownHostsSources"]);
         }
         if ("envVars" in $$parsedSource) {
-            $$parsedSource["envVars"] = $$createField22_0($$parsedSource["envVars"]);
+            $$parsedSource["envVars"] = $$createField23_0($$parsedSource["envVars"]);
         }
         return new ServerNode($$parsedSource as Partial<ServerNode>);
     }

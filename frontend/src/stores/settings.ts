@@ -6,6 +6,8 @@ import {DEFAULT_TERMINAL_FONT} from '../theme/font-catalog'
 import {migrateUiSettings, normalizeAppearance, UI_SCHEMA, UI2_MIGRATION_BACKUP_KEY, THEME_V4_MIGRATION_BACKUP_KEY} from '../theme/migrate'
 import type {DebugSettings, Fonts, LogLevel, NavSectionOrder, RightClickAction, SettingsPlacement, TabBarPlacement, TerminalColorMode, Theme, UIAppearance} from '../types'
 
+const settingsLoadInFlight = new WeakMap<object, Promise<void>>()
+
 // 默认终端主题（与 Go 端 models.DefaultTheme 保持一致，含 ANSI 16 色）。
 export function defaultTheme(): Theme {
   return paletteToTheme(defaultPreset().dark)
@@ -117,6 +119,19 @@ export const useSettingsStore = defineStore('settings', {
   }),
   actions: {
     async load() {
+      // App.vue and SettingsPage can mount together; share the initial load/migration.
+      const existing = settingsLoadInFlight.get(this)
+      if (existing) return existing
+
+      const pending = this.loadFromBackend()
+      settingsLoadInFlight.set(this, pending)
+      try {
+        await pending
+      } finally {
+        if (settingsLoadInFlight.get(this) === pending) settingsLoadInFlight.delete(this)
+      }
+    },
+    async loadFromBackend() {
       let settings = await settingsService.getSettings()
       const migrated = migrateUiSettings(settings, window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
       if (migrated.migrated) {

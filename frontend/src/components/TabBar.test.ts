@@ -1,4 +1,4 @@
-import {DOMWrapper, mount} from '@vue/test-utils'
+import {DOMWrapper, flushPromises, mount} from '@vue/test-utils'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {nextTick, reactive} from 'vue'
 import type {SessionTab} from '../types'
@@ -11,10 +11,13 @@ const sessions = reactive({
 const ui = {view: 'workspace', showWorkspace: vi.fn(), openTerminalSidebar: vi.fn()}
 vi.mock('../stores/sessions', () => ({useSessionsStore: () => sessions}))
 vi.mock('../stores/ui', () => ({useUIStore: () => ui}))
-vi.mock('../../bindings/ding-ssh/internal/apphost/app', () => ({OpenTerminalWindow: vi.fn(), OpenSFTPWindow: vi.fn()}))
+vi.mock('../services/backend', () => ({OpenTerminalWindow: vi.fn(), OpenSFTPWindow: vi.fn()}))
+vi.mock('../utils/clipboard', () => ({copyText: vi.fn().mockResolvedValue(undefined)}))
+import {copyText} from '../utils/clipboard'
 import TabBar from './TabBar.vue'
 
 beforeEach(() => {
+  ui.view = 'workspace'
   sessions.tabs = [
     {clientId: 'one', serverName: '第一台', status: 'connected', node: {host: 'one'}},
     {clientId: 'two', serverName: '第二台', status: 'connected', node: {host: 'two'}},
@@ -23,7 +26,144 @@ beforeEach(() => {
   sessions.splitShown = false
   vi.clearAllMocks()
 })
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => {
+  window.getSelection()?.removeAllRanges()
+  document.body.innerHTML = ''
+})
+
+describe('session tab copy actions', () => {
+  it.each([
+    {side: false, local: false},
+    {side: true, local: false},
+    {side: false, local: true},
+    {side: true, local: true},
+  ])('copies the displayed name for side=$side, local=$local', async ({side, local}) => {
+    sessions.tabs[0]!.node.name = '原始配置名称'
+    if (local) {
+      sessions.tabs[0]!.kind = 'local'
+      sessions.tabs[0]!.serverName = '本地终端'
+    }
+    const wrapper = mount(TabBar, {props: {side}, global: {stubs: {Icon: true}}})
+    await wrapper.get('[data-tab-id="one"]').trigger('contextmenu')
+    const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+    const copyName = menu.findAll('button').find(button => button.text() === '复制名称')!
+    expect(copyName.attributes('disabled')).toBeUndefined()
+
+    await copyName.trigger('click')
+    await flushPromises()
+
+    expect(copyText).toHaveBeenCalledOnce()
+    expect(copyText).toHaveBeenCalledWith(local ? '本地终端' : '第一台')
+    expect(document.querySelector('[data-ui="context-menu"]')).toBeNull()
+    expect(sessions.activateTab).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('continues copying the host from the IP action', async () => {
+    const wrapper = mount(TabBar, {global: {stubs: {Icon: true}}})
+    await wrapper.get('[data-tab-id="one"]').trigger('contextmenu')
+    const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+    await menu.findAll('button').find(button => button.text() === '复制IP')!.trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith('one')
+    wrapper.unmount()
+  })
+})
+
+describe('session tab context-menu selection', () => {
+  it.each([false, true])('clears a selection contained in the right-clicked tab, side=%s', async side => {
+    const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
+    const trigger = wrapper.get('[data-tab-id="one"] .tab-main')
+    const range = document.createRange()
+    range.selectNodeContents(trigger.element)
+    const selection = window.getSelection()!
+    selection.addRange(range)
+    expect(selection.toString()).toContain('第一台')
+
+    await trigger.trigger('contextmenu')
+
+    expect(selection.toString()).toBe('')
+    expect(selection.isCollapsed).toBe(true)
+    expect(document.querySelector('[data-ui="context-menu"]')).not.toBeNull()
+    expect(sessions.activateTab).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([
+    {side: false, target: 'terminal'},
+    {side: true, target: 'terminal'},
+    {side: false, target: 'another-tab'},
+    {side: true, target: 'another-tab'},
+    {side: false, target: 'spanning-regions'},
+    {side: true, target: 'spanning-regions'},
+  ])('preserves a $target selection when opening a tab menu, side=$side', async ({side, target}) => {
+    const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
+    const terminal = document.createElement('pre')
+    terminal.textContent = 'selected terminal output'
+    document.body.append(terminal)
+    const trigger = wrapper.get('[data-tab-id="one"] .tab-main')
+    const range = document.createRange()
+    if (target === 'spanning-regions') {
+      range.setStart(trigger.element, 0)
+      range.setEnd(terminal.firstChild!, terminal.textContent!.length)
+    } else {
+      range.selectNodeContents(target === 'terminal' ? terminal : wrapper.get('[data-tab-id="two"] .tab-main').element)
+    }
+    const selection = window.getSelection()!
+    selection.addRange(range)
+    const selectedText = selection.toString()
+    expect(selectedText).not.toBe('')
+
+    await trigger.trigger('contextmenu')
+
+    expect(selection.rangeCount).toBe(1)
+    if (target === 'spanning-regions') {
+      // Teleport inserts the menu between these endpoints, adding its text to the range.
+      expect(selection.toString()).toContain('第一台')
+      expect(selection.toString()).toContain('selected terminal output')
+    } else {
+      expect(selection.toString()).toBe(selectedText)
+    }
+    expect(selection.getRangeAt(0).startContainer).toBe(range.startContainer)
+    expect(selection.getRangeAt(0).endContainer).toBe(range.endContainer)
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('clears selected split-group text without opening a tab menu, side=%s', async side => {
+    sessions.panes = {}
+    const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
+    const trigger = wrapper.get('.tab-main')
+    const range = document.createRange()
+    range.selectNodeContents(trigger.element)
+    const selection = window.getSelection()!
+    selection.addRange(range)
+    expect(selection.toString()).toContain('第一台')
+
+    await trigger.trigger('contextmenu')
+
+    expect(selection.toString()).toBe('')
+    expect(document.querySelector('[data-ui="context-menu"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('prevents right-button selection without blocking left-button activation, side=%s', async side => {
+    const wrapper = mount(TabBar, {props: {side}, global: {stubs: {Icon: true}}})
+    const trigger = wrapper.get('[data-tab-id="one"] .tab-main')
+    for (const eventType of ['pointerdown', 'mousedown']) {
+      const right = new MouseEvent(eventType, {button: 2, bubbles: true, cancelable: true})
+      trigger.element.dispatchEvent(right)
+      expect(right.defaultPrevented).toBe(true)
+      const left = new MouseEvent(eventType, {button: 0, bubbles: true, cancelable: true})
+      trigger.element.dispatchEvent(left)
+      expect(left.defaultPrevented).toBe(false)
+    }
+
+    await trigger.trigger('click')
+
+    expect(sessions.activateTab).toHaveBeenCalledWith('one')
+    wrapper.unmount()
+  })
+})
 
 describe('session tab keyboard controls', () => {
   it.each([false, true])('uses separate native activate and close buttons, side=%s', async side => {
@@ -42,6 +182,18 @@ describe('session tab keyboard controls', () => {
     await row.get('.tab-close').trigger('click')
     expect(sessions.closeTab).toHaveBeenCalledWith('one')
     expect(sessions.activateTab).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('returns to the workspace when a top tab is clicked from another page', async () => {
+    ui.view = 'settings'
+    const wrapper = mount(TabBar, {props: {side: false}, global: {stubs: {Icon: true}}})
+    expect(wrapper.get('[data-tab-id="one"] .tab-main').attributes('aria-pressed')).toBe('true')
+
+    await wrapper.get('[data-tab-id="one"] .tab-main').trigger('click')
+
+    expect(ui.showWorkspace).toHaveBeenCalledOnce()
+    expect(sessions.activateTab).toHaveBeenCalledWith('one')
     wrapper.unmount()
   })
 

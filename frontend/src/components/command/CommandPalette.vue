@@ -6,11 +6,12 @@ import {t} from '../../i18n'
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import {focusableControls, focusControl} from '../../utils/keyboard-navigation'
 import Icon from '@/components/Icon.vue'
+import ServerCopyAction from './ServerCopyAction.vue'
 import type {AppCommand} from '@/commands'
 
 const open = defineModel<boolean>({required: true})
 const props = defineProps<{commands: AppCommand[]; recentIds: string[]}>()
-const emit = defineEmits<{run: [command: AppCommand]; close: []; clearRecent: []}>()
+const emit = defineEmits<{run: [command: AppCommand]; editServer: [serverId: string]; duplicateServer: [serverId: string]; close: []; clearRecent: []}>()
 const query = ref('')
 const settledQuery = ref('')
 const index = ref(0)
@@ -89,10 +90,31 @@ function run(command?: AppCommand) {
   emit('run', target)
   close()
 }
+function editServer(command: AppCommand) {
+  if (!command.serverId) return
+  emit('editServer', command.serverId)
+  close()
+}
+function duplicateServer(command: AppCommand) {
+  if (!command.serverId) return
+  emit('duplicateServer', command.serverId)
+  close()
+}
+function clickServerRow(event: MouseEvent, command: AppCommand) {
+  if (event.target instanceof Element && event.target.closest('button')) return
+  run(command)
+}
 function select(command: AppCommand) { index.value = flatItems.value.findIndex((item) => item.id === command.id) }
 function settleQuery() {
   window.clearTimeout(debounceTimer)
   if (settledQuery.value !== query.value) { settledQuery.value = query.value; index.value = 0 }
+}
+
+function tabFromCopyMenu(backward: boolean) {
+  const controls = dialog.value ? focusableControls(dialog.value) : []
+  if (!controls.length) return
+  const current = controls.indexOf(document.activeElement as HTMLElement)
+  focusControl(controls[(current + (backward ? -1 : 1) + controls.length) % controls.length])
 }
 
 function keydown(event: KeyboardEvent) {
@@ -176,9 +198,21 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
       <div id="command-results" class="command-list" role="listbox">
         <section v-for="group in groups" :key="group.name" class="command-group">
           <header><span>{{ group.name }}</span><button v-if="group.name === t('最近')" type="button" @click="emit('clearRecent')">{{ $t('清除') }}</button></header>
-          <button v-for="command in group.items" :id="`command-${command.id}`" :key="command.id" type="button" role="option" tabindex="-1" :aria-selected="command.id === activeId" :class="command.id === activeId && 'active'" :data-testid="`command-item-${command.id}`" @focus="select(command)" @mouseenter="select(command)" @click="run(command)">
-            <span><strong>{{ command.title }}</strong><small v-if="command.subtitle">{{ command.subtitle }}</small></span><small>{{ command.section }}</small>
-          </button>
+          <template v-for="command in group.items" :key="command.id">
+            <div v-if="command.serverId" class="command-row" role="group" :aria-label="command.title" :class="command.id === activeId && 'active'" @mouseenter="select(command)" @click="clickServerRow($event, command)">
+              <button :id="`command-${command.id}`" type="button" role="option" tabindex="-1" :aria-selected="command.id === activeId" :data-testid="`command-item-${command.id}`" class="command-option" @focus="select(command)" @click="run(command)">
+                <span><strong>{{ command.title }}</strong><small v-if="command.subtitle">{{ command.subtitle }}</small></span>
+              </button>
+              <div class="command-actions">
+                <button type="button" class="command-action" :data-testid="`command-connect-${command.serverId}`" @click.stop="run(command)">{{ $t('连接') }}</button>
+                <button type="button" class="command-action" :data-testid="`command-edit-${command.serverId}`" @click.stop="editServer(command)">{{ $t('修改') }}</button>
+                <ServerCopyAction :host="command.serverHost ?? ''" :name="command.serverName ?? ''" @tab="tabFromCopyMenu" @duplicate="duplicateServer(command)" />
+              </div>
+            </div>
+            <button v-else :id="`command-${command.id}`" type="button" role="option" tabindex="-1" :aria-selected="command.id === activeId" :class="command.id === activeId && 'active'" :data-testid="`command-item-${command.id}`" @focus="select(command)" @mouseenter="select(command)" @click="run(command)">
+              <span><strong>{{ command.title }}</strong><small v-if="command.subtitle">{{ command.subtitle }}</small></span><small>{{ command.section }}</small>
+            </button>
+          </template>
           <p v-if="group.overflow" class="command-more">{{ $t('还有') }} {{ group.overflow }} {{ $t('项，继续输入以筛选') }}</p>
         </section>
         <div v-if="!flatItems.length" class="command-empty" data-ui="empty-state"><strong>{{ $t('无匹配命令') }}</strong><span>{{ $t('请检查拼写，或搜索“服务器”打开服务器管理。') }}</span></div>
@@ -274,7 +308,8 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
   font-size: 10px;
   color: var(--primary);
 }
-.command-group > button {
+.command-group > button,
+.command-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -288,16 +323,58 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
   border: 1px solid transparent;
   transition: all var(--dur) var(--ease);
 }
-.command-group > button:hover {
+.command-group > button:hover,
+.command-row:hover {
   background: var(--interactive-hover-bg);
   border-color: var(--border-subtle);
   color: var(--foreground);
 }
-.command-group > button.active {
+.command-group > button.active,
+.command-row.active {
   background: var(--arc-active-tab-gradient, var(--interactive-active-bg));
   color: var(--text-primary);
   border-color: var(--arc-active-tab-border, var(--accent-border));
   box-shadow: var(--shadow-sm);
+}
+.command-row {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+  cursor: pointer;
+}
+.command-option {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 9px 4px 9px 12px;
+  border-radius: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--foreground-secondary);
+}
+.command-row:hover .command-option,
+.command-row.active .command-option {
+  color: var(--text-primary);
+}
+.command-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+.command-action {
+  padding: 5px 8px;
+  border-radius: var(--radius-small, 4px);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.command-action:hover,
+.command-action:focus-visible {
+  background: var(--interactive-hover-bg);
+  color: var(--text-primary);
 }
 .command-group strong {
   display: block;

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import {t as $t} from '../i18n'
 
+import {nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import Icon from '@/components/Icon.vue'
 import {Button} from '@/components/ui'
 import {isWebMode, logoutWeb} from '../services/web-runtime'
+import {useMenuKeyboard} from '../composables/useMenuKeyboard'
+import {useMenuPlacement} from '../composables/useMenuPlacement'
+import {getDisplayRect} from '../utils/dom'
 import type {SessionTab} from '@/types'
 
-defineProps<{
+const props = withDefaults(defineProps<{
   title: string
   subtitle: string
   navCollapsed: boolean
@@ -14,14 +18,116 @@ defineProps<{
   onlineCount: number
   contextVisible: boolean
   tab?: SessionTab
+  sessionTabs: SessionTab[]
+  showSessionContext?: boolean
   rightPanel?: string
-}>()
+}>(), {sessionTabs: () => [], showSessionContext: true})
 const emit = defineEmits<{
   expandNav: []
   command: []
   toggleContext: []
   togglePanel: [panel: 'sftp' | 'sysinfo' | 'transfers']
+  selectSession: [clientId: string]
 }>()
+
+const sessionSwitcherRoot = ref<HTMLElement | null>(null)
+const sessionSwitcherTrigger = ref<HTMLButtonElement | null>(null)
+const sessionSwitcherMenuOpen = ref(false)
+const {menuEl: sessionMenuEl, menuStyle: sessionMenuStyle, place: placeSessionMenu} = useMenuPlacement()
+
+function closeSessionMenu() {
+  sessionSwitcherMenuOpen.value = false
+}
+
+const {onKeydown: onSessionMenuKeydown, focusAt: focusSessionMenuItem} = useMenuKeyboard(
+  sessionMenuEl,
+  closeSessionMenu,
+  {initialFocus: false, trigger: () => sessionSwitcherTrigger.value},
+)
+
+async function toggleSessionMenu() {
+  if (sessionSwitcherMenuOpen.value) {
+    closeSessionMenu()
+    return
+  }
+  sessionSwitcherMenuOpen.value = true
+  await nextTick()
+  const trigger = sessionSwitcherTrigger.value
+  if (!trigger) return
+  const rect = getDisplayRect(trigger)
+  await placeSessionMenu(rect.left, rect.bottom + 6, {flipX: false})
+  await nextTick()
+  focusSessionMenuItem(0)
+}
+
+function returnToCurrentSession() {
+  const session = currentSession()
+  if (session) chooseSession(session.clientId)
+}
+
+function chooseSession(clientId: string) {
+  closeSessionMenu()
+  emit('selectSession', clientId)
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!sessionSwitcherMenuOpen.value) return
+  const target = event.target
+  if (target instanceof Node && (sessionSwitcherRoot.value?.contains(target) || sessionMenuEl.value?.contains(target))) return
+  closeSessionMenu()
+}
+
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
+
+function sessionAddress(session: SessionTab): string {
+  if (session.kind === 'local') return $t('本地终端')
+  const host = session.host || session.node?.host || ''
+  const user = session.user || session.node?.user || ''
+  const port = session.node?.port
+  return `${user ? `${user}@` : ''}${host}${port ? `:${port}` : ''}`
+}
+
+function sessionStatusText(session: SessionTab): string {
+  switch (session.status) {
+    case 'connected': return $t('已连接')
+    case 'connecting': return $t('连接中…')
+    case 'error': return $t('连接异常')
+    case 'closed': return $t('已关闭')
+    default: return $t('已断开')
+  }
+}
+
+function sessionDescription(session: SessionTab): string {
+  return `${session.serverName} · ${sessionAddress(session)} · ${sessionStatusText(session)}`
+}
+
+function currentSessionDescription(): string {
+  const session = currentSession()
+  return session ? `${$t('返回会话')} · ${sessionDescription(session)}` : $t('返回会话')
+}
+
+function currentSession(): SessionTab | undefined {
+  return props.tab ?? props.sessionTabs[0]
+}
+
+function isCurrentSession(session: SessionTab): boolean {
+  return session.clientId === currentSession()?.clientId
+}
+
+function sessionStatusClass(session: SessionTab): string {
+  switch (session.status) {
+    case 'connected': return 'bg-emerald-400'
+    case 'connecting': return 'bg-[var(--warning)]'
+    case 'error': return 'bg-[var(--destructive)]'
+    default: return 'bg-[var(--muted-foreground)]'
+  }
+}
+
+function activeSessionStatusClass(): string {
+  const session = currentSession()
+  return session ? sessionStatusClass(session) : 'bg-[var(--muted-foreground)]'
+}
 </script>
 
 <template>
@@ -31,7 +137,7 @@ const emit = defineEmits<{
     </Button>
 
     <!-- 工作区有会话时：微型上下文状态 (标题 + 主机 + 状态指示) -->
-    <div v-if="workspace && tab" class="flex items-center gap-2 min-w-0">
+    <div v-if="workspace && tab && showSessionContext" class="flex items-center gap-2 min-w-0">
       <template v-if="tab.kind === 'local'">
         <span class="font-semibold text-[var(--foreground)] text-xs truncate max-w-[160px] md:max-w-[240px]">
           {{ tab.serverName || $t('本地终端') }}
@@ -80,6 +186,74 @@ const emit = defineEmits<{
     <!-- 右侧上下文操作胶囊 -->
     <div class="flex items-center gap-1.5 shrink-0">
       <Button v-if="isWebMode()" variant="ghost" size="sm" @click="logoutWeb">{{ $t('退出登录') }}</Button>
+      <div
+        v-if="!workspace && sessionTabs.length"
+        ref="sessionSwitcherRoot"
+        class="session-switcher"
+        data-ui="session-switcher"
+      >
+        <button
+          type="button"
+          class="session-switcher-main"
+          :title="currentSessionDescription()"
+          :aria-label="currentSessionDescription()"
+          @click="returnToCurrentSession"
+        >
+          <Icon name="terminal" :size="13" extra-class="shrink-0 text-[var(--primary)]" />
+          <span class="session-switcher-dot" :class="activeSessionStatusClass()" aria-hidden="true"></span>
+          <span class="session-switcher-name">{{ tab?.serverName || sessionTabs[0]?.serverName || $t('会话') }}</span>
+          <span class="session-switcher-count">{{ sessionTabs.length }}</span>
+        </button>
+        <button
+          ref="sessionSwitcherTrigger"
+          type="button"
+          class="session-switcher-toggle"
+          :aria-label="$t('切换会话')"
+          aria-haspopup="menu"
+          :aria-expanded="sessionSwitcherMenuOpen"
+          @click="toggleSessionMenu"
+        >
+          <Icon name="chevron-down" :size="12" />
+        </button>
+      </div>
+      <Teleport to="body">
+        <div
+          v-if="sessionSwitcherMenuOpen"
+          ref="sessionMenuEl"
+          class="menu-pop neo session-switcher-menu fixed"
+          role="menu"
+          :aria-label="$t('会话')"
+          data-ui="session-switcher-menu"
+          data-keyboard-nav="vertical"
+          :style="sessionMenuStyle"
+          @keydown="onSessionMenuKeydown"
+          @click.stop
+        >
+          <div class="session-switcher-heading" role="presentation">
+            <span>{{ $t('会话') }}</span>
+            <span>{{ sessionTabs.length }}</span>
+          </div>
+          <button
+            v-for="session in sessionTabs"
+            :key="session.clientId"
+            type="button"
+            role="menuitemradio"
+            class="session-switcher-item"
+            :aria-checked="isCurrentSession(session)"
+            :title="sessionDescription(session)"
+            :aria-label="sessionDescription(session)"
+            @click="chooseSession(session.clientId)"
+          >
+            <span class="session-switcher-dot" :class="sessionStatusClass(session)" aria-hidden="true"></span>
+            <span class="session-switcher-item-text">
+              <span class="session-switcher-item-name">{{ session.serverName }}</span>
+              <span class="session-switcher-item-address">{{ sessionAddress(session) }}</span>
+            </span>
+            <Icon v-if="isCurrentSession(session)" name="check" :size="13" extra-class="shrink-0 text-[var(--primary)]" />
+          </button>
+        </div>
+      </Teleport>
+
       <button
         v-if="workspace"
         class="topbar-chip-btn"
@@ -118,4 +292,59 @@ const emit = defineEmits<{
   gap: 6px;
   border-radius: var(--radius-control, 8px);
 }
+.session-switcher {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  max-width: 220px;
+  border: var(--glass-border-subtle);
+  border-radius: var(--radius-control, 8px);
+  background: var(--interactive-hover-bg);
+  color: var(--text-secondary);
+  overflow: hidden;
+}
+.session-switcher-main,
+.session-switcher-toggle {
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: inherit;
+  transition: background var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
+}
+.session-switcher-main { min-width: 0; padding: 0 8px; }
+.session-switcher-toggle { width: 27px; flex: 0 0 27px; border-left: 1px solid var(--border-subtle); }
+.session-switcher-main:hover,
+.session-switcher-toggle:hover { color: var(--foreground); background: var(--interactive-hover-bg); }
+.session-switcher-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.session-switcher-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; }
+.session-switcher-count {
+  min-width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  padding: 0 4px;
+  background: var(--interactive-active-bg);
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1;
+}
+.session-switcher-menu { width: min(300px, calc(100vw - 16px)); max-height: min(60vh, 420px); overflow-y: auto; }
+.session-switcher-heading {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 9px 7px;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: .04em;
+}
+.session-switcher-item { gap: 9px; min-width: 0; padding: 7px 9px !important; }
+.session-switcher-item[aria-checked="true"] { background: var(--interactive-active-bg); color: var(--foreground); }
+.session-switcher-item-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.session-switcher-item-name,
+.session-switcher-item-address { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-switcher-item-name { color: var(--text-primary); font-size: 11px; }
+.session-switcher-item-address { color: var(--text-muted); font-family: var(--font-mono); font-size: 9px; }
 </style>

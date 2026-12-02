@@ -2,8 +2,11 @@ import {mount, flushPromises} from '@vue/test-utils'
 import {createPinia, setActivePinia} from 'pinia'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import ServerList from '../ServerList.vue'
+import ServerDialog from '../ServerDialog.vue'
+import {useServersStore} from '../../stores/servers'
 import {useSessionsStore} from '../../stores/sessions'
 import {useUIStore} from '../../stores/ui'
+import {useToast} from '../../composables/useToast'
 import type {ServerNode} from '../../types'
 
 vi.mock('../../services/ssh', () => ({
@@ -68,10 +71,69 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  const toast = useToast()
+  for (const item of [...toast.items]) toast.dismiss(item.id)
   document.body.innerHTML = ''
 })
 
 describe('server business flow', () => {
+  it('saves a requested .new duplicate once before opening the saved copy in the editor', async () => {
+    const wrapper = await mountList()
+    const ui = useUIStore()
+    const servers = useServersStore()
+    let finishSave!: () => void
+    vi.mocked(sshService.saveServer).mockImplementationOnce(copy => new Promise(resolve => {
+      finishSave = () => resolve({...copy, id: 's2'})
+    }))
+    try {
+      ui.showWorkspace()
+      ui.requestDuplicateServer('s1')
+      await flushPromises()
+
+      expect(sshService.saveServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        id: '', name: '生产服务器.new', host: node.host,
+      }))
+      expect(wrapper.getComponent(ServerDialog).props('modelValue')).toBe(false)
+      ui.requestDuplicateServer('s1')
+      await flushPromises()
+      expect(sshService.saveServer).toHaveBeenCalledTimes(1)
+
+      finishSave()
+      await flushPromises()
+
+      expect(servers.servers).toHaveLength(2)
+      expect(servers.servers.find(server => server.id === 's1')?.name).toBe('生产服务器')
+      expect(wrapper.getComponent(ServerDialog).props('editing')).toMatchObject({id: 's2', name: '生产服务器.new'})
+      expect(document.querySelector<HTMLInputElement>('#server-name')?.value).toBe('生产服务器.new')
+      expect(document.querySelector<HTMLInputElement>('#server-host')?.value).toBe(node.host)
+      expect(useSessionsStore().tabs).toHaveLength(0)
+    } finally { wrapper.unmount() }
+  })
+
+  it('reports a failed duplicate without opening the editor and allows retry', async () => {
+    const wrapper = await mountList()
+    const ui = useUIStore()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(sshService.saveServer).mockRejectedValueOnce(new Error('disk full'))
+    try {
+      ui.requestDuplicateServer('s1')
+      await flushPromises()
+
+      expect(useServersStore().servers).toHaveLength(1)
+      expect(wrapper.getComponent(ServerDialog).props('modelValue')).toBe(false)
+      expect(useToast().items).toEqual(expect.arrayContaining([
+        expect.objectContaining({title: '复制配置失败', detail: 'disk full', tone: 'error'}),
+      ]))
+
+      vi.mocked(sshService.saveServer).mockImplementationOnce(async copy => ({...copy, id: 's2'}))
+      ui.requestDuplicateServer('s1')
+      await flushPromises()
+      expect(sshService.saveServer).toHaveBeenCalledTimes(2)
+      expect(wrapper.getComponent(ServerDialog).props('editing')).toMatchObject({id: 's2', name: '生产服务器.new'})
+      expect(document.querySelector<HTMLInputElement>('#server-name')?.value).toBe('生产服务器.new')
+    } finally { warn.mockRestore(); wrapper.unmount() }
+  })
+
   it('renders saved servers and connects through the row action', async () => {
     const wrapper = await mountList()
     expect(wrapper.get('[data-testid="server-row-s1"]').text()).toContain('生产服务器')

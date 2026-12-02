@@ -144,14 +144,37 @@ function activate(clientId: string) {
   sessions.activateTab(clientId)
 }
 
+function clearTabSelection(trigger: HTMLElement | null) {
+  const tab = trigger?.closest<HTMLElement>('.tab, .side-tab')
+  const selection = window.getSelection()
+  if (!tab || !selection) return
+  // Only remove ranges contained in this tab; keep terminal/other-page selections.
+  for (let index = selection.rangeCount - 1; index >= 0; index--) {
+    const range = selection.getRangeAt(index)
+    if (tab.contains(range.startContainer) && tab.contains(range.endContainer)) {
+      selection.removeRange(range)
+    }
+  }
+}
+
 function openTabMenu(e: MouseEvent, clientId: string, trigger = e.currentTarget as HTMLElement | null) {
   e.preventDefault()
+  clearTabSelection(trigger)
   menuTrigger = trigger?.querySelector<HTMLElement>('.tab-main') ?? trigger
   tabMenu.value = {x: e.clientX, y: e.clientY, clientId}
   splitSubmenu.value = false
   // 渲染后按真实高度/宽度贴边或上移，避免贴底时被窗口裁掉
   void placeTabMenu(e.clientX, e.clientY)
-  void nextTick(() => tabMenuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus())
+  const selection = window.getSelection()
+  const ranges = selection ? Array.from({length: selection.rangeCount}, (_, index) => selection.getRangeAt(index).cloneRange()) : []
+  void nextTick(() => {
+    tabMenuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll: true})
+    // Focusing a menu can collapse an unrelated terminal selection in WebViews.
+    if (selection && ranges.length) {
+      selection.removeAllRanges()
+      for (const range of ranges) selection.addRange(range)
+    }
+  })
 }
 
 function onTabKeydown(event: KeyboardEvent, clientId: string) {
@@ -236,6 +259,20 @@ async function copyTabHost(clientId: string) {
     }, 1600)
   } catch (e) {
     console.warn(t("[tabs] 复制 IP 失败"), e)
+  }
+  closeTabMenu()
+}
+
+async function copyTabName(clientId: string) {
+  const name = sessions.tabs.find((tab) => tab.clientId === clientId)?.serverName
+  if (!name) {
+    closeTabMenu()
+    return
+  }
+  try {
+    await ClipboardSetText(name)
+  } catch (e) {
+    console.warn(t('[tabs] 复制名字失败'), e)
   }
   closeTabMenu()
 }
@@ -350,13 +387,15 @@ onBeforeUnmount(() => {
         :data-tab-id="item.tab.clientId"
         :data-state="item.tab.status"
         :class="[
-          ui.view === 'workspace' && item.tab.clientId === sessions.activeId ? 'active' : '',
+          item.tab.clientId === sessions.activeId ? 'active' : '',
           draggingId === item.tab.clientId ? 'dragging' : '',
           dropState?.clientId === item.tab.clientId && dropState.position === 'before' ? 'drop-before' : '',
           dropState?.clientId === item.tab.clientId && dropState.position === 'after' ? 'drop-after' : '',
         ]"
         @click="activate(item.tab.clientId)"
         @auxclick.middle="close(item.tab.clientId)"
+        @pointerdown.right.prevent
+        @mousedown.right.prevent
         @contextmenu.prevent="openTabMenu($event, item.tab.clientId)"
         @keydown="onTabKeydown($event, item.tab.clientId)"
         draggable="true"
@@ -365,7 +404,7 @@ onBeforeUnmount(() => {
         @dragover.prevent="onTabDragOver($event, item.tab.clientId)"
         @drop.prevent="onTabDrop($event, item.tab.clientId)"
       >
-        <button type="button" class="tab-main" :aria-pressed="ui.view === 'workspace' && item.tab.clientId === sessions.activeId" :aria-label="item.tab.serverName">
+        <button type="button" class="tab-main" :aria-pressed="item.tab.clientId === sessions.activeId" :aria-label="item.tab.serverName">
           <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusDot[item.tab.status] ?? 'bg-[var(--muted-foreground)]'"></span>
           <span class="truncate">{{ item.tab.serverName }}</span>
         </button>
@@ -387,7 +426,9 @@ onBeforeUnmount(() => {
         :class="[splitActive ? 'active' : '']"
         :title="$t('拖到空白处取消分屏')"
         @click="activateSplitGroup"
-        @contextmenu.prevent
+        @pointerdown.right.prevent
+        @mousedown.right.prevent
+        @contextmenu.prevent="clearTabSelection($event.currentTarget as HTMLElement)"
         draggable="true"
         @dragstart="onSplitGroupDragStart"
         @dragend="clearDragState"
@@ -441,6 +482,8 @@ onBeforeUnmount(() => {
         :title="item.tab.serverName"
         @click="activate(item.tab.clientId)"
         @auxclick.middle="close(item.tab.clientId)"
+        @pointerdown.right.prevent
+        @mousedown.right.prevent
         @contextmenu.prevent="openTabMenu($event, item.tab.clientId)"
         @keydown="onTabKeydown($event, item.tab.clientId)"
         draggable="true"
@@ -470,7 +513,9 @@ onBeforeUnmount(() => {
         :class="[splitActive ? 'active' : '']"
         :title="item.title + ' · ' + $t('拖到列表空白处取消分屏')"
         @click="activateSplitGroup"
-        @contextmenu.prevent
+        @pointerdown.right.prevent
+        @mousedown.right.prevent
+        @contextmenu.prevent="clearTabSelection($event.currentTarget as HTMLElement)"
         draggable="true"
         @dragstart="onSplitGroupDragStart"
         @dragend="clearDragState"
@@ -509,6 +554,9 @@ onBeforeUnmount(() => {
       >
         <Icon :name="copiedTabId === tabMenu.clientId ? 'check' : 'clipboard-copy'" :size="13" />
         {{ copiedTabId === tabMenu.clientId ? t('已复制 IP') : t('复制IP') }}
+      </button>
+      <button class="!flex items-center gap-1.5" @click="copyTabName(tabMenu.clientId)">
+        <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}
       </button>
       <div class="divider-h my-1"></div>
       <!-- 分屏子菜单 -->
@@ -554,6 +602,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tab, .side-tab {
+  -webkit-user-select: none;
+  user-select: none;
+}
 .tab-main {
   display: flex;
   flex: 1;

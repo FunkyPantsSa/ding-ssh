@@ -233,7 +233,7 @@ func TestSudoAssistantSessionIsolationAndConcurrentSubmit(t *testing.T) {
 }
 
 func TestSudoAssistantDisablesForNestedDestinationsAndMultilinePaste(t *testing.T) {
-	for _, command := range []string{"ssh another-host", "su -", "tmux attach", "docker exec -it box bash", "kubectl exec -it pod -- sh", "exec ssh another-host"} {
+	for _, command := range []string{"ssh another-host", "su -c 'ssh another-host'", "/bin/su -c 'ssh another-host'", "su operator; ssh another-host", "tmux attach", "docker exec -it box bash", "kubectl exec -it pod -- sh", "exec ssh another-host"} {
 		s, _, events := sudoFixture()
 		_ = s.writeInteractive([]byte("\r"), command)
 		_ = s.writeInteractive([]byte("\r"), "sudo -i")

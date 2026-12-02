@@ -37,6 +37,9 @@ export interface AppCommand extends CommandEffect {
   title: string
   section: string
   subtitle?: string
+  serverId?: string
+  serverHost?: string
+  serverName?: string
   hotkey?: string
   /** 执行命令并返回结果（面板忽略返回值；app.command 会把它回给调用方） */
   run: () => unknown
@@ -165,6 +168,9 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
       id: 'connect-' + s.id,
       title: t("连接 ") + (s.name || `${s.user}@${s.host}`),
       subtitle: `${s.user}@${s.host}${s.port && s.port !== 22 ? `:${s.port}` : ''}`,
+      serverId: s.id,
+      serverHost: s.host,
+      serverName: s.name || `${s.user}@${s.host}`,
       get section() { return t("工作区") },
       ...commandEffect('connect-' + s.id),
       run: () => {

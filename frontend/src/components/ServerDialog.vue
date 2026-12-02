@@ -615,7 +615,7 @@ onMounted(() => {
         <div class="flex items-start justify-between gap-4">
           <div class="space-y-1">
             <label for="server-sudo-autofill" class="field-label">{{ t('sudo 自动填写密码') }}</label>
-            <p class="text-[12px] text-mist">{{ t('检测到 sudo -i / sudo -s 的密码提示时，在终端光标处弹框并自动提交一次登录密码。保存后重新连接生效。') }}</p>
+            <p class="text-[12px] text-mist">{{ t('每次执行 sudo -i / sudo -s 并出现密码提示时都会弹框；提示用户与 SSH 登录用户一致时，自动尝试一次已保存密码，其他用户需手动输入。保存后重新连接生效。') }}</p>
           </div>
           <Switch id="server-sudo-autofill" v-model="form.sudoAutoFill" :label="t('sudo 自动填写密码')" :disabled="form.jumpServerMode" />
         </div>

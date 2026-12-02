@@ -21,7 +21,7 @@ const Header = defineComponent({
     const {pageTitle, pageSub} = usePageMeta(() => props.view)
     return () => h(AppTopBar, {
       title: pageTitle.value, subtitle: pageSub.value, workspace: props.view === 'workspace',
-      navCollapsed: false, onlineCount: 0, contextVisible: false,
+      navCollapsed: false, onlineCount: 0, contextVisible: false, sessionTabs: [], showSessionContext: true,
     })
   },
 })

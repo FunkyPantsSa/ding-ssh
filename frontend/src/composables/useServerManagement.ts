@@ -97,6 +97,14 @@ export function useServerManagement() {
     },
   )
 
+  watch(
+    () => ui.duplicateServerTick,
+    () => {
+      const node = servers.servers.find((s) => s.id === ui.duplicateServerId)
+      if (node) void duplicateAndEdit(node)
+    },
+  )
+
   const keyword = ref('')
   const selection = ref<GroupSelection>({kind: 'all'})
   const groupFilter = ref('')
@@ -385,7 +393,11 @@ export function useServerManagement() {
   async function menuDuplicate() {
     const node = serverMenu.value?.node
     closeRowMenu()
-    if (!node || cloning.value) return
+    if (node) await duplicateAndEdit(node)
+  }
+
+  async function duplicateAndEdit(node: ServerNode) {
+    if (cloning.value) return
     cloning.value = true
     try {
       const clone = await servers.duplicate(node)
@@ -397,6 +409,7 @@ export function useServerManagement() {
       openEdit(clone)
     } catch (e) {
       console.warn(t('[servers] 复制配置失败'), e)
+      toast.error(t('复制配置失败'), errorMessage(e))
     } finally {
       cloning.value = false
     }

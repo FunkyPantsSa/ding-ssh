@@ -159,17 +159,18 @@ function connect(server: (typeof servers.servers)[number]) {
 
 
       <footer class="home-shortcuts" :aria-label="$t('快捷操作')">
-        <div class="home-shortcuts-dock">
-          <button type="button" class="home-shortcut-pill" :title="$t('打开命令面板')" @click="ui.openCommandPalette()">
+        <span class="home-shortcuts-label" aria-hidden="true">{{ $t('快捷操作') }}</span>
+        <div class="home-shortcut-actions">
+          <button type="button" class="home-shortcut" :title="$t('打开命令面板')" @click="ui.openCommandPalette()">
             <Icon name="command" :size="13" />
             <span>{{ $t('命令面板') }}</span>
           </button>
-          <button v-if="serverTerminalEnabled()" type="button" class="home-shortcut-pill" :title="$t(localTerminalLabel())" @click="ui.showWorkspace(); sessions.openLocalTab()">
-            <kbd>⌘ T</kbd>
+          <button v-if="serverTerminalEnabled()" type="button" class="home-shortcut" @click="ui.showWorkspace(); sessions.openLocalTab()">
+            <Icon name="monitor" :size="13" />
             <span>{{ $t(localTerminalLabel()) }}</span>
           </button>
-          <button type="button" class="home-shortcut-pill" :title="$t('偏好设置 (⌘,)')" @click="ui.showSettings('general')">
-            <kbd>⌘ ,</kbd>
+          <button type="button" class="home-shortcut" @click="ui.showSettings('general')">
+            <Icon name="settings" :size="13" />
             <span>{{ $t('偏好设置') }}</span>
           </button>
         </div>
@@ -224,13 +225,13 @@ function connect(server: (typeof servers.servers)[number]) {
 .home-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:140px;text-align:center;color:var(--muted-foreground)}
 .home-empty strong{font-size:13px;color:var(--foreground)}
 .home-empty p{margin:4px 0;font-size:12px}
-.home-shortcuts{display:flex;justify-content:center;padding-top:24px;padding-bottom:6px}
-.home-shortcuts-dock{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:center;gap:4px;padding:6px;border:var(--glass-border);border-radius:var(--radius-card);background:var(--surface-bg)}
-.home-shortcut-pill{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--radius-control);border:1px solid transparent;background:transparent;color:var(--text-secondary, var(--foreground));font-size:12px;line-height:1;font-weight:500;white-space:nowrap;cursor:pointer;transition:background var(--duration-fast) var(--ease),color var(--duration-fast) var(--ease),border-color var(--duration-fast) var(--ease)}
-.home-shortcut-pill:hover{background:var(--interactive-hover-bg);border-color:var(--border-subtle);color:var(--foreground)}
-.home-shortcut-pill:active{background:var(--interactive-active-bg)}
-.home-shortcut-pill:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-.home-shortcut-pill kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0 5px;min-width:30px;height:22px;border:var(--glass-border-subtle);border-radius:var(--radius-small);background:var(--interactive-hover-bg);color:var(--text-muted);font:500 10px/1 var(--font-mono)}
+.home-shortcuts{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-top:20px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--text-muted) 14%,transparent);color:var(--text-muted)}
+.home-shortcuts-label{font-size:10px;letter-spacing:.06em;line-height:1.5}
+.home-shortcut-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+.home-shortcut{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:0 6px;border:0;border-radius:var(--radius-small);background:transparent;color:var(--text-muted);font-size:11px;line-height:1.4;font-weight:400;white-space:nowrap;cursor:pointer;transition:background var(--duration-fast) var(--ease),color var(--duration-fast) var(--ease)}
+.home-shortcut:hover,.home-shortcut:focus-visible{background:var(--interactive-hover-bg);color:var(--text-primary)}
+.home-shortcut:active{background:var(--interactive-pressed-bg)}
+.home-shortcut:focus-visible{outline:2px solid var(--focus-ring-color);outline-offset:2px}
 .skeleton-row{background:var(--hover)}
 @container(max-width:720px){
  .home-content{width:calc(100% - 28px);padding-top:16px}
@@ -239,7 +240,9 @@ function connect(server: (typeof servers.servers)[number]) {
  .home-primary{grid-row:2}
  .home-side{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
  .home-theme{grid-column:1/-1}
- .home-shortcuts{display:none}
+ .home-shortcuts{justify-content:center;margin-top:16px}
+ .home-shortcuts-label{display:none}
+ .home-shortcut-actions{justify-content:center;gap:4px 8px}
  .home-hero{margin-bottom:14px}
 }
 @container(max-width:460px){
@@ -255,6 +258,6 @@ function connect(server: (typeof servers.servers)[number]) {
  .home-primary,.home-side{gap:10px}
  .home-server-row,.home-tools .home-server-row{min-height:40px;padding-top:5px;padding-bottom:5px}
  .home-server-icon{width:26px;height:26px}
- .home-shortcuts{padding-top:10px}
+ .home-shortcuts{margin-top:12px;padding-top:8px}
 }
 </style>

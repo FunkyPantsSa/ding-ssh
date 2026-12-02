@@ -83,6 +83,35 @@ func snapshotDebug(c *debugController) debugSnapshot {
 	return debugSnapshot{srv: c.srv, addr: addr, port: port, tok: c.boot.Token}
 }
 
+func TestSaveSettingsDoesNotAuditEquivalentDebugSettings(t *testing.T) {
+	a := newReloadTestApp(t)
+	settings, err := a.settings.Get()
+	if err != nil {
+		t.Fatalf("读取设置失败: %v", err)
+	}
+	if len(settings.Debug.SFTPWriteAllowlist) != 0 {
+		t.Fatalf("测试要求空白名单，实际为 %v", settings.Debug.SFTPWriteAllowlist)
+	}
+
+	// 前端会把后端的空白名单 nil 转成 []，二者语义相同。
+	settings.Debug.SFTPWriteAllowlist = []string{}
+	if err := a.SaveSettings(settings); err != nil {
+		t.Fatalf("保存语义未变化的设置失败: %v", err)
+	}
+	if got := a.audits.Len(); got != 0 {
+		t.Fatalf("空白名单 nil/[] 差异不应记录授权设置变更，审计数=%d", got)
+	}
+
+	settings.Debug.CapLocalExec = true
+	if err := a.SaveSettings(settings); err != nil {
+		t.Fatalf("保存实际授权变化失败: %v", err)
+	}
+	records := a.audits.Recent(10, "", "")
+	if len(records) != 1 || records[0].Tool != "authorization.settings" {
+		t.Fatalf("真实授权变化应保留审计记录，实际记录=%+v", records)
+	}
+}
+
 // 能力位切换（SetCapability / SaveSettings 两条路径都汇入 reloadDebug）：
 // 监听地址、token、底层 server 实例都不应变。
 func TestReloadDebugCapabilityChangeKeepsListener(t *testing.T) {

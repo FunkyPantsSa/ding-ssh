@@ -1,8 +1,9 @@
 import {t} from './i18n'
-// 构建信息（版本 tag / 提交号 / 构建时间）：由 vite.config.ts 在构建时注入。
+// 构建信息（版本标签 / 基准 Git tag / 提交号 / 构建时间）：由 vite.config.ts 在构建时注入。
 // 用于「设置 → 关于」展示，也便于排查用户实际运行的版本。
 
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
+export const APP_TAG: string = typeof __APP_TAG__ === 'string' ? __APP_TAG__ : ''
 export const APP_COMMIT: string = typeof __APP_COMMIT__ === 'string' ? __APP_COMMIT__ : ''
 export const BUILD_TIME: string = typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : ''
 

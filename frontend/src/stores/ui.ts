@@ -14,6 +14,8 @@ export const useUIStore = defineStore('ui', {
     // 从任意页面请求编辑某台服务器：ServerList 常驻，由其打开编辑弹窗
     editServerId: '',
     editServerTick: 0,
+    duplicateServerId: '',
+    duplicateServerTick: 0,
     // 终端页左侧「快速连接」侧边栏是否展开
     terminalSidebarOpen: false,
   }),
@@ -50,6 +52,11 @@ export const useUIStore = defineStore('ui', {
       if (!id) return
       this.editServerId = id
       this.editServerTick++
+    },
+    requestDuplicateServer(id: string) {
+      if (!id) return
+      this.duplicateServerId = id
+      this.duplicateServerTick++
     },
     openTerminalSidebar() {
       this.terminalSidebarOpen = true
