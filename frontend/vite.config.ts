@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath, URL} from 'node:url'
-import {defineConfig} from 'vite'
+import {defineConfig, type Plugin} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import {bundledFonts} from './build/bundled-fonts'
@@ -33,9 +33,31 @@ const branchVersion = branch === 'dev'
 const version = process.env.APP_VERSION?.trim() || branchVersion
 const buildTime = new Date().toISOString()
 
+/**
+ * `@wailsio/runtime` 的 drag.js 在模块加载时会注册一个 50ms 的 window 轮询，等 wails
+ * 环境就绪。jsdom 环境销毁后该定时器仍可能触发并读取 window，导致 vitest 以
+ * "Unhandled Error" 退出（此时所有测试其实是绿的）。测试里换成空模块即可，
+ * drag.js 只做 DOM 副作用，不导出任何符号；生产构建不受影响。
+ */
+function neutralizeWailsDragPolling(): Plugin {
+  const stubId = '\0ding-ssh:wails-drag-stub'
+  return {
+    name: 'ding-ssh:neutralize-wails-drag-polling',
+    enforce: 'pre',
+    apply: (_config, env) => env.mode === 'test',
+    resolveId(id, importer) {
+      if (id !== './drag.js' || !importer) return null
+      return /[\\/]@wailsio[\\/]runtime[\\/]dist[\\/]index\.js$/.test(importer) ? stubId : null
+    },
+    load(id) {
+      return id === stubId ? 'export {}' : null
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [bundledFonts(), vue(), tailwindcss()],
+  plugins: [bundledFonts(), vue(), tailwindcss(), neutralizeWailsDragPolling()],
   resolve: {alias: {'@': fileURLToPath(new URL('./src', import.meta.url))}},
   define: {
     __APP_VERSION__: JSON.stringify(version),
@@ -66,5 +88,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.ts'],
+    // 让 Vite 处理 wails runtime（默认会被外置成原生 ESM 直接执行），
+    // neutralizeWailsDragPolling 才能在测试里拦截它的 drag.js。
+    server: {deps: {inline: [/[\\/]@wailsio[\\/]runtime[\\/]/]}},
   },
 })
