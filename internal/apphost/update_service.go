@@ -17,6 +17,10 @@ func (s *UpdateService) CheckUpdate(channel string) (UpdateInfo, error) {
 	return s.app.CheckUpdate(channel)
 }
 
+func (s *UpdateService) CheckUpdateWithProxy(channel string, useProxy bool, proxyURL string) (UpdateInfo, error) {
+	return s.app.CheckUpdateWithProxy(channel, useProxy, proxyURL)
+}
+
 func (s *UpdateService) DownloadUpdate(restart bool) error {
 	return s.app.DownloadUpdate(restart)
 }

@@ -15,6 +15,7 @@ func TestWebFacadeOmitsNativeDesktopOperations(t *testing.T) {
 	for _, forbidden := range []string{
 		"SelectKeyFile", "SelectImportFile", "SelectExportFile", "OpenTerminalWindow",
 		"RegisterGlobalShortcut", "UnregisterGlobalShortcut",
+		"CheckUpdate", "CheckUpdateWithProxy", "DownloadUpdate", "InstallUpdateNow",
 	} {
 		if _, ok := typeOfFacade.MethodByName(forbidden); ok {
 			t.Fatalf("WebFacade exposes native operation %s", forbidden)

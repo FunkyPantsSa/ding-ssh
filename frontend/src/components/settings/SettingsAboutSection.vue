@@ -8,12 +8,12 @@ import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import Icon from '../Icon.vue'
 import ToggleSwitch from '../ToggleSwitch.vue'
 import UpdatePrompt from '../UpdatePrompt.vue'
-import {Button, Select} from '../ui'
+import {Button, Input, Select} from '../ui'
 import {sshService} from '../../services/ssh'
 import {APP_COMMIT, APP_TAG, APP_VERSION, buildDateLabel, buildTimeLabel, detectPlatform, platformLabel} from '../../version'
 import {isWebMode} from '../../services/web-runtime'
 
-import {updateChannel, checkUpdatesOnStartup, updateBusy, updateReady, updateMessage, updateVisible, updatePresentation, setUpdateChannel, setStartupCheck, checkUpdates} from '../../services/updates'
+import {DEFAULT_UPDATE_PROXY_URL, updateChannel, checkUpdatesOnStartup, updateProxyEnabled, updateProxyURL, updateSourceLabel, updateBusy, updateReady, updateMessage, updateVisible, updatePresentation, setUpdateChannel, setStartupCheck, setUpdateProxyEnabled, setUpdateProxyURL, checkUpdates} from '../../services/updates'
 
 import appLogo from '../../assets/images/ding-logo.png'
 
@@ -78,10 +78,27 @@ onBeforeUnmount(() => {
         <div><p id="startup-update-label" class="text-sm text-slate-300">{{ $t('启动时检查更新') }}</p><p class="mt-1 text-xs text-slate-500">{{ $t('发现新版本后显示更新提示，确认后才下载安装。') }}</p></div>
         <ToggleSwitch :model-value="checkUpdatesOnStartup" aria-labelledby="startup-update-label" @update:model-value="setStartupCheck" />
       </div>
+      <div class="flex items-center justify-between gap-4">
+        <div>
+          <p id="update-proxy-label" class="text-sm text-slate-300">{{ $t('使用公共 GitHub 加速') }}</p>
+          <p id="update-proxy-description" class="mt-1 text-xs text-slate-500">{{ $t('加速检查更新和安装包下载，失败时自动尝试 GitHub 直连。') }}</p>
+        </div>
+        <ToggleSwitch :model-value="updateProxyEnabled" :disabled="updateBusy || updateReady" aria-labelledby="update-proxy-label" aria-describedby="update-proxy-description" @update:model-value="setUpdateProxyEnabled" />
+      </div>
+      <div v-if="updateProxyEnabled" class="space-y-2" data-ui="update-proxy-settings">
+        <label for="update-proxy-url" class="text-xs text-slate-400">{{ $t('加速源地址') }}</label>
+        <Input id="update-proxy-url" :model-value="updateProxyURL" :disabled="updateBusy || updateReady" type="url" spellcheck="false" autocomplete="off" :placeholder="DEFAULT_UPDATE_PROXY_URL" aria-describedby="update-proxy-help" @update:model-value="setUpdateProxyURL(String($event))" />
+        <div class="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="sm" :disabled="updateBusy || updateReady" @click="setUpdateProxyURL(DEFAULT_UPDATE_PROXY_URL)">{{ $t('恢复默认源') }}</Button>
+          <Button variant="ghost" size="sm" :disabled="updateBusy || updateReady" @click="checkUpdates(true, 'about')">{{ $t('测试连接') }}</Button>
+        </div>
+        <p id="update-proxy-help" class="text-xs text-slate-500">{{ $t('公共第三方源可能失效，可更换 HTTPS 地址。更新包仍需通过发布签名和完整性校验。') }}</p>
+      </div>
       <div class="flex items-center gap-3">
         <Button variant="ghost" size="sm" :disabled="updateBusy || updateReady" @click="checkUpdates(true, 'about')">{{ $t('检查更新') }}</Button>
         <p v-if="!showInlineUpdate" class="text-xs text-slate-500" aria-live="polite">{{ updateMessage }}</p>
       </div>
+      <p v-if="updateSourceLabel" class="text-xs text-slate-500 break-all" aria-live="polite">{{ updateSourceLabel }}</p>
       <UpdatePrompt v-if="showInlineUpdate" inline class="border-t border-[var(--border-subtle)] pt-4 text-[var(--foreground)]" data-ui="about-update-prompt" />
     </div>
     <div class="neo">

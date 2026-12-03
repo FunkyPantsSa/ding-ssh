@@ -1,15 +1,15 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {defineComponent, nextTick} from 'vue'
 import {beforeEach, expect, it, vi} from 'vitest'
-import {CheckUpdate, DownloadUpdate, InstallUpdateNow} from '../../../bindings/ding-ssh/internal/apphost/app'
+import {CheckUpdateWithProxy, DownloadUpdate, InstallUpdateNow} from '../../../bindings/ding-ssh/internal/apphost/app'
 import {EventsOn} from '../../services/desktop'
-import {setStartupCheck, setUpdateChannel, updateBusy, updateProgress, updateReady, updateVisible} from '../../services/updates'
+import {DEFAULT_UPDATE_PROXY_URL, setUpdateProxyEnabled, setUpdateProxyURL, updateProxyURL, setStartupCheck, setUpdateChannel, updateBusy, updateProgress, updateReady, updateVisible} from '../../services/updates'
 import UpdatePanel from '../UpdatePanel.vue'
 import SettingsAboutSection from './SettingsAboutSection.vue'
 
 vi.mock('../../../bindings/ding-ssh/internal/apphost/app', () => ({
   GetUpdateChannel: vi.fn().mockResolvedValue('dev'),
-  CheckUpdate: vi.fn(),
+  CheckUpdateWithProxy: vi.fn(),
   DownloadUpdate: vi.fn(),
   InstallUpdateNow: vi.fn(),
 }))
@@ -30,11 +30,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   updateBusy.value = false
   updateReady.value = false
+  setUpdateProxyEnabled(false)
+  setUpdateProxyURL(DEFAULT_UPDATE_PROXY_URL)
   updateProgress.value = ''
   updateVisible.value = false
   setUpdateChannel('dev')
   setStartupCheck(false)
-  vi.mocked(CheckUpdate).mockResolvedValue(result as any)
+  vi.mocked(CheckUpdateWithProxy).mockResolvedValue(result as any)
 })
 
 it('keeps an About check, download progress and installation actions inside application updates', async () => {
@@ -51,8 +53,8 @@ it('keeps an About check, download progress and installation actions inside appl
     expect(inline.text()).toContain('发现新版本')
     expect(inline.text()).toContain(result.manifest.commit.slice(0, 12))
     expect(wrapper.find('.update-panel').exists()).toBe(false)
-    expect(CheckUpdate).toHaveBeenCalledTimes(1)
-    expect(EventsOn).toHaveBeenCalledTimes(1)
+    expect(CheckUpdateWithProxy).toHaveBeenCalledTimes(1)
+    expect(EventsOn).toHaveBeenCalledTimes(2)
 
     await inline.findAll('button').find(button => button.text() === '退出时更新')!.trigger('click')
     const progressHandler = vi.mocked(EventsOn).mock.calls.find(([name]) => name === 'update:progress')![1]
@@ -77,7 +79,7 @@ it('keeps an About check, download progress and installation actions inside appl
 
 it('keeps startup update reminders in the bottom-right panel', async () => {
   setStartupCheck(true)
-  vi.mocked(CheckUpdate).mockResolvedValue({...result, manifest: {...result.manifest, commit: 'startup-update-commit'}} as any)
+  vi.mocked(CheckUpdateWithProxy).mockResolvedValue({...result, manifest: {...result.manifest, commit: 'startup-update-commit'}} as any)
   const wrapper = mount(host)
   try {
     await flushPromises()
@@ -85,14 +87,38 @@ it('keeps startup update reminders in the bottom-right panel', async () => {
     expect(floating.classes()).toEqual(expect.arrayContaining(['fixed', 'bottom-5', 'right-5']))
     expect(floating.text()).toContain('发现新版本')
     expect(wrapper.find('[data-ui="about-update-prompt"]').exists()).toBe(false)
-    expect(CheckUpdate).toHaveBeenCalledTimes(1)
+    expect(CheckUpdateWithProxy).toHaveBeenCalledTimes(1)
   } finally {
     wrapper.unmount()
   }
 })
 
+it('offers an opt-in source setting, connection check and restore action', async () => {
+  const wrapper = mount(host)
+  try {
+    await flushPromises()
+    expect(wrapper.find('[data-ui="update-proxy-settings"]').exists()).toBe(false)
+    await wrapper.get('[role="switch"][aria-labelledby="update-proxy-label"]').trigger('click')
+    const settings = wrapper.get('[data-ui="update-proxy-settings"]')
+    await settings.get('input').setValue('https://mirror.example/proxy/')
+    await settings.findAll('button').find(button => button.text() === '测试连接')!.trigger('click')
+    await flushPromises()
+    expect(CheckUpdateWithProxy).toHaveBeenCalledWith('dev', true, 'https://mirror.example/proxy/')
+    await settings.findAll('button').find(button => button.text() === '恢复默认源')!.trigger('click')
+    expect(updateProxyURL.value).toBe(DEFAULT_UPDATE_PROXY_URL)
+    expect(wrapper.find('[data-ui="about-update-prompt"]').exists()).toBe(false)
+    updateBusy.value = true
+    await nextTick()
+    expect(settings.get('input').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[aria-labelledby="update-proxy-label"]').attributes('disabled')).toBeDefined()
+  } finally {
+    updateBusy.value = false
+    wrapper.unmount()
+  }
+})
+
 it('shows an up-to-date About result without either update prompt', async () => {
-  vi.mocked(CheckUpdate).mockResolvedValue({...result, available: false, manifest: {...result.manifest, commit: 'latest-update-commit'}} as any)
+  vi.mocked(CheckUpdateWithProxy).mockResolvedValue({...result, available: false, manifest: {...result.manifest, commit: 'latest-update-commit'}} as any)
   const wrapper = mount(host)
   try {
     await flushPromises()

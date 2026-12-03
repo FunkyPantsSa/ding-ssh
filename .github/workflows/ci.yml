@@ -338,6 +338,14 @@ jobs:
         env:
           UPDATE_CHANNEL: ${{ github.ref_name }}
         run: python3 scripts/update-manifest.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Sign and verify update manifest
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+        run: go run ./cmd/sign-update -manifest dist/update.json
       - name: Publish branch release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -346,4 +354,14 @@ jobs:
         run: |
           tag="${UPDATE_CHANNEL}-latest"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease --title "${UPDATE_CHANNEL} builds" --target "$GITHUB_SHA" --notes "Automatic branch builds."
-          gh release upload "$tag" dist/* server-dist/*.tar.gz --clobber
+          # Upload packages and immutable signatures before switching the manifest.
+          # Keep earlier signatures so cached manifests remain verifiable.
+          shopt -s nullglob
+          files=()
+          for file in dist/* server-dist/*.tar.gz; do
+            if [[ "$file" != "dist/update.json" ]]; then
+              files+=("$file")
+            fi
+          done
+          gh release upload "$tag" "${files[@]}" --clobber
+          gh release upload "$tag" dist/update.json --clobber

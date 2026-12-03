@@ -23,45 +23,56 @@ type UpdateInfo struct {
 	Manifest  updater.Manifest `json:"manifest"`
 	Available bool             `json:"available"`
 	Current   string           `json:"current"`
+	Source    string           `json:"source"`
+	Fallback  bool             `json:"fallback"`
 }
 
 // updateProgressLog 下载进度回调是高频路径：按时间限流，只记已收 / 总字节数。
 var updateProgressLog = logx.NewSampler(0, 2*time.Second)
 
 func (a *App) CheckUpdate(channel string) (UpdateInfo, error) {
+	return a.CheckUpdateWithProxy(channel, false, "")
+}
+
+// CheckUpdateWithProxy pins the selected route to the authenticated manifest so
+// changing a frontend preference cannot change an update already being installed.
+func (a *App) CheckUpdateWithProxy(channel string, useProxy bool, proxyURL string) (UpdateInfo, error) {
 	start := time.Now()
-	logx.Debugf("[apphost] 检查更新开始: channel=%q", channel)
-	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
-	defer cancel()
-	m, e := updater.Check(ctx, channel)
-	if e != nil {
-		logx.Errorf("[apphost] 检查更新失败: channel=%q err=%v elapsed=%s", channel, e, time.Since(start))
-		return UpdateInfo{}, e
-	}
-	current := currentUpdateCommit()
-	if current == "" {
-		logx.Errorf("[apphost] 检查更新失败（无法识别当前构建提交）: channel=%q", channel)
-		return UpdateInfo{}, fmt.Errorf("%s", i18n.T("无法识别当前构建提交，请安装带版本信息的构建"))
-	}
 	a.updates.Lock()
-	defer a.updates.Unlock()
 	if a.updates.busy || a.updates.source != "" {
-		logx.Warnf("[apphost] 检查更新被拒（已有更新下载或等待安装）: channel=%q", channel)
+		a.updates.Unlock()
 		return UpdateInfo{}, fmt.Errorf("%s", i18n.T("已有更新下载或等待安装"))
 	}
+	a.updates.busy = true
+	a.updates.manifest = nil
+	a.updates.Unlock()
+	defer func() { a.updates.Lock(); a.updates.busy = false; a.updates.Unlock() }()
+	current := currentUpdateCommit()
+	if current == "" {
+		return UpdateInfo{}, fmt.Errorf("%s", i18n.T("无法识别当前构建提交，请安装带版本信息的构建"))
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
+	defer cancel()
+	m, err := updater.CheckWithOptions(ctx, channel, updater.Options{UseProxy: useProxy, ProxyURL: proxyURL})
+	if err != nil {
+		logx.Errorf("[apphost] 检查更新失败: channel=%q err=%v elapsed=%s", channel, err, time.Since(start))
+		return UpdateInfo{}, err
+	}
+	a.updates.Lock()
 	a.updates.manifest = &m
-	logx.Infof("[apphost] 检查更新完成: channel=%q current=%s latest=%s available=%v elapsed=%s",
-		channel, current, m.Commit, m.Commit != current, time.Since(start))
-	return UpdateInfo{m, m.Commit != current, current}, nil
+	a.updates.Unlock()
+	logx.Infof("[apphost] 检查更新完成: channel=%q current=%s latest=%s available=%v source=%s fallback=%v elapsed=%s",
+		channel, current, m.Commit, m.Commit != current, m.Source(), m.Fallback(), time.Since(start))
+	return UpdateInfo{Manifest: m, Available: m.Commit != current, Current: current, Source: m.Source(), Fallback: m.Fallback()}, nil
 }
 func (a *App) DownloadUpdate(restart bool) error {
 	start := time.Now()
 	logx.Debugf("[apphost] 下载更新开始: restart=%v", restart)
 	a.updates.Lock()
 	if a.updates.busy || a.updates.source != "" || a.updates.manifest == nil {
-		a.updates.Unlock()
 		logx.Warnf("[apphost] 下载更新被拒（未检查更新或已有任务）: busy=%v pendingInstall=%v hasManifest=%v",
 			a.updates.busy, a.updates.source != "", a.updates.manifest != nil)
+		a.updates.Unlock()
 		return fmt.Errorf("%s", i18n.T("请先检查更新，或等待当前更新完成"))
 	}
 	m := *a.updates.manifest
@@ -75,12 +86,14 @@ func (a *App) DownloadUpdate(restart bool) error {
 	}
 	logx.Infof("[apphost] 更新下载中: channel=%q commit=%s target=%q", m.Channel, m.Commit, target)
 	var last time.Time
-	file, e := updater.Download(a.ctx, m, func(n, total int64) {
-		if time.Since(last) > 250*time.Millisecond {
+	file, e := updater.DownloadWithSource(a.ctx, m, func(n, total int64) {
+		if n == 0 || n == total || time.Since(last) > 250*time.Millisecond {
 			last = time.Now()
 			logx.DebugSampled(updateProgressLog, "[apphost] 更新下载进度: received=%d total=%d", n, total)
 			a.emit("update:progress", map[string]int64{"received": n, "total": total})
 		}
+	}, func(source string, fallback bool) {
+		a.emit("update:source", map[string]any{"source": source, "fallback": fallback})
 	})
 	if e != nil {
 		logx.Errorf("[apphost] 下载更新失败: channel=%q commit=%s err=%v elapsed=%s",

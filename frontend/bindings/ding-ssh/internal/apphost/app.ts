@@ -66,6 +66,16 @@ export function CheckUpdate(channel: string): $CancellablePromise<$models.Update
 }
 
 /**
+ * CheckUpdateWithProxy pins the selected route to the authenticated manifest so
+ * changing a frontend preference cannot change an update already being installed.
+ */
+export function CheckUpdateWithProxy(channel: string, useProxy: boolean, proxyURL: string): $CancellablePromise<$models.UpdateInfo> {
+    return $Call.ByID(992571270, channel, useProxy, proxyURL).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * ClearCommandHistory 清理命令历史；serverID 为空则清空全部。
  */
 export function ClearCommandHistory(serverID: string): $CancellablePromise<void> {

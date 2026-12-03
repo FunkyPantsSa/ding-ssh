@@ -1,4 +1,11 @@
 {
+  "更新下载重定向无效": "Invalid update download redirect",
+  "更新清单或签名过大": "Update manifest or signature is too large",
+  "内置更新公钥无效": "Invalid embedded update public key",
+  "加速源必须是无账号密码、查询参数和片段的 HTTPS 地址": "The acceleration source must be an HTTPS URL without credentials, query parameters or a fragment",
+  "所有更新源均不可用": "All update sources failed",
+  "无法获取更新清单签名": "Could not fetch the update manifest signature",
+  "更新清单签名验证失败": "Update manifest signature verification failed",
   "跳板机配置尚未解析，拒绝直连": "Unresolved jump host configuration; direct connection refused",
   "最多支持 5 级跳板机": "Up to 5 jump hosts are supported",
   "%s：认证配置失败: %w": "%s: authentication configuration failed: %w",

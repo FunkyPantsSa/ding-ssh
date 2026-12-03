@@ -63,6 +63,8 @@ export class UpdateInfo {
     "manifest": updater$0.Manifest;
     "available": boolean;
     "current": string;
+    "source": string;
+    "fallback": boolean;
 
     /** Creates a new UpdateInfo instance. */
     constructor($$source: Partial<UpdateInfo> = {}) {
@@ -74,6 +76,12 @@ export class UpdateInfo {
         }
         if (!("current" in $$source)) {
             this["current"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("fallback" in $$source)) {
+            this["fallback"] = false;
         }
 
         Object.assign(this, $$source);

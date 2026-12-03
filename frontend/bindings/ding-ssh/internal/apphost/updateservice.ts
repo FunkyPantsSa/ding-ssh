@@ -20,6 +20,12 @@ export function CheckUpdate(channel: string): $CancellablePromise<$models.Update
     });
 }
 
+export function CheckUpdateWithProxy(channel: string, useProxy: boolean, proxyURL: string): $CancellablePromise<$models.UpdateInfo> {
+    return $Call.ByID(2988042755, channel, useProxy, proxyURL).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function DownloadUpdate(restart: boolean): $CancellablePromise<void> {
     return $Call.ByID(2242350609, restart);
 }
