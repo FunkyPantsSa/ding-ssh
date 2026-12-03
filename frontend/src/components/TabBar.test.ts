@@ -4,9 +4,11 @@ import {nextTick, reactive} from 'vue'
 import type {SessionTab} from '../types'
 
 const sessions = reactive({
+  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false,
+  leafByTabId: vi.fn(), detachTabFromSplit: vi.fn(), moveTabToEnd: vi.fn(), reorientSplit: vi.fn(), equalizeSplit: vi.fn(), togglePaneFocus: vi.fn(),
   tabs: [] as SessionTab[], activeId: 'one', panes: null as unknown, splitShown: false,
   collectLeaves: vi.fn(() => [{paneActiveId: 'one'}, {paneActiveId: 'two'}]),
-  activateTab: vi.fn(), closeTab: vi.fn(), showSplit: vi.fn(), closeSplitGroup: vi.fn(),
+  activateTab: vi.fn(), closeTab: vi.fn(), showSplit: vi.fn(), closeSplitGroup: vi.fn(), cancelSplit: vi.fn(),
 })
 const ui = {view: 'workspace', showWorkspace: vi.fn(), openTerminalSidebar: vi.fn()}
 vi.mock('../stores/sessions', () => ({useSessionsStore: () => sessions}))
@@ -18,6 +20,11 @@ import TabBar from './TabBar.vue'
 
 beforeEach(() => {
   ui.view = 'workspace'
+  sessions.draggingTabId = ''
+  sessions.draggingSplitGroup = false
+  sessions.paneZoomed = false
+  sessions.leafByTabId.mockReturnValue(null)
+  sessions.activeId = 'one'
   sessions.tabs = [
     {clientId: 'one', serverName: '第一台', status: 'connected', node: {host: 'one'}},
     {clientId: 'two', serverName: '第二台', status: 'connected', node: {host: 'two'}},
@@ -129,8 +136,9 @@ describe('session tab context-menu selection', () => {
     wrapper.unmount()
   })
 
-  it.each([false, true])('clears selected split-group text without opening a tab menu, side=%s', async side => {
+  it.each([false, true])('opens the split-group menu and copies the focused pane, side=%s', async side => {
     sessions.panes = {}
+    sessions.activeId = 'two'
     const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
     const trigger = wrapper.get('.tab-main')
     const range = document.createRange()
@@ -142,7 +150,24 @@ describe('session tab context-menu selection', () => {
     await trigger.trigger('contextmenu')
 
     expect(selection.toString()).toBe('')
-    expect(document.querySelector('[data-ui="context-menu"]')).toBeNull()
+    const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+    expect(menu.text()).toContain('复制终端')
+    expect(menu.text()).toContain('复制IP')
+    expect(menu.text()).toContain('显示分屏')
+    await menu.findAll('button').find(button => button.text() === '复制IP')!.trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith('two')
+    wrapper.unmount()
+  })
+
+  it('cancels the split when the merged tab is dropped in the empty sidebar area', async () => {
+    sessions.panes = {}
+    const wrapper = mount(TabBar, {props: {side: true}, global: {stubs: {Icon: true}}})
+
+    await wrapper.get('.side-tabs > .side-tab').trigger('dragstart')
+    await wrapper.get('.side-tabs-fill').trigger('drop')
+
+    expect(sessions.cancelSplit).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 
@@ -232,4 +257,43 @@ describe('session tab keyboard controls', () => {
     expect(sessions.showSplit).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
+})
+
+
+it.each([false, true])('offers cancel split in the group keyboard menu, side=%s', async side => {
+  sessions.panes = {}
+  const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
+  await wrapper.get('.tab-main').trigger('keydown', {key: 'F10', shiftKey: true})
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  expect(menu.text()).toContain('关闭分屏组')
+  await menu.findAll('button').find(button => button.text() === '取消分屏')!.trigger('click')
+  expect(sessions.cancelSplit).toHaveBeenCalledOnce()
+  expect(sessions.closeSplitGroup).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+
+it.each([false, true])('detaches a pane-header drag in the empty tab bar without cancelling the whole group, side=%s', async side => {
+  sessions.panes = {}
+  sessions.draggingTabId = 'two'
+  sessions.leafByTabId.mockReturnValue({id: 'pane-two'})
+  const wrapper = mount(TabBar, {props: {side}, global: {stubs: {Icon: true}}})
+  await wrapper.get(side ? '.side-tabs-fill' : '[data-ui="tabbar"] > .flex-1').trigger('drop')
+  expect(sessions.detachTabFromSplit).toHaveBeenCalledWith('two')
+  expect(sessions.moveTabToEnd).toHaveBeenCalledWith('two')
+  expect(sessions.cancelSplit).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('keeps whole-group rearrangement as explicit menu actions', async () => {
+  sessions.panes = {}
+  const wrapper = mount(TabBar, {props: {side: true}, global: {stubs: {Icon: true}}})
+  for (const [label, action] of [['整个分屏组横排', 'row'], ['整个分屏组竖排', 'column'], ['均分面板', 'equal']] as const) {
+    await wrapper.get('.tab-main').trigger('contextmenu')
+    const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+    await menu.findAll('button').find(button => button.text() === label)!.trigger('click')
+    if (action === 'equal') expect(sessions.equalizeSplit).toHaveBeenCalledOnce()
+    else expect(sessions.reorientSplit).toHaveBeenCalledWith(action)
+  }
+  wrapper.unmount()
 })

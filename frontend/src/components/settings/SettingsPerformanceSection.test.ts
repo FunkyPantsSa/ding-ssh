@@ -110,4 +110,27 @@ describe('performance settings', () => {
     expect(wrapper.text()).toContain('进程数不等于终端数量')
     wrapper.unmount()
   })
+
+  it('uses a compact process sort control and reorders by the selected metric', async () => {
+    vi.mocked(GetPerformanceSnapshot).mockResolvedValue({
+      ...snapshot('unsupported', null),
+      processes: [
+        {pid: 10, name: 'cpu-heavy', cpuPercent: 8, rssBytes: 1024},
+        {pid: 11, name: 'memory-heavy', cpuPercent: 2, rssBytes: 4096},
+      ],
+    })
+    const wrapper = mount(SettingsPerformanceSection)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('进程明细'))!.trigger('click')
+
+    const sort = wrapper.get('[role="group"][aria-label="排序"]')
+    expect(sort.findAll('button').map(button => button.text())).toEqual(['CPU', '内存'])
+    expect(sort.findAll('button')[0]!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.process-name').map(name => name.text())).toEqual(['cpu-heavy', 'memory-heavy'])
+
+    await sort.findAll('button')[1]!.trigger('click')
+    expect(sort.findAll('button')[1]!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.process-name').map(name => name.text())).toEqual(['memory-heavy', 'cpu-heavy'])
+    wrapper.unmount()
+  })
 })

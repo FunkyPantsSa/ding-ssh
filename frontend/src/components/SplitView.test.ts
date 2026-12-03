@@ -2,8 +2,10 @@ import {mount} from '@vue/test-utils'
 import {describe, expect, it, vi} from 'vitest'
 import {reactive} from 'vue'
 import type {PaneLayout} from '../panes/layout'
+import {TAB_CONTEXT_MENU_REQUEST} from '../utils/tab-context-menu'
 
 const sessions = reactive({
+  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false, togglePaneFocus: vi.fn(),
   focusedPaneId: 'left',
   tabs: [{clientId: 'one', serverName: '生产', status: 'connected'}, {clientId: 'two', serverName: '测试', status: 'connected'}],
   findPane: (id: string) => ({paneActiveId: id === 'left' ? 'one' : 'two'}),
@@ -31,4 +33,38 @@ describe('split pane selection', () => {
     expect(headers.map(header => header.attributes('aria-pressed'))).toEqual(['false', 'true'])
     wrapper.unmount()
   })
+
+  it('opens the standard tab context menu for the session shown in a pane', async () => {
+    const layout: PaneLayout = {
+      leafRects: new Map([['left', {left: 0, top: 0, width: 400, height: 600, paneId: 'left'}]]),
+      dividers: [],
+    }
+    const request = vi.fn()
+    window.addEventListener(TAB_CONTEXT_MENU_REQUEST, request)
+    const wrapper = mount(SplitView, {props: {layout}})
+
+    await wrapper.get('.split-pane-header').trigger('contextmenu', {clientX: 120, clientY: 40})
+
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]![0].detail.clientId).toBe('one')
+    expect(request.mock.calls[0]![0].detail.x).toBe(120)
+    window.removeEventListener(TAB_CONTEXT_MENU_REQUEST, request)
+    wrapper.unmount()
+  })
+})
+
+
+it('drags only the terminal in the selected header and exposes a separate focus action', async () => {
+  const layout: PaneLayout = {leafRects: new Map([['left', {left: 0, top: 0, width: 400, height: 600, paneId: 'left'}]]), dividers: []}
+  const wrapper = mount(SplitView, {props: {layout}})
+  const transfer = {setData: vi.fn(), effectAllowed: ''}
+  await wrapper.get('.split-pane-header').trigger('dragstart', {dataTransfer: transfer})
+  expect(sessions.draggingTabId).toBe('one')
+  expect(sessions.draggingSplitGroup).toBe(false)
+  expect(transfer.setData).toHaveBeenCalledWith('text/plain', 'one')
+  await wrapper.get('.split-pane-focus').trigger('click')
+  expect(sessions.togglePaneFocus).toHaveBeenCalledWith('one')
+  await wrapper.get('.split-pane-header').trigger('dragend')
+  expect(sessions.draggingTabId).toBe('')
+  wrapper.unmount()
 })

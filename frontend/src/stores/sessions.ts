@@ -2,6 +2,8 @@ import {confirmTabs, needsTabConfirmation} from '../services/closeConfirmation'
 import {t} from '../i18n'
 import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime'
 import {defineStore} from 'pinia'
+import {layoutPanes, minimumPaneSize, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, DIVIDER_PX} from '../panes/layout'
+import {withoutTab, insertBeside} from '../panes/operations'
 import type {PaneDirection, PaneNode, ServerNode, SessionTab, SplitDirection} from '../types'
 
 let seq = 0
@@ -89,11 +91,14 @@ export const useSessionsStore = defineStore('sessions', {
     panes: null as PaneNode | null,
     // 分屏布局当前是否显示：false 时工作区显示 activeId 的独立标签，分屏组留在标签栏。
     splitVisible: false,
+    paneZoomed: false,
+    paneViewport: {width: 0, height: 0},
+    splitNotice: 0,
     // 最近一次获得焦点的分屏格（用于右键分屏/拖拽的锚点；未分屏时为空）。
     focusedPaneId: '',
     // 当前正在拖拽的标签 id（用于让分屏格子的拖放热区在拖拽期间接管 pointer 事件）。
     draggingTabId: '',
-    // 是否正在拖拽「分屏组」（合并标签或格头标题），用于改方向而非普通标签拖拽。
+    // 合并标签的拖动只用于移出整个分屏组；格头使用 draggingTabId。
     draggingSplitGroup: false,
   }),
   getters: {
@@ -110,7 +115,7 @@ export const useSessionsStore = defineStore('sessions', {
     },
     /** 分屏状态下，当前焦点格内活跃的标签 id（未分屏时 = activeId）。 */
     activePaneTabId(): string {
-      if (!this.panes) return this.activeId
+      if (!this.panes || !this.splitVisible) return this.activeId
       const leaf = findPaneById(this.panes, this.focusedPaneId)
       return leaf?.paneActiveId || this.activeId
     },
@@ -192,11 +197,13 @@ export const useSessionsStore = defineStore('sessions', {
         const bound = this.findLeafByTab(this.panes, clientId)
         if (bound) {
           this.splitVisible = true
+          this.paneZoomed = false
           this.setFocusedPane(bound.id)
           return
         }
       }
       this.splitVisible = false
+      this.paneZoomed = false
       this.activeId = clientId
     },
     /** 按后端 sessionId（或兜底 clientId）切换到对应标签页。 */
@@ -210,6 +217,7 @@ export const useSessionsStore = defineStore('sessions', {
     /** 显示分屏布局（点击分屏组标签）：聚焦上次的焦点格。 */
     showSplit() {
       if (!this.panes) return
+      this.paneZoomed = false
       this.splitVisible = true
       const leaf = this.findPane(this.focusedPaneId) ?? this.collectLeaves(this.panes)[0]
       if (leaf) this.setFocusedPane(leaf.id)
@@ -255,11 +263,11 @@ export const useSessionsStore = defineStore('sessions', {
       if (this.activeId === clientId) {
         this.activeId = this.tabs[idx]?.clientId ?? this.tabs[idx - 1]?.clientId ?? ''
       }
-      // 分屏：若该标签正显示在某格，回退到剩余未占用标签（无则置空），再归一化树。
+      // Remove the closed tab from its pane without pulling in independent tabs.
       if (this.panes) {
         const leaf = this.findLeafByTab(this.panes, clientId)
         if (leaf) {
-          leaf.paneActiveId = this.nextFreeTabId(leaf.id, clientId) ?? undefined
+          leaf.paneActiveId = undefined
         }
         this.normalizeTree()
         this.syncActiveAfterClose()
@@ -303,10 +311,12 @@ export const useSessionsStore = defineStore('sessions', {
         void confirmTabs(ids.length).then(ok => { if (ok) this.closeTabs(ids, true) })
         return
       }
+      if (this.panes) this.sftpVisible = this.sftpVisibleBeforeSplit
       this.tabs = []
       this.closeRequests = {}
       this.activeId = ''
       this.panes = null
+      this.paneZoomed = false
       this.splitVisible = false
       this.focusedPaneId = ''
       this.draggingTabId = ''
@@ -359,87 +369,40 @@ export const useSessionsStore = defineStore('sessions', {
      * 分屏：把 targetTabId 拆到一个新格，锚点格保留 anchorPaneId 当前内容。
      * - panes 为 null：首次分屏，锚点 = activeId（或第一个标签）。
      * - panes 非空：在 anchorPaneId 叶子处拆分。
-     * - targetTabId 与锚点相同（或未指定）时，目标格回退到另一个可用标签。
+     * - 未指定目标时选择尚未分屏的其他标签；不重复绑定同一个终端。
      */
     splitPane(anchorPaneId: string, direction: SplitDirection, targetTabId?: string) {
-      if (!this.tabs.length) return
-      // 锚点标签：anchorPaneId 叶子内容（若有），否则 activeId / 第一个
-      let anchorTabId = this.activeId
-      if (anchorPaneId) {
-        const anchorLeaf = this.findPane(anchorPaneId)
-        anchorTabId = anchorLeaf?.paneActiveId || anchorTabId
-      }
-      // 目标标签：显式指定且不同于锚点 → 用它；否则找另一个可用标签
-      const targetId = targetTabId && targetTabId !== anchorTabId
-        ? targetTabId
-        : this.tabs.find((t) => t.clientId !== anchorTabId)?.clientId || anchorTabId
-      const isRow = direction === 'left' || direction === 'right'
-
-      const makeLeaf = (tabId: string): PaneNode => ({
-        id: paneId(),
-        direction: isRow ? 'row' : 'column',
-        children: [],
-        paneActiveId: tabId,
-      })
-
-      if (!this.panes) {
-        // 首次分屏：根 = 方向 + 两个叶子（锚点 + 目标）
-        const anchorLeaf = makeLeaf(anchorTabId)
-        const targetLeaf = makeLeaf(targetId)
-        const leftOrUp = direction === 'left' || direction === 'up'
-        this.panes = {
-          id: paneId(),
-          direction: isRow ? 'row' : 'column',
-          children: leftOrUp ? [targetLeaf, anchorLeaf] : [anchorLeaf, targetLeaf],
-        }
-        this.splitVisible = true
-        this.focusedPaneId = targetLeaf.id
-        this.activeId = targetId
-        return
-      }
-
-      // 已分屏：在 anchorPaneId 叶子处拆分
-      const anchorLeaf = this.findPane(anchorPaneId)
-      if (!anchorLeaf) return
-      // 目标标签若已绑定在另一格：先把它从原格移走（原格回退到 free 标签或置空）
-      const fromLeaf = this.findLeafByTab(this.panes, targetId)
-      if (fromLeaf && fromLeaf.id !== anchorLeaf.id) {
-        fromLeaf.paneActiveId = this.nextFreeTabId(fromLeaf.id, targetId) ?? undefined
-      }
-      const targetLeaf = makeLeaf(targetId)
-      // 把 anchorLeaf 替换为 父节点(direction) + 两个子叶子
-      const leftOrUp = direction === 'left' || direction === 'up'
-      const parent: PaneNode = {
-        id: paneId(),
-        direction: isRow ? 'row' : 'column',
-        children: leftOrUp ? [targetLeaf, anchorLeaf] : [anchorLeaf, targetLeaf],
-      }
-      this.replacePane(anchorLeaf.id, parent)
-      this.splitVisible = true
-      this.focusedPaneId = targetLeaf.id
-      this.activeId = targetId
+      const anchor = anchorPaneId ? this.findPane(anchorPaneId) : null
+      if (anchorPaneId && (!anchor || !isLeaf(anchor))) return
+      const anchorId = anchor?.paneActiveId || this.activeId
+      const targetId = targetTabId ?? this.tabs.find(tab =>
+        tab.clientId !== anchorId && (!this.panes || !this.findLeafByTab(this.panes, tab.clientId)),
+      )?.clientId
+      if (!targetId || targetId === anchorId) return
+      this.mergeTabsForSplit(targetId, anchorId, direction)
     },
 
     /** 把 oldId 节点替换为 newNode（沿树查找并替换）。 */
     replacePane(oldId: string, newNode: PaneNode, node?: PaneNode | null): boolean {
       const root = node ?? this.panes
       if (!root) return false
+      if (root.id === oldId) {
+        this.panes = newNode
+        return true
+      }
       return replacePaneIn(root, oldId, newNode)
     },
 
-    /** 设置某格的活跃标签：若该标签已在其他格，则从原格移走（原格回退或置空）。 */
+    /** 设置某格的活跃标签：已在其他格的标签与目标格交换，保留两格内容。 */
     setPaneActive(paneId: string, tabId: string) {
       const leaf = this.findPane(paneId)
-      if (!leaf) return
-      // 该标签当前所在的另一格（若有）
-      if (this.panes) {
-        const fromLeaf = this.findLeafByTab(this.panes, tabId)
-        if (fromLeaf && fromLeaf.id !== paneId) {
-          // 原格回退到第一个未被占用的标签；无则置空（显示空占位）
-          fromLeaf.paneActiveId = this.nextFreeTabId(fromLeaf.id, tabId) ?? undefined
-        }
-      }
+      if (!leaf || !isLeaf(leaf) || !this.tabs.some(tab => tab.clientId === tabId)) return
+      const fromLeaf = this.panes ? this.findLeafByTab(this.panes, tabId) : null
+      // Moving an already visible tab swaps the two panes; unrelated tabs stay independent.
+      if (fromLeaf && fromLeaf.id !== paneId) fromLeaf.paneActiveId = leaf.paneActiveId
       leaf.paneActiveId = tabId
+      if (this.focusedPaneId === paneId) this.activeId = tabId
+      else if (fromLeaf?.id === this.focusedPaneId && fromLeaf.paneActiveId) this.activeId = fromLeaf.paneActiveId
     },
 
     /**
@@ -483,15 +446,20 @@ export const useSessionsStore = defineStore('sessions', {
     /** 树规范化：清理空叶子、上提单子节点、整树剩 1 叶时回退未分屏。 */
     normalizeTree() {
       if (!this.panes) return
-      this.normalizeNode(this.panes)
-      const leaves = this.collectLeaves(this.panes)
+      const normalized = this.normalizeNode(this.panes)
+      this.panes = normalized
+      const leaves = normalized ? this.collectLeaves(normalized) : []
       if (leaves.length <= 1) {
         // 只剩一个格：回退未分屏，该格内容回到全局 activeId
-        if (leaves[0]?.paneActiveId) this.activeId = leaves[0].paneActiveId
+        if (this.splitVisible && leaves[0]?.paneActiveId) this.activeId = leaves[0].paneActiveId
         this.panes = null
+        this.paneZoomed = false
         this.splitVisible = false
         this.focusedPaneId = ''
         this.sftpVisible = this.sftpVisibleBeforeSplit
+      } else if (!leaves.some(leaf => leaf.id === this.focusedPaneId)) {
+        this.focusedPaneId = leaves[0]!.id
+        if (this.splitVisible) this.activeId = leaves[0]!.paneActiveId!
       }
     },
 
@@ -510,7 +478,7 @@ export const useSessionsStore = defineStore('sessions', {
       if (node.children.length === 1) {
         // 单子上提
         const only = node.children[0]
-        only.size = node.size ?? only.size
+        only.size = node.size
         return only
       }
       return node
@@ -544,64 +512,83 @@ export const useSessionsStore = defineStore('sessions', {
      * - 分屏期间自动隐藏右侧工具面板，并在取消分屏时恢复。
      */
     mergeTabsForSplit(sourceTabId: string, targetTabId: string, direction: SplitDirection) {
-      if (!this.tabs.length || sourceTabId === targetTabId) return
-      if (!this.tabs.some((t) => t.clientId === sourceTabId)) return
-      if (!this.tabs.some((t) => t.clientId === targetTabId)) return
-
-      const isRow = direction === 'left' || direction === 'right'
-      const makeLeaf = (tabId: string): PaneNode => ({
-        id: paneId(),
-        direction: isRow ? 'row' : 'column',
-        children: [],
-        paneActiveId: tabId,
-      })
-
-      if (!this.panes) {
-        const sourceLeaf = makeLeaf(sourceTabId)
-        const targetLeaf = makeLeaf(targetTabId)
-        const leftOrUp = direction === 'left' || direction === 'up'
-        this.panes = {
-          id: paneId(),
-          direction: isRow ? 'row' : 'column',
-          children: leftOrUp ? [sourceLeaf, targetLeaf] : [targetLeaf, sourceLeaf],
-        }
-        this.splitVisible = true
-        this.focusedPaneId = targetLeaf.id
-        this.activeId = targetTabId
+      const plan = this.planSplit(sourceTabId, targetTabId, direction, true)
+      if (!plan) { this.splitNotice++; return false }
+      const wasSplit = !!this.panes
+      if (!wasSplit) {
         this.sftpVisibleBeforeSplit = this.sftpVisible
         this.sftpVisible = false
-        return
       }
-
-      // 已分屏：target 优先用其所在叶子作为锚点格；
-      // 若 target 未绑定（例如当前活跃的是独立标签），回退到焦点格 / 首个格子，避免「分屏」静默失效。
-      const focused = this.findPane(this.focusedPaneId)
-      const targetLeaf =
-        this.findLeafByTab(this.panes, targetTabId)
-        ?? [focused, ...this.collectLeaves(this.panes)].find((l) => l && l.paneActiveId !== sourceTabId)
-        ?? null
-      if (!targetLeaf) return
-      const sourceLeafOld = this.findLeafByTab(this.panes, sourceTabId)
-      if (sourceLeafOld && sourceLeafOld.id !== targetLeaf.id) {
-        sourceLeafOld.paneActiveId = this.nextFreeTabId(sourceLeafOld.id, sourceTabId) ?? undefined
-      }
-      const newSourceLeaf = makeLeaf(sourceTabId)
-      const leftOrUp = direction === 'left' || direction === 'up'
-      const parent: PaneNode = {
-        id: paneId(),
-        direction: isRow ? 'row' : 'column',
-        children: leftOrUp ? [newSourceLeaf, targetLeaf] : [targetLeaf, newSourceLeaf],
-      }
-      this.replacePane(targetLeaf.id, parent)
+      this.panes = plan
+      this.paneZoomed = false
       this.splitVisible = true
-      this.focusedPaneId = newSourceLeaf.id
-      this.activeId = sourceTabId
+      const leaf = findLeafByTab(plan, wasSplit ? sourceTabId : targetTabId) ?? collectLeaves(plan)[0]!
+      this.focusedPaneId = leaf.id
+      this.activeId = leaf.paneActiveId!
+      return true
+    },
+
+    /** Build a candidate without touching the live tree; shared by preview and commit. */
+    planSplit(sourceId: string, targetId: string, direction: SplitDirection, commit = false): PaneNode | null {
+      if (sourceId === targetId || !this.tabs.some(tab => tab.clientId === sourceId) || !this.tabs.some(tab => tab.clientId === targetId)) return null
+      let sequence = 0
+      const nextId = () => commit ? paneId() : `preview-${sequence++}`
+      const original = this.panes ?? {id: nextId(), direction: 'row' as const, children: [], paneActiveId: targetId}
+      const target = findLeafByTab(original, targetId)
+        ?? collectLeaves(original).find(leaf => leaf.id === this.focusedPaneId && leaf.paneActiveId !== sourceId)
+        ?? collectLeaves(original).find(leaf => leaf.paneActiveId !== sourceId)
+      if (!target?.paneActiveId || target.paneActiveId === sourceId) return null
+      const base = withoutTab(original, sourceId)
+      if (!base) return null
+      const plan = insertBeside(original, sourceId, target.paneActiveId, direction, nextId)
+      if (!plan) return null
+      const {width, height} = this.paneViewport
+      if (width > 0 && height > 0) {
+        const minimum = minimumPaneSize(plan)
+        if (minimum.width > width || minimum.height > height) return null
+        const leaf = findLeafByTab(base, target.paneActiveId)!
+        const rect = layoutPanes(base, width, height).leafRects.get(leaf.id)!
+        const row = direction === 'left' || direction === 'right'
+        if (row ? rect.width < MIN_PANE_WIDTH * 2 + DIVIDER_PX : rect.height < MIN_PANE_HEIGHT * 2 + DIVIDER_PX) return null
+      }
+      return plan
+    },
+
+    setPaneViewport(width: number, height: number) {
+      if (width > 0 && height > 0 && (width !== this.paneViewport.width || height !== this.paneViewport.height)) this.paneViewport = {width, height}
+    },
+
+    /** Detach a terminal without closing its session or rebuilding the other branches. */
+    detachTabFromSplit(tabId: string) {
+      if (!this.panes || !findLeafByTab(this.panes, tabId)) return
+      this.panes = withoutTab(this.panes, tabId)
+      this.paneZoomed = false
+      this.normalizeTree()
+      this.activateTab(tabId)
+    },
+
+    togglePaneFocus(tabId: string) {
+      const leaf = this.panes ? findLeafByTab(this.panes, tabId) : null
+      if (!leaf) return
+      const exit = this.paneZoomed && this.activeId === tabId
+      this.splitVisible = true
+      this.setFocusedPane(leaf.id)
+      this.paneZoomed = !exit
+    },
+
+    equalizeSplit() {
+      if (!this.panes) return
+      const equalize = (node: PaneNode) => {
+        for (const child of node.children) { child.size = 1; equalize(child) }
+      }
+      equalize(this.panes)
     },
 
     /** 取消分屏：恢复每个标签独立展示，并恢复分屏前的右侧工具面板显隐。 */
     cancelSplit() {
       if (!this.panes) return
       this.panes = null
+      this.paneZoomed = false
       this.splitVisible = false
       this.focusedPaneId = ''
       this.sftpVisible = this.sftpVisibleBeforeSplit
@@ -622,7 +609,12 @@ export const useSessionsStore = defineStore('sessions', {
         children: [],
         paneActiveId: tabId,
       }))
-      this.panes = {id: paneId(), direction, children}
+      const proposed = {id: paneId(), direction, children}
+      const minimum = minimumPaneSize(proposed)
+      if (this.paneViewport.width > 0 && this.paneViewport.height > 0 &&
+        (minimum.width > this.paneViewport.width || minimum.height > this.paneViewport.height)) { this.splitNotice++; return false }
+      this.panes = proposed
+      this.paneZoomed = false
       this.splitVisible = true
       const focusLeaf = children.find((c) => c.paneActiveId === currentTab) ?? children[0]
       this.focusedPaneId = focusLeaf.id
@@ -631,42 +623,31 @@ export const useSessionsStore = defineStore('sessions', {
 
     /** 关闭整个分屏组（合并标签的关闭按钮）。 */
     closeSplitGroup(confirmed = false): void {
-      if (!confirmed && this.panes && needsTabConfirmation()) {
-        const ids = this.collectLeaves(this.panes).map(leaf => leaf.paneActiveId).filter((id): id is string => !!id)
-        void confirmTabs(ids.length).then(ok => {
-          if (!ok) return
-          this.closeTabs(ids, true)
-          this.panes = null; this.splitVisible = false; this.focusedPaneId = ''
-          this.sftpVisible = this.sftpVisibleBeforeSplit
-        })
-        return
-      }
       if (!this.panes) return
-      const ids = new Set<string>()
-      for (const leaf of this.collectLeaves(this.panes)) {
-        if (leaf.paneActiveId) ids.add(leaf.paneActiveId)
-      }
-      this.tabs = this.tabs.filter((t) => !ids.has(t.clientId))
-      if (this.activeId && ids.has(this.activeId)) {
-        this.activeId = this.tabs[0]?.clientId ?? ''
-      }
-      this.panes = null
-      this.splitVisible = false
-      this.focusedPaneId = ''
-      this.sftpVisible = this.sftpVisibleBeforeSplit
+      const ids = this.collectLeaves(this.panes).map(leaf => leaf.paneActiveId).filter((id): id is string => !!id)
+      // Use the same close path as individual tabs, including confirmation and cleanup.
+      this.closeTabs(ids, confirmed)
     },
 
     /** 调整分隔条：更新 parent 下 index 位置的子节点 size（权重）。 */
     resizePane(parentId: string, index: number, deltaPct: number) {
       const parent = this.findPane(parentId)
-      if (!parent || parent.children.length !== 2) return
-      const a = parent.children[0]
-      const b = parent.children[1]
-      const aSize = a.size ?? 0.5
-      let na = aSize + deltaPct
-      na = Math.max(0.1, Math.min(0.9, na))
-      a.size = na
-      b.size = 1 - na
+      if (!parent || index < 1 || index >= parent.children.length || !Number.isFinite(deltaPct)) return
+      const layout = this.panes && this.paneViewport.width > 0 && this.paneViewport.height > 0
+        ? layoutPanes(this.panes, this.paneViewport.width, this.paneViewport.height) : null
+      const divider = layout?.dividers.find(item => item.parentId === parentId && item.index === index)
+      const weights = parent.children.map(child => {
+        const rect = layout?.nodeRects?.get(child.id)
+        return rect ? (parent.direction === 'row' ? rect.width : rect.height) : child.size ?? 1
+      })
+      const total = weights.reduce((sum, weight) => sum + weight, 0)
+      const a = parent.children[index - 1]!
+      const b = parent.children[index]!
+      const pair = weights[index - 1]! + weights[index]!
+      const ratio = Math.max(divider?.minRatio ?? 0.1, Math.min(divider?.maxRatio ?? 0.9, weights[index - 1]! / pair + deltaPct))
+      parent.children.forEach((child, i) => { child.size = weights[i]! / total })
+      a.size = pair / total * ratio
+      b.size = pair / total * (1 - ratio)
     },
   },
 })

@@ -308,6 +308,7 @@ html[data-glass="on"]:not([data-tone="light"]) .nav {
   gap: var(--space-1);
   min-height: 0;
 }
+.nav-sec-tabs { flex: 1 1 auto; min-height: 0; }
 .nav-label {
   padding: 8px 8px 4px;
   font-size: 10px;
@@ -384,6 +385,7 @@ html[data-glass="on"]:not([data-tone="light"]) .nav {
   flex-direction: column;
   gap: 3px;
 }
+.nav-sec-tabs .side-tabs { flex: 1 1 auto; min-height: 0; }
 .side-tabs-label {
   display: flex;
   align-items: center;
@@ -1515,10 +1517,10 @@ html[data-tone="light"] .topbar-chip-btn.active {
    注意 .xterm 的 padding 变化时要同步这里的 top/bottom。 */
 .xterm .xterm-viewport { top: 14px !important; bottom: 14px !important; }
 .terminal-slot.split .xterm .xterm-viewport { top: 8px !important; bottom: 8px !important; }
-.terminal-drop.drop-left { box-shadow: inset 3px 0 0 0 var(--primary-hover); }
-.terminal-drop.drop-right { box-shadow: inset -3px 0 0 0 var(--primary-hover); }
-.terminal-drop.drop-up { box-shadow: inset 0 3px 0 0 var(--primary-hover); }
-.terminal-drop.drop-down { box-shadow: inset 0 -3px 0 0 var(--primary-hover); }
+.pane-drop-preview { position:absolute; z-index:30; pointer-events:none; display:grid; place-items:center; padding:12px; border:2px solid var(--primary-hover); background:color-mix(in srgb,var(--primary-hover) 12%,transparent); border-radius:var(--radius-md); }
+.pane-drop-preview span { max-width:100%; padding:6px 10px; border-radius:var(--radius-sm); background:var(--surface-2); color:var(--foreground); font-size:12px; text-align:center; box-shadow:0 2px 8px #0002; }
+.pane-drop-preview.is-blocked { border-color:var(--warning); background:transparent; }
+.pane-drop-preview.is-blocked span { color:var(--warning); }
 
 /* ============================================================
    工具类

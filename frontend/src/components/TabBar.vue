@@ -13,6 +13,7 @@ import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
 import {getDisplayRect, getElementRect} from '../utils/dom'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
+import {TAB_CONTEXT_MENU_REQUEST, type TabContextMenuRequest} from '../utils/tab-context-menu'
 
 import type {SessionTab, SplitDirection} from '../types'
 
@@ -109,7 +110,7 @@ function activateSplitGroup() {
   sessions.showSplit()
 }
 
-const tabMenu = ref<{x: number; y: number; clientId: string} | null>(null)
+const tabMenu = ref<{x: number; y: number; clientId: string; splitGroup?: boolean} | null>(null)
 const {menuEl: tabMenuEl, menuStyle: tabMenuStyle, place: placeTabMenu} = useMenuPlacement()
 const {menuEl: splitMenuEl, menuStyle: splitMenuStyle, place: placeSplitMenu} = useMenuPlacement()
 const splitSubmenu = ref(false)
@@ -157,11 +158,11 @@ function clearTabSelection(trigger: HTMLElement | null) {
   }
 }
 
-function openTabMenu(e: MouseEvent, clientId: string, trigger = e.currentTarget as HTMLElement | null) {
+function openTabMenu(e: MouseEvent, clientId: string, trigger = e.currentTarget as HTMLElement | null, splitGroup = false) {
   e.preventDefault()
   clearTabSelection(trigger)
   menuTrigger = trigger?.querySelector<HTMLElement>('.tab-main') ?? trigger
-  tabMenu.value = {x: e.clientX, y: e.clientY, clientId}
+  tabMenu.value = {x: e.clientX, y: e.clientY, clientId, splitGroup}
   splitSubmenu.value = false
   // 渲染后按真实高度/宽度贴边或上移，避免贴底时被窗口裁掉
   void placeTabMenu(e.clientX, e.clientY)
@@ -177,13 +178,24 @@ function openTabMenu(e: MouseEvent, clientId: string, trigger = e.currentTarget 
   })
 }
 
-function onTabKeydown(event: KeyboardEvent, clientId: string) {
+function onTabMenuRequest(event: Event) {
+  const {clientId, x, y, trigger} = (event as CustomEvent<TabContextMenuRequest>).detail
+  openTabMenu(new MouseEvent('contextmenu', {clientX: x, clientY: y}), clientId, trigger)
+}
+
+function openSplitGroupMenu(e: MouseEvent, item: SplitGroupItem) {
+  const clientId = item.tabIds.includes(sessions.activeId) ? sessions.activeId : item.tabIds[0]
+  if (!clientId) return
+  openTabMenu(e, clientId, e.currentTarget as HTMLElement, true)
+}
+
+function onTabKeydown(event: KeyboardEvent, clientId: string, splitGroup = false) {
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
   event.preventDefault()
   event.stopPropagation()
   const trigger = event.currentTarget as HTMLElement
   const rect = getDisplayRect(trigger)
-  openTabMenu(new MouseEvent('contextmenu', {clientX: rect.left, clientY: rect.bottom}), clientId, trigger)
+  openTabMenu(new MouseEvent('contextmenu', {clientX: rect.left, clientY: rect.bottom}), clientId, trigger, splitGroup)
 }
 
 function dismissTabMenu() {
@@ -359,20 +371,26 @@ function onSplitGroupDragStart(e: DragEvent) {
 function onTabBarDrop() {
   if (sessions.draggingSplitGroup) {
     sessions.cancelSplit()
-  } else if (draggingId.value) {
-    sessions.moveTabToEnd(draggingId.value)
+  } else {
+    const sourceId = sessions.draggingTabId || draggingId.value
+    if (sourceId) {
+      if (sessions.leafByTabId(sourceId)) sessions.detachTabFromSplit(sourceId)
+      sessions.moveTabToEnd(sourceId)
+    }
   }
   clearDragState()
 }
 
 onMounted(() => {
   window.addEventListener('click', closeTabMenu)
+  window.addEventListener(TAB_CONTEXT_MENU_REQUEST, onTabMenuRequest)
 })
 
 onBeforeUnmount(() => {
   cancelSplitClose()
   window.clearTimeout(copiedTimer)
   window.removeEventListener('click', closeTabMenu)
+  window.removeEventListener(TAB_CONTEXT_MENU_REQUEST, onTabMenuRequest)
 })
 </script>
 
@@ -426,9 +444,10 @@ onBeforeUnmount(() => {
         :class="[splitActive ? 'active' : '']"
         :title="$t('拖到空白处取消分屏')"
         @click="activateSplitGroup"
+        @keydown="onTabKeydown($event, item.tabIds.includes(sessions.activeId) ? sessions.activeId : item.tabIds[0]!, true)"
         @pointerdown.right.prevent
         @mousedown.right.prevent
-        @contextmenu.prevent="clearTabSelection($event.currentTarget as HTMLElement)"
+        @contextmenu.prevent="openSplitGroupMenu($event, item)"
         draggable="true"
         @dragstart="onSplitGroupDragStart"
         @dragend="clearDragState"
@@ -513,9 +532,10 @@ onBeforeUnmount(() => {
         :class="[splitActive ? 'active' : '']"
         :title="item.title + ' · ' + $t('拖到列表空白处取消分屏')"
         @click="activateSplitGroup"
+        @keydown="onTabKeydown($event, item.tabIds.includes(sessions.activeId) ? sessions.activeId : item.tabIds[0]!, true)"
         @pointerdown.right.prevent
         @mousedown.right.prevent
-        @contextmenu.prevent="clearTabSelection($event.currentTarget as HTMLElement)"
+        @contextmenu.prevent="openSplitGroupMenu($event, item)"
         draggable="true"
         @dragstart="onSplitGroupDragStart"
         @dragend="clearDragState"
@@ -560,7 +580,7 @@ onBeforeUnmount(() => {
       </button>
       <div class="divider-h my-1"></div>
       <!-- 分屏子菜单 -->
-      <div class="relative" @mouseenter="openSplitSubmenu" @mouseleave="scheduleSplitClose">
+      <div v-if="!tabMenu.splitGroup" class="relative" @mouseenter="openSplitSubmenu" @mouseleave="scheduleSplitClose">
         <button class="!flex items-center gap-1.5 justify-between w-full" type="button" aria-haspopup="true" :aria-expanded="splitSubmenu" @click="openSplitSubmenu" @keydown.right.stop.prevent="openSplitSubmenu">
           <span class="flex items-center gap-1.5">
             <Icon name="columns" :size="13" />{{ $t('分屏') }}</span>
@@ -593,9 +613,20 @@ onBeforeUnmount(() => {
         {{ $t('独立窗口 SFTP') }}
       </button>
       <div class="divider-h my-1"></div>
-      <button @click="sessions.activateTab(tabMenu.clientId); closeTabMenu()">{{ $t('切换到此标签') }}</button>
-      <button @click="close(tabMenu.clientId); closeTabMenu()">{{ $t('关闭标签') }}</button>
-      <button @click="closeOthers(tabMenu.clientId)">{{ $t('关闭其他标签') }}</button>
+      <button v-if="tabMenu.splitGroup" @click="activateSplitGroup(); closeTabMenu()">{{ $t('显示分屏') }}</button>
+      <button v-else @click="sessions.activateTab(tabMenu.clientId); closeTabMenu()">{{ $t('切换到此标签') }}</button>
+      <template v-if="tabMenu.splitGroup">
+        <button @click="sessions.reorientSplit('row'); closeTabMenu()">{{ $t('整个分屏组横排') }}</button>
+        <button @click="sessions.reorientSplit('column'); closeTabMenu()">{{ $t('整个分屏组竖排') }}</button>
+        <button @click="sessions.equalizeSplit(); closeTabMenu()">{{ $t('均分面板') }}</button>
+      </template>
+      <button v-if="splitTabIds.has(tabMenu.clientId)" @click="sessions.togglePaneFocus(tabMenu.clientId); closeTabMenu()">{{ sessions.paneZoomed ? $t('退出聚焦') : $t('聚焦当前终端') }}</button>
+      <button v-if="sessions.panes" @click="sessions.cancelSplit(); closeTabMenu()">{{ $t('取消分屏') }}</button>
+      <button v-if="tabMenu.splitGroup" @click="sessions.closeSplitGroup(); closeTabMenu()">{{ $t('关闭分屏组') }}</button>
+      <template v-else>
+        <button @click="close(tabMenu.clientId); closeTabMenu()">{{ $t('关闭标签') }}</button>
+        <button @click="closeOthers(tabMenu.clientId)">{{ $t('关闭其他标签') }}</button>
+      </template>
       <button class="danger" @click="closeAll">{{ $t('关闭全部标签') }}</button>
     </div>
   </Teleport>

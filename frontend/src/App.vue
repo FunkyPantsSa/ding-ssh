@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import {paneDropTarget} from './panes/drop'
 import {ResolveAppClose} from './services/backend'
 import {GetWebSessions} from './services/backend'
 import {isWebMode} from './services/web-runtime'
@@ -25,10 +26,10 @@ import TerminalView from './components/TerminalView.vue'
 import SplitView from './components/SplitView.vue'
 import WidthResizer from './components/WidthResizer.vue'
 import {layoutPanes} from './panes/layout'
-import type {PaneDirection, SplitDirection} from './types'
+import type {PaneRect, SplitDirection} from './types'
 import QuickConnectPanel from './components/QuickConnectPanel.vue'
 import {getStartupSecurityStatus, securityService} from './services/security'
-import {getElementRect} from './utils/dom'
+import {getDisplayRect} from './utils/dom'
 import {buildCommands} from './commands'
 import type {AppCommand} from './commands'
 import {useServersStore} from './stores/servers'
@@ -280,17 +281,18 @@ const {shellEl, toolRowEl, resizing, effectiveNavW, navMaxW, effectiveToolW, too
 // 所有标签的 TerminalView 常驻（不随分屏卸载/重挂，避免重连/断会话）。
 // 未分屏：仅 activeId 可见（现状 v-show 逻辑）。
 // 分屏：仅「当前绑定到某叶子」的标签可见，并按叶子矩形定位。
+const terminalViewport = ref<HTMLElement | null>(null)
 const terminalArea = ref<HTMLElement | null>(null)
 const paneSize = ref({w: 0, h: 0})
 
 function measurePanes() {
-  const el = terminalArea.value
+  const el = terminalViewport.value
   if (!el) return
-  // getElementRect 返回「布局坐标系」尺寸（已除以 app-shell 的 zoom）。
-  // 若直接取 getBoundingClientRect，WebKit 下量出的是含 zoom 的渲染尺寸（偏大 z 倍），
-  // 而 slotStyle/SplitView 的绝对定位按未缩放坐标解释 → 分屏格底部/右侧会空一截。
-  const r = getElementRect(el)
-  paneSize.value = {w: r.width, h: r.height}
+  const width = el.clientWidth
+  const height = el.clientHeight
+  if (width <= 0 || height <= 0) return
+  paneSize.value = {w: width, h: height}
+  sessions.setPaneViewport(width, height)
 }
 
 // 分屏 / 右侧工具面板切换会改变终端区宽度，等 DOM 更新后强制重测，避免布局沿用旧尺寸。
@@ -303,13 +305,17 @@ watch(
 )
 
 let paneRO: ResizeObserver | null = null
+watch(terminalViewport, el => {
+  paneRO?.disconnect()
+  paneRO = null
+  if (!el) return
+  paneRO = new ResizeObserver(measurePanes)
+  paneRO.observe(el)
+  measurePanes()
+}, {flush: 'post'})
 
 onMounted(() => {
   measurePanes()
-  if (terminalArea.value) {
-    paneRO = new ResizeObserver(measurePanes)
-    paneRO.observe(terminalArea.value)
-  }
   // 窗口变窄时按可用空间重新收紧侧栏宽度（存的值保留，窗口变大后自动还原）
 
 })
@@ -324,12 +330,24 @@ onBeforeUnmount(() => {
 const paneLayout = computed(() => {
   const panes = sessions.panes
   if (!panes || !sessions.splitShown) return null
+  if (sessions.paneZoomed) {
+    const leaf = sessions.leafByTabId(sessions.activeId)
+    const rect: PaneRect = {paneId: leaf?.id ?? '', left: 0, top: 0, width: paneSize.value.w, height: paneSize.value.h}
+    return {leafRects: new Map(leaf ? [[leaf.id, rect]] : []), dividers: [], width: paneSize.value.w, height: paneSize.value.h}
+  }
   return layoutPanes(panes, paneSize.value.w, paneSize.value.h)
+})
+const paneCanvasSize = computed(() => ({
+  width: paneLayout.value?.width ?? paneSize.value.w,
+  height: paneLayout.value?.height ?? paneSize.value.h,
+}))
+watch(() => sessions.splitNotice, () => {
+  toast.show(t('空间不足，无法继续分屏'), {key: 'split-space'})
 })
 
 /** 标签是否应显示：显示分屏时该标签需绑定在某叶子中；否则只有 activeId 可见。 */
 function tabVisible(tabId: string): boolean {
-  if (!sessions.splitShown) return tabId === sessions.activeId
+  if (!sessions.splitShown || sessions.paneZoomed) return tabId === sessions.activeId
   return sessions.leafByTabId(tabId) !== null
 }
 
@@ -363,51 +381,84 @@ function onPaneMousedown(tabId: string) {
   if (leaf) sessions.setFocusedPane(leaf.id)
 }
 
-/** 拖拽标签到终端区域时的落点方向（用于像浏览器一样按区域分屏/改方向）。 */
-const terminalDropDir = ref<SplitDirection | null>(null)
+/** Shared target resolution keeps the preview and committed action consistent. */
+const terminalDropPreview = ref<{left: number; top: number; width: number; height: number; valid: boolean; label: string} | null>(null)
 
-function terminalDropDirection(e: DragEvent): SplitDirection | null {
+function terminalDropTarget(e: DragEvent) {
   const el = terminalArea.value
-  if (!el) return null
-  // 与 measurePanes 同理：落点判定需在未缩放（布局）坐标系中进行，
-  // 否则 clientX/clientY（含 zoom）相对 rect（含 zoom）的分割偏移会被整体缩放。
-  const rect = getElementRect(el)
-  const dx = e.clientX - (rect.left + rect.width / 2)
-  const dy = e.clientY - (rect.top + rect.height / 2)
-  return Math.abs(dx) >= Math.abs(dy)
-    ? (dx < 0 ? 'left' : 'right')
-    : (dy < 0 ? 'up' : 'down')
+  const sourceId = sessions.draggingTabId
+  if (!el || !sourceId) return null
+  const display = getDisplayRect(el)
+  if (!display.width || !display.height) return null
+  const x = (e.clientX - display.left) / display.width * paneCanvasSize.value.width
+  const y = (e.clientY - display.top) / display.height * paneCanvasSize.value.height
+  let direction: SplitDirection | null
+  let paneId = ''
+  let rect = {left: 0, top: 0, width: paneSize.value.w, height: paneSize.value.h}
+  let targetId = sessions.activeId
+  if (sessions.splitShown && paneLayout.value) {
+    const target = paneDropTarget(paneLayout.value, x, y)
+    if (!target) return null
+    paneId = target.paneId
+    direction = target.direction
+    targetId = sessions.findPane(paneId)?.paneActiveId ?? ''
+    rect = paneLayout.value.leafRects.get(paneId)!
+  } else {
+    const dx = x / rect.width - 0.5
+    const dy = y / rect.height - 0.5
+    direction = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down')
+    if (sourceId === targetId) targetId = sessions.tabs.find(tab => tab.clientId !== sourceId)?.clientId ?? ''
+  }
+  // Returning a pane to itself never changes its branch or its saved proportions.
+  if (!targetId || (paneId && sourceId === targetId)) return null
+  const valid = direction === null || !!sessions.planSplit(sourceId, targetId, direction)
+  return {sourceId, targetId, paneId, direction, rect, valid}
 }
 
 function onTerminalDragOver(e: DragEvent) {
-  if (!sessions.draggingTabId && !sessions.draggingSplitGroup) return
+  if (!sessions.draggingTabId) return
   e.preventDefault()
-  terminalDropDir.value = terminalDropDirection(e)
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  const target = terminalDropTarget(e)
+  if (!target) { terminalDropPreview.value = null; return }
+  const rect = {...target.rect}
+  if (target.direction === 'left' || target.direction === 'right') {
+    rect.width /= 2
+    if (target.direction === 'right') rect.left += rect.width
+  } else if (target.direction === 'up' || target.direction === 'down') {
+    rect.height /= 2
+    if (target.direction === 'down') rect.top += rect.height
+  }
+  const centerLabel = sessions.leafByTabId(target.sourceId) ? t('交换终端位置') : t('替换此格终端')
+  terminalDropPreview.value = {...rect, valid: target.valid,
+    label: target.valid ? (target.direction === null ? centerLabel : t('移动到此处')) : t('空间不足，无法继续分屏')}
+  if (e.dataTransfer) e.dataTransfer.dropEffect = target.valid ? 'move' : 'none'
 }
 
-function onTerminalDragLeave() {
-  terminalDropDir.value = null
+function onTerminalDragLeave(e: DragEvent) {
+  if (e.relatedTarget instanceof Node && terminalArea.value?.contains(e.relatedTarget)) return
+  terminalDropPreview.value = null
+}
+
+function clearTerminalDrag() {
+  terminalDropPreview.value = null
+  sessions.draggingTabId = ''
+  sessions.draggingSplitGroup = false
 }
 
 function onTerminalDrop(e: DragEvent) {
+  if (!sessions.draggingTabId) return
   e.preventDefault()
-  const dir = terminalDropDirection(e)
-  if (dir) {
-    if (sessions.draggingSplitGroup) {
-      const direction: PaneDirection = dir === 'left' || dir === 'right' ? 'row' : 'column'
-      sessions.reorientSplit(direction)
-    } else if (sessions.draggingTabId) {
-      const sourceId = sessions.draggingTabId
-      let targetId = sessions.activeId
-      if (sourceId === targetId) {
-        targetId = sessions.tabs.find((t) => t.clientId !== sourceId)?.clientId ?? ''
-      }
-      if (targetId) sessions.mergeTabsForSplit(sourceId, targetId, dir)
-    }
+  const target = terminalDropTarget(e)
+  if (target) {
+    if (!target.valid) sessions.splitNotice++
+    else if (target.paneId) sessions.dropTabOnPane(target.sourceId, target.paneId, target.direction)
+    else if (target.direction) sessions.mergeTabsForSplit(target.sourceId, target.targetId, target.direction)
   }
-  terminalDropDir.value = null
+  clearTerminalDrag()
 }
+
+onMounted(() => window.addEventListener('dragend', clearTerminalDrag))
+onBeforeUnmount(() => window.removeEventListener('dragend', clearTerminalDrag))
 
 const commands = computed(() => buildCommands({sessions, servers, ui}))
 
@@ -691,11 +742,11 @@ onBeforeUnmount(() => {
                   />
             <TerminalWorkspace :active="ui.view === 'workspace' && sessions.tabs.length > 0">
               <div ref="toolRowEl" class="flex-1 min-h-0 flex relative">
+                <div ref="terminalViewport" class="flex-1 min-w-0 min-h-0 overflow-auto relative terminal-bg" data-ui="terminal">
                 <div
                   ref="terminalArea"
-                  class="flex-1 min-w-0 relative terminal-bg terminal-drop"
-                  data-ui="terminal"
-                  :class="terminalDropDir ? 'drop-' + terminalDropDir : ''"
+                  class="relative terminal-drop"
+                  :style="{width: paneCanvasSize.width + 'px', height: paneCanvasSize.height + 'px'}"
                   @dragover="onTerminalDragOver"
                   @dragleave="onTerminalDragLeave"
                   @drop="onTerminalDrop"
@@ -717,8 +768,10 @@ onBeforeUnmount(() => {
 
                   <!-- 分屏覆盖层：格头 + 分隔条 + 拖放热区 -->
                   <SplitView v-if="sessions.splitShown" :layout="paneLayout!" />
-
-
+                  <div v-if="terminalDropPreview" class="pane-drop-preview" :class="{'is-blocked': !terminalDropPreview.valid}"
+                    :style="{left: terminalDropPreview.left + 'px', top: terminalDropPreview.top + 'px', width: terminalDropPreview.width + 'px', height: terminalDropPreview.height + 'px'}"
+                    role="status"><span>{{ terminalDropPreview.label }}</span></div>
+                </div>
                 </div>
 
                 <SftpPanel

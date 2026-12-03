@@ -30,6 +30,8 @@ import {
   KeyRound,
   Lock,
   Monitor,
+  Maximize2,
+  Minimize2,
   Minus,
   Package,
   Palette,
@@ -54,6 +56,8 @@ import {
 
 const map: Record<string, Component> = {
   terminal: Terminal,
+  maximize: Maximize2,
+  minimize: Minimize2,
   tunnel: Waypoints,
   activity: Activity,
   server: Server,

@@ -105,7 +105,7 @@ function onBrandClick() {
 
     <!-- 三个区段按「设置 → 左侧导航区段顺序」排列：导航 / 会话 / 标签页 -->
     <nav class="nav-body">
-      <section v-for="sec in navSections" :key="sec" class="nav-sec" :aria-label="sec === 'nav' ? $t('导航') : $t('会话')">
+      <section v-for="sec in navSections" :key="sec" class="nav-sec" :class="{'nav-sec-tabs': sec === 'tabs'}" :aria-label="sec === 'nav' ? $t('导航') : $t('会话')">
         <template v-if="sec === 'nav'">
           <button
             class="nav-item"

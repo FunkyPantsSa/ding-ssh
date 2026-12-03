@@ -18,6 +18,7 @@ const props = defineProps<{tab?: SessionTab}>()
 const settings = useSettingsStore()
 
 const snap = ref<SysInfoSnapshot | null>(null)
+const snapshotsBySession = new Map<string, SysInfoSnapshot>()
 const diskKey = ref('')
 const netKey = ref('')
 const openMenu = ref<'disk' | 'net' | null>(null)
@@ -29,6 +30,8 @@ let dispose: (() => void) | null = null
 const storagePrefix = computed(() => `ding-ssh:statusbar:${props.tab?.node?.id || 'default'}`)
 
 function loadPrefs() {
+  diskKey.value = ''
+  netKey.value = ''
   try {
     const raw = localStorage.getItem(storagePrefix.value)
     if (!raw) return
@@ -197,12 +200,17 @@ function onKey(e: KeyboardEvent) {
 function bind(sessionId: string) {
   dispose?.()
   dispose = null
-  snap.value = null
   closeMenu()
   if (!sessionId) return
   loadPrefs()
+  // Keep the last visible metrics while a newly selected session is being sampled.
+  // If this session was visited before, show its own cached snapshot immediately.
+  snap.value = snapshotsBySession.get(sessionId) ?? snap.value
   dispose = onSysInfoSnapshot(sessionId, (s) => {
-    snap.value = mergeSnap(snap.value, s)
+    const current = mergeSnap(snapshotsBySession.get(sessionId) ?? null, s)
+    snapshotsBySession.set(sessionId, current)
+    if (props.tab?.sessionId !== sessionId) return
+    snap.value = current
     if (!diskKey.value && snap.value.diskUsage?.length) {
       diskKey.value = snap.value.diskUsage[0].mountPoint
     }

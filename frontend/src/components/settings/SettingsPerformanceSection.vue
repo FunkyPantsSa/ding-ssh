@@ -291,7 +291,13 @@ onBeforeUnmount(() => {
         <button type="button" class="flex w-full items-center justify-between px-5 py-4 text-left" @click="expanded = !expanded"><span class="text-sm font-medium text-slate-200">{{ $t('进程明细') }}</span><span class="text-xs text-slate-500">{{ processes.length }} · {{ expanded ? $t('收起') : $t('展开') }}</span></button>
         <div v-if="expanded" class="border-t border-slate-800/50 overflow-x-auto">
           <div class="px-5 py-2 text-xs text-slate-500">{{ $t('前端 CPU 按 WebKit 渲染进程统计，无法精确拆分到 Vue 组件或单个终端标签。') }}</div>
-          <div class="flex items-center justify-end gap-2 px-5 py-3 text-xs text-slate-500"><span>{{ $t('排序') }}</span><Select :model-value="sortKey" class="w-28" @update:model-value="sortKey = String($event) as typeof sortKey"><option value="cpuPercent">{{ $t('CPU') }}</option><option value="rssBytes">{{ $t('内存') }}</option></Select></div>
+          <div class="flex items-center justify-end gap-3 px-5 py-3">
+            <span class="text-xs text-slate-500">{{ $t('排序') }}</span>
+            <div class="process-sort" role="group" :aria-label="$t('排序')">
+              <button type="button" :aria-pressed="sortKey === 'cpuPercent'" @click="sortKey = 'cpuPercent'">{{ $t('CPU') }}</button>
+              <button type="button" :aria-pressed="sortKey === 'rssBytes'" @click="sortKey = 'rssBytes'">{{ $t('内存') }}</button>
+            </div>
+          </div>
           <p class="px-5 pb-3 text-xs text-slate-500">{{ $t('本地终端任务仅包含本应用已打开的本地终端及其子进程；进程数不等于终端数量。') }}</p>
           <table class="w-full text-xs"><thead><tr><th>{{ $t('进程 / 角色') }}</th><th>PID</th><th>CPU</th><th>{{ $t('内存（RSS）') }}</th></tr></thead><tbody>
             <tr v-for="process in processes" :key="process.pid"><td><span class="process-name" :title="process.name">{{ processName(process) }}</span><small class="ownership">{{ roleLabel(process.role) }} · {{ ownershipLabel(process) }}</small></td><td class="font-mono">{{ process.pid ?? '—' }}</td><td class="font-mono">{{ fmtPercent(process.cpuPercent) }}</td><td class="font-mono">{{ fmtBytes(process.rssBytes ?? process.memoryBytes) }}</td></tr>
@@ -308,4 +314,8 @@ onBeforeUnmount(() => {
 .performance-trends{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:24px}
 .metric-list>div{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--border-subtle);font-size:12px}.metric-list>div:last-child{border-bottom:0}.metric-list span{color:var(--text-secondary)}.metric-list b{font-family:var(--font-mono);font-weight:500;color:var(--text-primary)}
 table th,table td{padding:10px 20px;text-align:left;border-bottom:1px solid var(--border-subtle);white-space:nowrap}table th{color:var(--text-secondary);font-weight:500}table td{color:var(--text-primary)}.process-name{display:block;max-width:24rem;overflow:hidden;text-overflow:ellipsis}.ownership{display:block;margin-top:3px;color:var(--text-secondary);font-size:11px}.performance-error{color:var(--status-error)}
+.process-sort{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--surface-1)}
+.process-sort button{min-width:58px;height:28px;padding:0 10px;border-radius:calc(var(--radius-md) - 3px);color:var(--text-secondary);font-size:12px;transition:background-color var(--duration-base),color var(--duration-base)}
+.process-sort button:hover{color:var(--text-primary);background:var(--hover)}
+.process-sort button[aria-pressed='true']{color:var(--text-primary);background:var(--primary-weak);box-shadow:inset 0 0 0 1px var(--primary-border)}
 </style>

@@ -53,3 +53,43 @@ describe('split pane keyboard resizing', () => {
     wrapper.unmount()
   })
 })
+
+
+it('does not accumulate the same pointer displacement on repeated mousemove events', async () => {
+  const wrapper = mount(SplitDivider, {props: {direction: 'row', parentId: 'split', index: 1, axisTotal: 1000}})
+  await wrapper.trigger('mousedown', {button: 0, clientX: 500, clientY: 0})
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 600, clientY: 0}))
+  const firstSize = parent.children[0]!.size
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 600, clientY: 0}))
+  expect(parent.children[0]!.size).toBeCloseTo(firstSize)
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 500, clientY: 0}))
+  expect(parent.children[0]!.size).toBeCloseTo(0.5)
+  window.dispatchEvent(new MouseEvent('mouseup'))
+  wrapper.unmount()
+})
+
+
+it('reports pixel-derived limits and uses them for keyboard endpoints', async () => {
+  const wrapper = mount(SplitDivider, {props: {direction: 'row', parentId: 'split', index: 1, axisTotal: 1000, minRatio: 0.3, maxRatio: 0.7}})
+  expect(wrapper.attributes('aria-valuemin')).toBe('30')
+  expect(wrapper.attributes('aria-valuemax')).toBe('70')
+  await wrapper.trigger('keydown', {key: 'Home'})
+  expect(sessions.resizePane).toHaveBeenLastCalledWith('split', 1, -0.2)
+  await wrapper.trigger('keydown', {key: 'End'})
+  expect(sessions.resizePane).toHaveBeenLastCalledWith('split', 1, expect.closeTo(0.4))
+  wrapper.unmount()
+})
+
+
+it('does not accumulate pointer movement while rendered ratio props await the next frame', async () => {
+  const wrapper = mount(SplitDivider, {props: {direction: 'row', parentId: 'split', index: 1, axisTotal: 1000, ratio: 0.5, pairPixels: 995, minRatio: 0.2, maxRatio: 0.8}})
+  await wrapper.trigger('mousedown', {button: 0, clientX: 500})
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 600}))
+  const firstSize = parent.children[0]!.size
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 600}))
+  expect(parent.children[0]!.size).toBeCloseTo(firstSize)
+  window.dispatchEvent(new MouseEvent('mousemove', {clientX: 500}))
+  expect(parent.children[0]!.size).toBeCloseTo(0.5)
+  window.dispatchEvent(new MouseEvent('mouseup'))
+  wrapper.unmount()
+})
