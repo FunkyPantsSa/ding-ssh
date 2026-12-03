@@ -315,10 +315,31 @@ jobs:
           path: build/packages/server/*
           if-no-files-found: error
 
+  check-update-signing-key:
+    name: Check update signing key
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-24.04
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+    steps:
+      - name: Check signing secret availability
+        id: check
+        env:
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n "$UPDATE_SIGNING_PRIVATE_KEY" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Update signing key is configured; branch release can proceed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Update signing key is not configured. Skipping branch release; no unsigned update will be published. Configure the repository secret UPDATE_SIGNING_PRIVATE_KEY to enable publishing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   publish-update:
     name: Publish branch update
-    needs: [build-artifacts, build-server]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    needs: [build-artifacts, build-server, check-update-signing-key]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && needs.check-update-signing-key.outputs.available == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

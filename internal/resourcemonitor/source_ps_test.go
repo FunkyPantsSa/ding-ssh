@@ -9,14 +9,26 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
+const processSourceHelperEnv = "DING_SSH_PROCESS_SOURCE_HELPER"
+
+func TestProcessSourceHelper(t *testing.T) {
+	if os.Getenv(processSourceHelperEnv) != "1" {
+		return
+	}
+	// Stay alive while the parent samples us. Using the test executable avoids
+	// copying signed OS binaries, which macOS may terminate with SIGKILL.
+	time.Sleep(30 * time.Second)
+}
+
 func TestPlatformProcessSourcePreservesRealExecutableName(t *testing.T) {
-	sleepPath, err := exec.LookPath("sleep")
+	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary, err := os.ReadFile(sleepPath)
+	data, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +37,11 @@ func TestPlatformProcessSourcePreservesRealExecutableName(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "ding-ssh")
-	if err := os.WriteFile(path, binary, 0o700); err != nil {
+	if err := os.WriteFile(path, data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(path, "30")
+	cmd := exec.Command(path, "-test.run=^TestProcessSourceHelper$")
+	cmd.Env = append(os.Environ(), processSourceHelperEnv+"=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
