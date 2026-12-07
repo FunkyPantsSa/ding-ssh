@@ -8,6 +8,7 @@ import {t as translate} from '../i18n'
 import {copyText as ClipboardSetText} from '../utils/clipboard'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from './Icon.vue'
+import {normalizeRemotePath, withinRemoteRoot} from '../utils/sftp-path'
 import {onSftpTransfer, onSftpDirUpdated, sshService} from '../services/ssh'
 import {useSessionsStore} from '../stores/sessions'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
@@ -125,16 +126,17 @@ let disposed = false
 let transferSequence = 0
 
 const path = computed({
-  get: () => props.tab.sftpPath || '/',
+  get: () => props.tab.sftpPath || props.tab.sftpRoot || '/',
   set: (v: string) => {
     props.tab.sftpPath = v
   },
 })
 
 const crumbs = computed(() => {
-  const parts = path.value.split('/').filter(Boolean)
-  const out: Array<{label: string; path: string}> = [{label: '/', path: '/'}]
-  let cur = ''
+  const root = props.tab.sftpRoot || '/'
+  const parts = path.value.slice(root === '/' ? 0 : root.length).split('/').filter(Boolean)
+  const out: Array<{label: string; path: string}> = [{label: root, path: root}]
+  let cur = root === '/' ? '' : root
   for (const p of parts) {
     cur += '/' + p
     out.push({label: p, path: cur})
@@ -156,18 +158,25 @@ function joinPath(base: string, name: string): string {
   return base === '/' ? `/${name}` : `${base}/${name}`
 }
 
+let loadSequence = 0
 async function load(dir: string) {
   if (!props.tab.sessionId) return
+  if (props.tab.sftpRoot && !withinRemoteRoot(dir, props.tab.sftpRoot)) { error.value = translate('独立 SFTP 仅允许操作 /tmp'); return }
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
     const list = await sshService.sftpList(props.tab.sessionId, dir)
+    if (sequence !== loadSequence || disposed) return
     entries.value = list.sort((a, b) =>
       a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
     )
   } catch (e) {
+    if (sequence !== loadSequence || disposed) return
+    entries.value = []
     error.value = sftpError(e)
   } finally {
+    if (sequence !== loadSequence || disposed) return
     loading.value = false
     restoreDirectoryFocus()
   }
@@ -181,8 +190,10 @@ function enter(entry: SFTPEntry) {
 // 所有面板内导航（进入目录 / 返回上层 / 面包屑 / 手输路径）统一走这里：
 // 切换面板目录的同时把终端 cd 到同一目录（SFTP → 终端目录同步，受配置项控制）。
 function go(dir: string) {
+  dir = normalizeRemotePath(dir)
+  if (props.tab.sftpRoot && !withinRemoteRoot(dir, props.tab.sftpRoot)) { error.value = translate('独立 SFTP 仅允许操作 /tmp'); return }
   path.value = dir
-  if (!props.tab.node.jumpServerMode && settings.sftpToTerminalSync && props.tab.sessionId) {
+  if (!props.tab.sftpRoot && !props.tab.node.jumpServerMode && settings.sftpToTerminalSync && props.tab.sessionId) {
     sshService.syncSftpToTerminal(props.tab.sessionId, dir).catch(() => {})
   }
 }
@@ -190,23 +201,11 @@ function go(dir: string) {
 // 终端写入 tab.sftpPath 后，由 watch 加载目录；失败不打断用户
 async function loadFromSync(dir: string) {
   if (!props.tab.sessionId || props.tab.status !== 'connected') return
-  try {
-    const list = await sshService.sftpList(props.tab.sessionId, dir)
-    entries.value = list.sort((a, b) =>
-      a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
-    )
-    error.value = ''
-    console.info(translate("[sftp-sync] 面板已切换"), dir, translate("条目"), list.length)
-  } catch (e) {
-    error.value = sftpError(e)
-    console.warn(translate("[sftp-sync] 列出失败，保持当前列表"), dir, e)
-  } finally {
-    restoreDirectoryFocus()
-  }
+  await load(dir)
 }
 
 function up() {
-  go(parentPath(path.value))
+  if (path.value !== props.tab.sftpRoot) go(parentPath(path.value))
 }
 
 function refresh() {
@@ -693,7 +692,7 @@ watch(
 )
 
 watch(
-  () => [props.tab.sftpPath, props.tab.status, props.tab.sessionId] as const,
+  () => [path.value, props.tab.status, props.tab.sessionId] as const,
   ([dir, status, sid]) => {
     if (!sid || status !== 'connected' || !dir) return
     void loadFromSync(dir)
@@ -713,6 +712,7 @@ watch(
 
 onBeforeUnmount(() => {
   disposed = true
+  loadSequence++
   transferTimers.forEach(clearTimeout)
   transferTimers.clear()
   disposers.forEach((d) => d())
@@ -733,20 +733,21 @@ onBeforeUnmount(() => {
         variant="ghost"
         size="icon"
         class="ml-auto"
+        v-if="!tab.sftpRoot"
         :title="transfersStore.records.length ? translate('传输记录（{0} 条）', [transfersStore.records.length]) : translate('传输记录')"
         :aria-label="$t('传输记录')"
         @click="sessions.showRightPanel('transfers')"
       >
         <Icon name="clock" :size="14" />
       </Button>
-      <Button variant="ghost" size="icon" :title="$t('收起')" :aria-label="$t('收起侧栏')" @click="sessions.sftpVisible = false">
+      <Button v-if="!tab.sftpRoot" variant="ghost" size="icon" :title="$t('收起')" :aria-label="$t('收起侧栏')" @click="sessions.sftpVisible = false">
         <Icon name="close" :size="14" />
       </Button>
     </div>
 
     <!-- 导航独占一行，操作区单独排列，避免按钮挤压路径。 -->
     <div data-testid="sftp-navigation" class="sftp-navigation flex items-center gap-1 px-3 py-1">
-      <Button variant="ghost" size="icon" :title="$t('上级')" :aria-label="$t('返回上级目录')" @click="up">
+      <Button variant="ghost" size="icon" :disabled="path === (tab.sftpRoot || '/')" :title="$t('上级')" :aria-label="$t('返回上级目录')" @click="up">
         <Icon name="up" :size="14" />
       </Button>
       <Button variant="ghost" size="icon" :title="$t('刷新')" :aria-label="$t('刷新目录')" @click="refresh">

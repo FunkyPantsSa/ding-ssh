@@ -5,13 +5,13 @@ import TerminalView from './TerminalView.vue'
 import {useSessionsStore} from '../stores/sessions'
 import {useSettingsStore} from '../stores/settings'
 import {getDebugTerminal} from '../debug/registry'
-import {AttachWebSession, DetachWebSession} from '../services/backend'
+import {AttachWebSession, DetachWebSession, AttachDesktopSession} from '../services/backend'
 import {reconnect, sshService} from '../services/ssh'
 import type {ServerNode} from '../types'
 
-const mocks = vi.hoisted(() => ({takenOver: false, stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver}}))
-vi.mock('../services/web-runtime', () => ({isWebMode: () => true, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
-vi.mock('../services/backend', () => ({AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
+const mocks = vi.hoisted(() => ({webMode: true, takenOver: false, stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver}}))
+vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
+vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
   onSessionOutput: () => () => {}, onSessionProgress: () => () => {}, onSessionStatus: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
   reconnect: vi.fn(),
@@ -52,6 +52,7 @@ let wrapper: ReturnType<typeof mount> | undefined
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.takenOver = false
+  mocks.webMode = true
   vi.stubGlobal('ResizeObserver', class {observe() {} disconnect() {}})
   setActivePinia(createPinia())
   const settings = useSettingsStore()
@@ -129,4 +130,24 @@ it.each(['local', 'ssh'] as const)('removes a closed %s session before creating 
   expect(connect).toHaveBeenCalledOnce()
   expect(vi.mocked(sshService.disconnect).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(connect).mock.invocationCallOrder[0]!)
   expect(AttachWebSession).not.toHaveBeenCalled()
+})
+
+
+it.each(['ssh', 'local'] as const)('attaches a detached %s view and never disconnects the original session', async kind => {
+  mocks.webMode = false
+  const sessions = useSessionsStore()
+  const tab = kind === 'local' ? sessions.openLocalTab() : sessions.openTab(node)
+  tab.sessionId = 'existing'
+  tab.attached = true
+  tab.status = 'connected'
+  vi.mocked(AttachDesktopSession).mockResolvedValue({sessionId:'existing',server:'original'})
+  wrapper = mount(TerminalView, {props:{tab}, global:{stubs:{TerminalConnectionOverlay:true, TerminalSudoPopover:true, TerminalCompletionPanel:true, TerminalContextMenu:true, TerminalTransferOverlay:true}}})
+  await flushPromises()
+  expect(AttachDesktopSession).toHaveBeenCalledExactlyOnceWith('existing')
+  expect(sshService.connect).not.toHaveBeenCalled()
+  expect(sshService.connectLocal).not.toHaveBeenCalled()
+  wrapper.unmount(); wrapper = undefined
+  await flushPromises()
+  expect(sshService.disconnect).not.toHaveBeenCalled()
+  expect(DetachWebSession).not.toHaveBeenCalled()
 })

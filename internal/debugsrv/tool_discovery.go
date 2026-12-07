@@ -58,6 +58,7 @@ var canonicalToolNames = map[string]string{
 
 var operationTools = map[string]bool{
 	"app.health": true, "app.permissions": true, "app.preflight": true, OpToolsSearch: true,
+	OpClientPermissionRequest: true, OpClientPermissionStatus: true,
 	OpServersSearch: true, OpServersGet: true,
 	OpSessionsConnect: true, OpSessionsGet: true, OpSessionsWait: true,
 	OpSessionsReconnect: true, OpSessionsDisconnect: true, "sessions.close": true, "sessions.closeStatus": true,
@@ -96,7 +97,7 @@ func conditionalToolCapabilities(name string) []map[string]any {
 	}
 	return []map[string]any{
 		{"when": "local=true", "requires": []string{string(CapLocalExec)}},
-		{"when": "local omitted or false (sessionId targets SSH)", "requires": []string{string(CapTerminalInput)}},
+		{"when": "local omitted or false (sessionId targets SSH)", "requires": []string{string(CapTerminalInput)}, "alternatives": [][]string{{string(CapRemoteExec)}}},
 	}
 }
 
@@ -131,6 +132,9 @@ func decorateToolDiscovery(tool *mcpTool) {
 		}
 	}
 	tool.Meta["profiles"] = profiles
+	if cap := dedicatedRemoteCapability(tool.Name); cap != "" {
+		tool.Meta["dedicatedCapability"] = string(cap)
+	}
 	if canonical := canonicalToolNames[tool.Name]; canonical != "" {
 		tool.Meta["canonicalName"] = canonical
 		tool.Meta["legacyAlias"] = true
@@ -184,7 +188,7 @@ func (s *Server) searchTools(args map[string]any) (map[string]any, error) {
 		if query != "" && !strings.Contains(strings.ToLower(tool.Name+" "+tool.Description), query) {
 			continue
 		}
-		entry := toolCatalogEntry(tool)
+		entry := s.toolCatalogEntry(tool)
 		if !appctlBool(args, "includeSchema") {
 			delete(entry, "inputSchema")
 			delete(entry, "outputSchema")

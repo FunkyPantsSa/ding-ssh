@@ -338,7 +338,7 @@ func (f *WebFacade) CancelSudoPrompt(sessionID, requestID string) error {
 }
 
 func (f *WebFacade) SyncSftpToTerminal(sessionID, path string) error {
-	return f.app.SyncSftpToTerminal(sessionID, path)
+	return f.app.SyncSftpToTerminal(context.Background(), sessionID, path)
 }
 
 func (f *WebFacade) SetSftpPathFromTerminal(sessionID, path string) error {
@@ -368,17 +368,19 @@ func (f *WebFacade) RemoveTunnel(id string) error { return f.app.RemoveTunnel(id
 func (f *WebFacade) ListLocalIPv4() ([]string, error) { return f.app.ListLocalIPv4() }
 
 func (f *WebFacade) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
-	return f.app.SftpList(sessionID, path)
+	return f.app.SftpList(context.Background(), sessionID, path)
 }
 
-func (f *WebFacade) SftpMkdir(sessionID, path string) error { return f.app.SftpMkdir(sessionID, path) }
+func (f *WebFacade) SftpMkdir(sessionID, path string) error {
+	return f.app.SftpMkdir(context.Background(), sessionID, path)
+}
 
 func (f *WebFacade) SftpRename(sessionID, oldPath, newPath string) error {
-	return f.app.SftpRename(sessionID, oldPath, newPath)
+	return f.app.SftpRename(context.Background(), sessionID, oldPath, newPath)
 }
 
 func (f *WebFacade) SftpRemove(sessionID, path string) error {
-	return f.app.SftpRemove(sessionID, path)
+	return f.app.SftpRemove(context.Background(), sessionID, path)
 }
 
 func (f *WebFacade) SftpCancelTransfer(sessionID, direction, name string) error {

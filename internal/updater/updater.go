@@ -92,6 +92,15 @@ func Client() *http.Client {
 	}
 }
 
+type updateHTTPError struct {
+	code   int
+	status string
+}
+
+func (e *updateHTTPError) Error() string {
+	return fmt.Sprintf(i18n.T("更新服务器返回 %s"), e.status)
+}
+
 func get(ctx context.Context, c *http.Client, u string) (*http.Response, error) {
 	logx.Debugf("[updater] 发起更新请求: url=%s", u)
 	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -109,7 +118,7 @@ func get(ctx context.Context, c *http.Client, u string) (*http.Response, error) 
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		logx.Warnf("[updater] 更新请求返回非 200: url=%s status=%s", u, res.Status)
-		return nil, fmt.Errorf(i18n.T("更新服务器返回 %s"), res.Status)
+		return nil, &updateHTTPError{code: res.StatusCode, status: res.Status}
 	}
 	return res, nil
 }

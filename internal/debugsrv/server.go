@@ -158,6 +158,9 @@ type Options struct {
 	Executor Executor
 	Approver ApprovalFunc
 	Clients  *ClientRegistry
+	// TrustedLocal is the host-approved lifetime of an isolated, authenticated
+	// loopback listener. It cannot be set by a request.
+	TrustedLocal context.Context
 
 	// ---- M8（SFTP + 终端自动化）----
 	//
@@ -192,8 +195,12 @@ type Server struct {
 	// M8：终端自动化的「同会话串行化」状态（见 sftp.go 的 acquireTerminal）。
 	// 键是终端 / 会话 id；同一时刻只允许一个 terminal.run / terminal.expect 在跑，
 	// 第二个调用被直接拒绝（不排队），避免两个调用互相偷走对方的输出增量。
-	termMu   sync.Mutex
-	termBusy map[string]bool
+	terminal *terminalReservations
+}
+
+type terminalReservations struct {
+	mu   sync.Mutex
+	busy map[string]bool
 }
 
 // New 创建调试服务。
@@ -204,7 +211,20 @@ func New(o Options) *Server {
 	// 只记「有没有鉴权 / 有没有注入各子系统」，不记 token 本身。
 	logx.Debugf("[debugsrv/server] 创建调试服务: addr=%s auth=%v hub=%v gate=%v audits=%v confirms=%v executor=%v",
 		o.Addr, o.Token != "", o.Hub != nil, o.Gate != nil, o.Audits != nil, o.Confirms != nil, o.Executor != nil)
-	return &Server{opts: o, mcpSessions: make(map[string]*mcpSession), termBusy: make(map[string]bool), httpSlots: make(chan struct{}, 64), streamSlots: make(chan struct{}, 128), rpcActive: make(map[string]context.CancelFunc)}
+	return &Server{opts: o, mcpSessions: make(map[string]*mcpSession), terminal: &terminalReservations{busy: make(map[string]bool)}, httpSlots: make(chan struct{}, 64), streamSlots: make(chan struct{}, 128), rpcActive: make(map[string]context.CancelFunc)}
+}
+
+// NewTrustedLocalListener shares the host and terminal reservations with the
+// regular server. Authentication, confirmations and owned jobs are separate.
+func (s *Server) NewTrustedLocalListener(lifetime context.Context, token string, gate Gate) *Server {
+	opts := s.opts
+	opts.Addr, opts.Token, opts.Gate = "127.0.0.1:0", token, gate
+	opts.Clients, opts.Approver = nil, nil
+	opts.TrustedLocal = lifetime
+	opts.Confirms = NewConfirmManager(DefaultConfirmTTL)
+	isolated := New(opts)
+	isolated.terminal = s.terminal
+	return isolated
 }
 
 // Start 启动监听并返回实际监听地址（端口填 0 时由系统分配）。
@@ -212,6 +232,13 @@ func (s *Server) Start() (string, error) {
 	if s.opts.Handler == nil {
 		logx.Errorf("[debugsrv/server] 调试服务启动失败: addr=%s reason=未注入 Handler", s.opts.Addr)
 		return "", errors.New("debugsrv: Handler 不能为空")
+	}
+	if lifetime := s.opts.TrustedLocal; lifetime != nil {
+		host, _, err := net.SplitHostPort(s.opts.Addr)
+		_, expires := lifetime.Deadline()
+		if err != nil || !net.ParseIP(host).IsLoopback() || s.opts.Token == "" || !expires || lifetime.Err() != nil {
+			return "", errors.New("trusted local debugging requires a live deadline, a bearer token and a loopback listener")
+		}
 	}
 	mux := http.NewServeMux()
 	registerObservationRoutes(mux, s)
@@ -308,6 +335,9 @@ func (s *Server) Start() (string, error) {
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    64 << 10,
+	}
+	if lifetime := s.opts.TrustedLocal; lifetime != nil {
+		httpSrv.BaseContext = func(net.Listener) context.Context { return lifetime }
 	}
 	ln, err := net.Listen("tcp", s.opts.Addr)
 	if err != nil {
@@ -478,7 +508,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if info := auditInfoFrom(r); info != nil {
-			info.ClientID = CallerID(request.Context())
+			info.ClientID = auditCallerID(request.Context())
 		}
 		next.ServeHTTP(w, request)
 	})
@@ -589,7 +619,7 @@ func (s *Server) guarded(route httpRoute, next http.HandlerFunc) http.HandlerFun
 				return
 			}
 		}
-		if route.action != "" && confirmActionNeedsConfirm(route.action) {
+		if route.action != "" && confirmActionNeedsConfirm(route.action) && !IsTrustedLocal(r.Context()) {
 			token := httpConfirmToken(r)
 			if token == "" {
 				info.ErrMsg = confirmRequiredMessage(route.action)

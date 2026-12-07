@@ -4,10 +4,16 @@ import (
 	"context"
 	"runtime"
 	"time"
+
+	"ding-ssh/internal/debugsrv"
 )
 
 func (c *debugController) healthView(ctx context.Context) map[string]any {
 	view := c.statusView()
+	if debugsrv.IsTrustedLocal(ctx) {
+		view["capabilities"] = c.gateFor(ctx).Snapshot()
+		view["localAI"] = c.app.TrustedDebugSession()
+	}
 	ready := map[string]any{"backendReady": true, "frontendResponsive": false, "checkedAt": time.Now().UnixMilli()}
 	if c.bridge != nil {
 		// A live, bounded read probes the bridge instead of treating an old

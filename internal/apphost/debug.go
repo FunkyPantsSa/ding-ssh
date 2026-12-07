@@ -161,6 +161,7 @@ type debugController struct {
 	undoOrder    []string
 
 	mu                sync.Mutex
+	trustedAI         *trustedDebugSession
 	frontendHeartbeat map[string]any
 	addr              string
 	port              int
@@ -190,7 +191,7 @@ func (c *debugController) start() {
 		Hub:      c.hub,
 		Logf:     logx.Infof,
 		APILogf:  apiLogf,
-		Gate:     debugGate{c},
+		Gate:     debugGate{ctrl: c},
 		Confirms: c.confirms,
 		Audits:   c.audits,
 		Executor: debugExecutor{ctrl: c},
@@ -210,7 +211,7 @@ func (c *debugController) start() {
 			Hub:      c.hub,
 			Logf:     logx.Infof,
 			APILogf:  apiLogf,
-			Gate:     debugGate{c},
+			Gate:     debugGate{ctrl: c},
 			Confirms: c.confirms,
 			Audits:   c.audits,
 			Executor: debugExecutor{ctrl: c},
@@ -244,7 +245,9 @@ func (c *debugController) stop() {
 	c.srv = nil
 	c.addr = ""
 	c.port = 0
+	trusted := c.takeTrustedDebugSessionLocked(nil)
 	c.mu.Unlock()
+	c.closeTrustedDebugSession(trusted)
 	if srv == nil {
 		logx.Debugf("[apphost] 调试服务未运行，无需关闭")
 		return
@@ -515,7 +518,7 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 		})
 	case debugsrv.OpTerminalInput:
 		if c.app.local != nil && c.app.local.Has(in.ID) {
-			if err := (debugGate{c}).Allow(debugsrv.CapLocalExec, "本机终端输入"); err != nil {
+			if err := c.gateFor(ctx).Allow(debugsrv.CapLocalExec, "本机终端输入"); err != nil {
 				return nil, err
 			}
 		}
@@ -556,7 +559,7 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 	case debugsrv.OpTabClose:
 		return c.callFrontend(ctx, "tab.close", map[string]any{"id": in.ID})
 	case debugsrv.OpEval:
-		if !c.boot.AllowEval {
+		if !c.boot.AllowEval && !debugsrv.IsTrustedLocal(ctx) {
 			return nil, fmt.Errorf(i18n.T("%w: eval 未开启（设置 → 调试模式 → 允许执行 JS）"), debugsrv.ErrForbidden)
 		}
 		js := in.JS
@@ -573,7 +576,7 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 		if err != nil {
 			return nil, err
 		}
-		return c.settingsView(st), nil
+		return c.settingsView(ctx, st), nil
 	case debugsrv.OpSettingsUpdate:
 		var settingsPatch map[string]any
 		if json.Unmarshal(args, &settingsPatch) == nil {
@@ -599,16 +602,17 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 			return nil, err
 		}
 		c.saveSettingsUndo("update_settings", debugsrv.SettingsPatchArgs(map[string]any{"settings": json.RawMessage(args)}), before)
-		return c.settingsView(cur), nil
+		return c.settingsView(ctx, cur), nil
 	case debugsrv.OpServers:
 		nodes := c.app.GetServers()
-		if !c.boot.AllowSecrets {
+		allowSecrets := c.boot.AllowSecrets || debugsrv.IsTrustedLocal(ctx)
+		if !allowSecrets {
 			for i := range nodes {
 				nodes[i].Password = ""
 				nodes[i].KeyContent = ""
 			}
 		}
-		return map[string]any{"count": len(nodes), "servers": nodes, "redacted": !c.boot.AllowSecrets}, nil
+		return map[string]any{"count": len(nodes), "servers": nodes, "redacted": !allowSecrets}, nil
 	case debugsrv.OpLogs:
 		// 日志目录 / 开关 / 级别 / 总大小 / 文件列表 / 保留策略，与设置页「日志」页同源。
 		return c.app.GetLogInfo(), nil
@@ -646,7 +650,7 @@ func (c *debugController) state(ctx context.Context) (any, error) {
 		"tunnels":  c.app.manager.ListTunnels(),
 	}
 	if st, err := c.app.settings.Get(); err == nil {
-		for k, v := range c.settingsView(st) {
+		for k, v := range c.settingsView(ctx, st) {
 			out[k] = v
 		}
 	}
@@ -697,8 +701,8 @@ func sessionBindingDiagnostics(sessions []models.SessionInfo, frontend any) map[
 }
 
 // settingsView 返回设置快照；未开启 allowSecrets 时抹掉潜在敏感字段。
-func (c *debugController) settingsView(st models.Settings) map[string]any {
-	if c.boot.AllowSecrets {
+func (c *debugController) settingsView(ctx context.Context, st models.Settings) map[string]any {
+	if c.boot.AllowSecrets || debugsrv.IsTrustedLocal(ctx) {
 		return map[string]any{"settings": st}
 	}
 	st.LocalShell = ""
@@ -1644,14 +1648,29 @@ func (b DebugBoot) settings() models.DebugSettings {
 }
 
 // debugGate 实现 debugsrv.Gate：宿主侧的能力校验。
-type debugGate struct{ ctrl *debugController }
+type debugGate struct {
+	ctrl    *debugController
+	trusted bool
+}
+
+func (c *debugController) gateFor(ctx context.Context) debugGate {
+	return debugGate{ctrl: c, trusted: debugsrv.IsTrustedLocal(ctx)}
+}
 
 // Allow 校验能力位，被拒时返回可直接展示给用户 / AI 的中文原因。
 func (g debugGate) Allow(cap debugsrv.Capability, detail string) error {
 	if cap == debugsrv.CapRead {
 		return nil
 	}
+	if g.trusted && cap != debugsrv.CapRemoteFSWrite {
+		if _, ok := debugsrv.KnownCapability(string(cap)); ok {
+			return nil
+		}
+	}
 	d := g.ctrl.app.currentDebugSettings()
+	if g.trusted {
+		d.CapRemoteFSWrite = true
+	}
 	label := debugsrv.CapabilityLabel(cap)
 	deny := func(reason string) error {
 		// 能力校验被拒是安全相关事件：记 WARN（detail 为操作涉及的路径等非敏感摘要）。
@@ -1735,6 +1754,13 @@ func (g debugGate) Allow(cap debugsrv.Capability, detail string) error {
 
 // Snapshot 返回当前能力快照（用于 app.permissions 与 initialize.instructions）。
 func (g debugGate) Snapshot() map[debugsrv.Capability]bool {
+	if g.trusted {
+		all := make(map[debugsrv.Capability]bool)
+		for _, cap := range debugsrv.AllCapabilities() {
+			all[cap] = true
+		}
+		return all
+	}
 	d := g.ctrl.app.currentDebugSettings()
 	out := map[debugsrv.Capability]bool{
 		debugsrv.CapRead:          true, // 读永远允许
@@ -1801,9 +1827,9 @@ func (e debugExecutor) ExecuteAction(ctx context.Context, action string, args ma
 	case "capability.enable":
 		return c.executeCapabilityEnable(args)
 	case "settings.update":
-		return c.executeSettingsUpdate(args)
+		return c.executeSettingsUpdate(ctx, args)
 	case "settings.reset":
-		return c.ctlSettingsReset(ctlArgList(args, "paths"))
+		return c.ctlSettingsReset(ctx, ctlArgList(args, "paths"))
 	case "logs.clear":
 		removed := c.app.ClearLogs()
 		c.logAudit("mcp", "logs.clear", string(debugsrv.CapLifecycle), args, true, "", false, "")
@@ -1866,7 +1892,7 @@ func (c *debugController) executeCapabilityEnable(args map[string]any) (any, err
 }
 
 // executeSettingsUpdate 执行 settings.update：把设置局部合并后保存（与 update_settings 同路径）。
-func (c *debugController) executeSettingsUpdate(args map[string]any) (any, error) {
+func (c *debugController) executeSettingsUpdate(ctx context.Context, args map[string]any) (any, error) {
 	logx.Debugf("[apphost] 执行设置更新动作")
 	patch, has := args["settings"]
 	if p, ok := patch.(map[string]any); ok {
@@ -1896,7 +1922,7 @@ func (c *debugController) executeSettingsUpdate(args map[string]any) (any, error
 		return nil, err
 	}
 	c.saveSettingsUndo("update_settings", debugsrv.SettingsPatchArgs(map[string]any{"settings": patch}), before)
-	return c.settingsView(cur), nil
+	return c.settingsView(ctx, cur), nil
 }
 
 // executeSettingsReset 已由 ctlSettingsReset 取代（M7：支持 paths 局部重置，
@@ -1941,12 +1967,12 @@ func (a *App) GetCapabilities() map[string]any {
 		"caps":               snapshot,
 		"descriptions":       debugsrv.CapabilityDescriptions(),
 		"labels":             a.capabilityLabels(),
-		"requiresConfirm":    []string{"fs.remote.write", "sudo.credential", "lifecycle"}, // 前端打开时二次确认的能力
+		"requiresConfirm":    []string{"fs.remote.write", "sudo.credential", "lifecycle", "service.restart"}, // 前端打开时二次确认的能力
 		"confirmActions":     debugsrv.ConfirmableActions(),
 		"sftpWriteAllowlist": a.sftpWriteAllowlist(),
 		"readAlwaysAllowed":  true,
 		"confirmNote": "破坏性操作两段式确认：固定开启（AI 必须先 confirm.prepare 拿到 token 才能执行写操作），" +
-			"不提供开关。「远端文件写入」「sudo 凭证提权」与「应用生命周期」在打开时需要二次确认。",
+			"不提供开关。「远端文件写入」「sudo 凭证提权」「应用生命周期」和「服务重启」在打开时需要二次确认。",
 	}
 }
 
@@ -2842,7 +2868,7 @@ func (c *debugController) handleAppctlOp(ctx context.Context, op string, args ma
 		}, nil
 
 	case debugsrv.OpSettingsReset:
-		return c.ctlSettingsReset(ctlArgList(args, "paths"))
+		return c.ctlSettingsReset(ctx, ctlArgList(args, "paths"))
 
 	// ---- E. 内置命令（页面内事实：命令面板的定义与执行都在前端，见 bridge.ts）----
 	case debugsrv.OpAppCommands:
@@ -3143,7 +3169,7 @@ func ctlPreserveOnReset(path string) bool {
 }
 
 // ctlSettingsReset 重置设置：paths 为空 = 整体恢复默认（保留调试通道字段）；否则只重置指定字段。
-func (c *debugController) ctlSettingsReset(paths []string) (any, error) {
+func (c *debugController) ctlSettingsReset(ctx context.Context, paths []string) (any, error) {
 	logx.Infof("[apphost] 重置设置: paths=%v resetAll=%v", paths, len(paths) == 0)
 	cur, err := c.app.settings.Get()
 	if err != nil {
@@ -3158,7 +3184,7 @@ func (c *debugController) ctlSettingsReset(paths []string) (any, error) {
 			return nil, err
 		}
 		c.saveSettingsUndo("update_settings", debugsrv.SettingsPatchArgs(map[string]any{"reset": true}), before)
-		out := c.settingsView(def)
+		out := c.settingsView(ctx, def)
 		out["reset"] = "all"
 		out["resetPaths"] = []string{}
 		return out, nil
@@ -3202,7 +3228,7 @@ func (c *debugController) ctlSettingsReset(paths []string) (any, error) {
 		return nil, err
 	}
 	c.saveSettingsUndo("update_settings", debugsrv.SettingsPatchArgs(map[string]any{"paths": paths}), before)
-	out := c.settingsView(next)
+	out := c.settingsView(ctx, next)
 	out["reset"] = "paths"
 	out["resetPaths"] = resetPaths
 	return out, nil
@@ -3311,24 +3337,16 @@ func (c *debugController) ctlSftpClient(args map[string]any) (*sftp.Client, stri
 	return client, sess, nil
 }
 
-// ctlRequireRemoteFSWrite 宿主侧的能力位 + 白名单复核。
-//
-// detail 传**已归一化**的远端路径；为空时只校验「能力位已开 + 白名单非空」
-// （例如取消传输没有路径，但仍属于远端写类）。
-func (c *debugController) ctlRequireRemoteFSWrite(detail string) error {
-	gate := debugGate{c}
-	return gate.Allow(debugsrv.CapRemoteFSWrite, detail)
-}
-
 // ctlRequireSftpWritePaths 逐条校验写目标路径，返回归一化后的路径。
-func (c *debugController) ctlRequireSftpWritePaths(paths ...string) ([]string, error) {
+func (c *debugController) ctlRequireSftpWritePaths(ctx context.Context, paths ...string) ([]string, error) {
 	out := make([]string, 0, len(paths))
+	gate := c.gateFor(ctx)
 	for _, raw := range paths {
 		p, err := debugsrv.NormalizeRemotePath(raw)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", debugsrv.ErrBadInput, err)
 		}
-		if err := c.ctlRequireRemoteFSWrite(p); err != nil {
+		if err := gate.Allow(debugsrv.CapRemoteFSWrite, p); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -3585,7 +3603,7 @@ func (c *debugController) sftpHostWrite(ctx context.Context, args map[string]any
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.ctlRequireSftpWritePaths(ctlArgStr(args, "path"))
+	paths, err := c.ctlRequireSftpWritePaths(ctx, ctlArgStr(args, "path"))
 	if err != nil {
 		return nil, err
 	}
@@ -3623,7 +3641,7 @@ func (c *debugController) sftpHostMkdir(ctx context.Context, args map[string]any
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.ctlRequireSftpWritePaths(ctlArgStr(args, "path"))
+	paths, err := c.ctlRequireSftpWritePaths(ctx, ctlArgStr(args, "path"))
 	if err != nil {
 		return nil, err
 	}
@@ -3656,7 +3674,7 @@ func (c *debugController) sftpHostRename(ctx context.Context, args map[string]an
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.ctlRequireSftpWritePaths(ctlArgStr(args, "from"), ctlArgStr(args, "to"))
+	paths, err := c.ctlRequireSftpWritePaths(ctx, ctlArgStr(args, "from"), ctlArgStr(args, "to"))
 	if err != nil {
 		return nil, err
 	}
@@ -3692,7 +3710,7 @@ func (c *debugController) sftpHostRemove(ctx context.Context, args map[string]an
 	if err != nil {
 		return nil, err
 	}
-	paths, err := c.ctlRequireSftpWritePaths(ctlArgStr(args, "path"))
+	paths, err := c.ctlRequireSftpWritePaths(ctx, ctlArgStr(args, "path"))
 	if err != nil {
 		return nil, err
 	}
@@ -3711,7 +3729,7 @@ func (c *debugController) sftpHostRemove(ctx context.Context, args map[string]an
 	switch {
 	case fi.IsDir() && recursive:
 		// 复用既有实现：sshx.Manager.SftpRemove 内部就是「先删子项再删自身」的递归删除。
-		if rerr := c.app.SftpRemove(sess, target); rerr != nil {
+		if rerr := c.app.SftpRemove(context.Background(), sess, target); rerr != nil {
 			return nil, fmt.Errorf(i18n.T("递归删除远端目录 %q 失败：%w"), target, rerr)
 		}
 	case fi.IsDir():
@@ -3742,7 +3760,7 @@ func (c *debugController) sftpHostSyncCwd(ctx context.Context, args map[string]a
 		return nil, err
 	}
 	path := target
-	if err := (debugGate{c}).Allow(debugsrv.CapUIWrite, path); err != nil {
+	if err := c.gateFor(ctx).Allow(debugsrv.CapUIWrite, path); err != nil {
 		return nil, err
 	}
 	if serr := c.app.SetSftpPathFromTerminal(sess, path); serr != nil {
@@ -3775,7 +3793,7 @@ func (c *debugController) sftpHostCancel(ctx context.Context, args map[string]an
 		return nil, fmt.Errorf(i18n.T("%w: 缺少 sessionId / direction / name（或 transferId）"), debugsrv.ErrBadInput)
 	}
 	// Cancelling an owned transfer is independent of remote file write permissions.
-	if err := (debugGate{c}).Allow(debugsrv.CapTransferCancel, ""); err != nil {
+	if err := c.gateFor(ctx).Allow(debugsrv.CapTransferCancel, ""); err != nil {
 		return nil, err
 	}
 	if err := c.app.SftpCancelTransfer(sess, direction, name); err != nil {

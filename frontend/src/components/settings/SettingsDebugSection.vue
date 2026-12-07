@@ -5,13 +5,18 @@ import {t as $t} from '../../i18n'
 
 import {t} from '../../i18n'
 
-import {computed, onMounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref} from 'vue'
 import ToggleSwitch from '../ToggleSwitch.vue'
 import DebugClientsSection from './DebugClientsSection.vue'
 import {copyText} from '../../utils/clipboard'
 import {useToast} from '../../composables/useToast'
+import {parseRemotePathScopes} from '../../utils/sftp-path'
 import {Button, Input, Textarea} from '../ui'
-import {ApplyDebugPreset, DebugInfo, GetCapabilities, SetCapability} from '../../services/backend'
+import {
+  ApplyDebugPreset, DebugInfo, GetCapabilities, GetTrustedDebugSession, SetCapability,
+  StartTrustedDebugSession, StopTrustedDebugSession,
+  type TrustedDebugSession,
+} from '../../services/backend'
 import {useSettingsStore} from '../../stores/settings'
 import type {CapabilitiesView, DebugSettings} from '../../types'
 
@@ -21,6 +26,47 @@ const debugInfo = ref<Record<string, any> | null>(null)
 
 const refreshing = ref(false)
 const copying = ref(false)
+const localAI = ref<TrustedDebugSession | null>(null)
+const localAIToken = ref('')
+const localAIMinutes = ref<string | number>(60)
+const localAIError = ref('')
+let localAITimer: ReturnType<typeof setTimeout> | undefined
+let localAIRevision = 0
+let mounted = false
+
+function updateLocalAI(session: TrustedDebugSession | null, token = '') {
+  if (!mounted) return
+  localAIRevision++
+  clearTimeout(localAITimer)
+  if (!session || session.expiresAt <= Date.now()) {
+    localAI.value = null
+    localAIToken.value = ''
+    return
+  }
+  if (token || session.url !== localAI.value?.url || session.expiresAt !== localAI.value.expiresAt) {
+    localAIToken.value = token
+  }
+  localAI.value = session
+  localAITimer = setTimeout(() => updateLocalAI(null), session.expiresAt - Date.now())
+}
+
+async function setLocalAI(enabled: boolean) {
+  saving.value = true
+  localAIError.value = ''
+  try {
+    if (enabled) {
+      const {token, ...session} = await StartTrustedDebugSession(Number(localAIMinutes.value))
+      updateLocalAI(session, token)
+    } else {
+      await StopTrustedDebugSession()
+      updateLocalAI(null)
+    }
+  } catch (e) {
+    localAIError.value = errorText(e)
+  } finally {
+    saving.value = false
+  }
+}
 
 async function copyDebugInfo() {
   if (!debugInfo.value) return
@@ -39,6 +85,9 @@ async function refreshDebugInfo() {
   refreshing.value = true
   try {
     debugInfo.value = await DebugInfo()
+    const revision = localAIRevision
+    const session = await GetTrustedDebugSession()
+    if (revision === localAIRevision) updateLocalAI(session)
   } catch {
     useToast().error(t("刷新运行状态失败"), t("请重试"))
   } finally {
@@ -62,14 +111,15 @@ const onDebugPortChange = (value?: string | number) => {
 }
 
 // ---- MCP 能力（权限内核，对应 Go 端 internal/debugsrv 的能力位）----
-const CAP_ORDER = ['terminal.read', 'fs.remote.read', 'ui.inspect', 'session.connect', 'session.disconnect', 'credentials.use', 'terminal.input', 'exec.local', 'ui.write', 'automation.trusted', 'config.write', 'secrets.write', 'fs.remote.write', 'transfer.cancel', 'sudo.credential', 'lifecycle'] as const
-const CAP_NEEDS_CONFIRM = new Set(['fs.remote.write', 'sudo.credential', 'lifecycle'])
+const CAP_ORDER = ['terminal.read', 'fs.remote.read', 'ui.inspect', 'session.connect', 'session.disconnect', 'credentials.use', 'host.diagnostics', 'exec.remote', 'service.restart', 'terminal.input', 'exec.local', 'ui.write', 'automation.trusted', 'config.write', 'secrets.write', 'fs.remote.write', 'transfer.cancel', 'sudo.credential', 'lifecycle'] as const
+const CAP_NEEDS_CONFIRM = new Set(['fs.remote.write', 'sudo.credential', 'lifecycle', 'service.restart'])
 const capInfo = ref<CapabilitiesView | null>(null)
 const pendingCap = ref('')
 const capError = ref('')
 const capMsg = ref('')
 const allowlistText = ref('')
 const allowlistDirty = ref(false)
+const allowlistInput = computed(() => parseRemotePathScopes(allowlistText.value))
 
 async function applyPreset(mode: string) {
   saving.value = true
@@ -140,18 +190,17 @@ async function applyCapability(name: string, next: boolean) {
 const capLabelOf = (name: string): string => capInfo.value?.labels?.[name] ?? name
 
 async function saveAllowlist() {
-  saving.value = true
   capError.value = ''
   capMsg.value = ''
+  const {paths, invalidLines} = allowlistInput.value
+  if (invalidLines.length) return
+  saving.value = true
   try {
-    const list = allowlistText.value
-      .split('\n')
-      .map((s) => s.trim().replace(/\/+$/, ''))
-      .filter((s, i, arr) => s.length > 0 && arr.indexOf(s) === i)
-    await settings.setDebug({sftpWriteAllowlist: list})
+    await settings.setDebug({sftpWriteAllowlist: paths})
+    allowlistText.value = paths.join('\n')
     allowlistDirty.value = false
     await refreshCapabilities()
-    capMsg.value = list.length > 0 ? t("白名单已保存（{0} 条）", [list.length]) : t("白名单已清空：将禁止任何远端写入路径")
+    capMsg.value = paths.length > 0 ? t("白名单已保存（{0} 条）", [paths.length]) : t("白名单已清空：将禁止任何远端写入路径")
   } catch (e) {
     capError.value = errorText(e)
   } finally {
@@ -160,8 +209,13 @@ async function saveAllowlist() {
 }
 
 onMounted(() => {
+  mounted = true
   void refreshDebugInfo()
   void refreshCapabilities()
+})
+onUnmounted(() => {
+  mounted = false
+  clearTimeout(localAITimer)
 })
 </script>
 
@@ -171,6 +225,35 @@ onMounted(() => {
       <h3 id="settings-debug-title" class="text-[18px] font-semibold text-white tracking-tight">{{ $t('调试模式') }}</h3>
       <p class="text-[13px] text-mist mt-1.5 leading-relaxed">{{ $t('在本地开一个控制面（HTTP + MCP），供 AI / 自动化读取状态、驱动终端、订阅输出。\n        默认关闭；开启后仅监听本机（可切换局域网），token 每次启动重新生成。') }}</p>
     </div>
+
+    <DebugClientsSection :capabilities="capInfo" />
+
+    <section class="neo px-5 py-4 space-y-3" aria-labelledby="local-ai-title">
+      <div class="flex items-center justify-between gap-3">
+        <h4 id="local-ai-title" class="text-sm font-semibold">{{ $t('本机 AI 完全调试') }}</h4>
+        <span v-if="localAI" role="status" class="text-xs text-emerald-400">{{ $t('已开启') }}</span>
+      </div>
+      <p class="text-xs text-slate-500 leading-relaxed">{{ $t('临时开放全部 MCP 能力。开启时确认一次，此后无需逐次审批。SFTP 写入仍受全局白名单约束。') }}</p>
+      <div v-if="localAI" class="space-y-2">
+        <div class="text-xs">
+          <code class="break-all">{{ localAI.url }}</code>
+          <p class="text-slate-500 mt-1">{{ $t('到期：') }}{{ new Date(localAI.expiresAt).toLocaleTimeString() }}</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" :disabled="saving" @click="copyText(localAI.url)">{{ $t('复制 MCP 地址') }}</Button>
+          <Button v-if="localAIToken" size="sm" variant="secondary" :disabled="saving" @click="copyText(localAIToken)">{{ $t('复制 Bearer 凭据') }}</Button>
+          <Button size="sm" variant="ghost" :disabled="saving" @click="setLocalAI(false)">{{ $t('结束调试授权') }}</Button>
+        </div>
+        <p v-if="localAIToken" class="text-xs text-slate-500">{{ $t('凭据仅在本次开启时提供。请将地址和 Bearer 凭据填入本机 AI 客户端。') }}</p>
+      </div>
+      <div v-else class="flex flex-wrap items-center gap-2">
+        <label for="local-ai-minutes" class="text-xs">{{ $t('授权时长（分钟）') }}</label>
+        <Input id="local-ai-minutes" v-model="localAIMinutes" class="w-20" type="number" min="1" max="480" :disabled="saving" />
+        <Button size="sm" :disabled="saving || !debugInfo?.running" @click="setLocalAI(true)">{{ $t('开启本机 AI 调试') }}</Button>
+        <small v-if="!debugInfo?.running" class="text-slate-500">{{ $t('请先开启调试模式') }}</small>
+      </div>
+      <p v-if="localAIError" class="text-xs text-rose-400" role="alert">{{ localAIError }}</p>
+    </section>
 
     <div class="neo border border-amber-500/30">
       <div class="px-5 py-4 flex items-start gap-3">
@@ -284,12 +367,19 @@ onMounted(() => {
           class="font-mono"
           :rows="3"
           spellcheck="false"
+          autocapitalize="off"
+          :disabled="saving"
+          :invalid="!!allowlistInput.invalidLines.length"
+          :aria-describedby="allowlistInput.invalidLines.length ? 'debug-allowlist-error' : undefined"
           placeholder="/srv/app&#10;/home/deploy/releases"
           :aria-label="$t('远端可写路径白名单')"
           @input="allowlistDirty = true"
         />
+        <p v-if="allowlistInput.invalidLines.length" id="debug-allowlist-error" class="text-xs text-rose-400">
+          {{ t('第 {0} 行路径无效。请输入以 / 开头的文件或目录，不能使用 / 或 ..。', [allowlistInput.invalidLines.join(', ')]) }}
+        </p>
         <div class="flex items-center gap-2">
-          <Button variant="primary" size="sm" :disabled="saving" data-testid="settings-save-allowlist" @click="saveAllowlist">{{ $t('保存白名单') }}</Button>
+          <Button variant="primary" size="sm" :disabled="saving || !!allowlistInput.invalidLines.length" data-testid="settings-save-allowlist" @click="saveAllowlist">{{ $t('保存白名单') }}</Button>
           <span class="text-[11px] text-slate-500">{{ $t('当前生效：') }} {{ (capInfo?.sftpWriteAllowlist ?? []).join('、') || t('（空，禁止任何写入路径）') }}</span>
         </div>
       </div>
@@ -312,8 +402,6 @@ onMounted(() => {
       </div>
       <ToggleSwitch :model-value="!!settings.debug.auditPersistent" :disabled="saving" @update:model-value="(v: boolean) => setDebug({auditPersistent: v})" />
     </div>
-
-    <DebugClientsSection />
 
     <div class="neo">
       <div class="px-5 py-3 border-b border-slate-800/60 flex items-center justify-between">

@@ -58,6 +58,14 @@ func normalizeOptions(options Options) (Options, error) {
 
 type downloadSource struct{ prefix string }
 
+type manifestSignatureFetchError struct{ cause error }
+
+func (e *manifestSignatureFetchError) Error() string {
+	return fmt.Sprintf("%s: %v", i18n.T("无法获取更新清单签名"), e.cause)
+}
+
+func (e *manifestSignatureFetchError) Unwrap() error { return e.cause }
+
 func (s downloadSource) label() string {
 	if s.prefix == "" {
 		return "GitHub"
@@ -96,6 +104,12 @@ func (u *engine) check(ctx context.Context, channel string, options Options) (Ma
 		cancel()
 		if err != nil {
 			logx.Warnf("[updater] 检查更新源失败: source=%s err=%v", source.label(), err)
+			var signatureErr *manifestSignatureFetchError
+			var statusErr *updateHTTPError
+			if source.prefix == "" && errors.As(err, &signatureErr) &&
+				errors.As(signatureErr, &statusErr) && statusErr.code == http.StatusNotFound {
+				return Manifest{}, fmt.Errorf("%s", i18n.T("当前更新渠道的发布缺少清单签名。请等待该渠道发布签名版，或从 GitHub Releases 手动下载安装。"))
+			}
 			failures = append(failures, fmt.Errorf("%s: %w", source.label(), err))
 			continue
 		}
@@ -116,7 +130,7 @@ func (u *engine) checkFrom(ctx context.Context, channel string, source downloadS
 	}
 	signature, err := readBounded(ctx, u.client, source.url(u.releaseURL(channel, updatesign.SignatureName(data))), ed25519.SignatureSize)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("%s: %w", i18n.T("无法获取更新清单签名"), err)
+		return Manifest{}, &manifestSignatureFetchError{cause: err}
 	}
 	return u.verifyManifest(data, signature, channel)
 }

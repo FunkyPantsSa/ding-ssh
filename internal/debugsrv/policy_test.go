@@ -4,11 +4,42 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestTrustedLocalListenerAuthAndTerminalReservations(t *testing.T) {
+	lifetime, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	regular := New(Options{Handler: &fakeHandler{}, Token: "regular"})
+	local := regular.NewTrustedLocalListener(lifetime, "trusted", &fakeGate{})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/mcp", nil)
+	req.Header.Set("Authorization", "Bearer trusted")
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	req.RemoteAddr = "192.0.2.15:12345"
+	if _, err := local.authenticateClient(req); err == nil {
+		t.Fatal("trusted credential was accepted from a non-loopback peer")
+	}
+	req.RemoteAddr = "127.0.0.1:12345"
+	authenticated, err := local.authenticateClient(req)
+	if err != nil || !IsTrustedLocal(authenticated.Context()) {
+		t.Fatal("valid local credential was not recognized")
+	}
+	if !regular.acquireTerminal("shared-session") || local.acquireTerminal("shared-session") {
+		t.Fatal("parallel listeners could consume the same terminal output")
+	}
+	regular.releaseTerminal("shared-session")
+	cancel()
+	if IsTrustedLocal(context.WithoutCancel(authenticated.Context())) {
+		t.Fatal("privilege survived session cancellation")
+	}
+	if _, err := local.authenticateClient(req); err == nil {
+		t.Fatal("expired credential authenticated a new request")
+	}
+}
 
 func policyTestServer(t *testing.T, approver ApprovalFunc) *Server {
 	t.Helper()

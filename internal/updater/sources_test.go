@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"ding-ssh/internal/i18n"
 	"ding-ssh/internal/updatesign"
 	"encoding/hex"
 	"encoding/json"
@@ -206,6 +207,53 @@ func TestProxyFailureFallsBackWithoutTrustingUnsignedManifest(t *testing.T) {
 			t.Cleanup(func() { os.RemoveAll(filepath.Dir(file)) })
 			if proxyRequests.Load() != requestsAfterCheck {
 				t.Fatal("retried a known failed proxy during download")
+			}
+		})
+	}
+}
+
+func TestCheckIdentifiesMissingSignatureOnGitHub(t *testing.T) {
+	notPublished := i18n.T("当前更新渠道的发布缺少清单签名。请等待该渠道发布签名版，或从 GitHub Releases 手动下载安装。")
+	for _, tc := range []struct {
+		name             string
+		missing          string
+		status           int
+		wantNotPublished bool
+	}{
+		{"missing signature", "signature", http.StatusNotFound, true},
+		{"missing manifest", "manifest", http.StatusNotFound, false},
+		{"signature server error", "signature", http.StatusBadGateway, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			var published atomic.Bool
+			u, _ := fixtureEngine(t, f, func(w http.ResponseWriter, r *http.Request) {
+				name := path.Base(r.URL.Path)
+				missing := (tc.missing == "manifest" && name == "update.json") ||
+					(tc.missing == "signature" && name == updatesign.SignatureName(f.manifest))
+				if missing && !published.Load() {
+					w.WriteHeader(tc.status)
+					return
+				}
+				f.serve(w, r)
+			})
+			proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if path.Base(r.URL.Path) == "update.json" {
+					w.Write(f.manifest)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			options := Options{UseProxy: true, ProxyURL: proxy.URL}
+			m, err := u.check(context.Background(), "dev", options)
+			if err == nil || (err.Error() == notPublished) != tc.wantNotPublished || m.Commit != "" {
+				t.Fatalf("unexpected unsigned update result: commit=%q err=%v", m.Commit, err)
+			}
+			published.Store(true)
+			m, err = u.check(context.Background(), "dev", options)
+			if err != nil || m.Source() != "GitHub" || !m.Fallback() {
+				t.Fatalf("did not accept the newly published signature from GitHub: source=%q err=%v", m.Source(), err)
 			}
 		})
 	}

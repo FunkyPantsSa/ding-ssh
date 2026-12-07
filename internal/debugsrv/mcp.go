@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"ding-ssh/internal/i18n"
 	"ding-ssh/internal/logx"
 )
 
@@ -171,7 +172,7 @@ func mcpTools(s *Server) []mcpTool {
 			}
 		}
 		switch list[i].Name {
-		case "confirm.prepare", "confirm.commit", OpJobsCancel, OpSftpCancel:
+		case "confirm.prepare", "confirm.commit", OpJobsCancel, OpSftpCancel, OpClientPermissionRequest:
 			readOnly = false
 		}
 		_, destructive := ToolConfirmAction(list[i].Name)
@@ -219,6 +220,7 @@ func mcpToolEntries() []mcpTool {
 	list = append(list, verifyToolEntries()...)
 	list = append(list, probeToolEntries()...)
 	list = append(list, preflightToolEntries()...)
+	list = append(list, clientPermissionTools()...)
 	list = append(list, discoveryToolEntries()...)
 	return list
 }
@@ -372,6 +374,7 @@ func builtinToolEntries() []mcpTool {
 			}, "appVersion", "debug", "capabilities"),
 			structured: structuredIdentity},
 		{Name: "confirm.prepare", Description: "请求独立的用户审批；本调用等待用户在可信系统窗口批准，批准后才返回一次性 token、operationId 和服务器生成的摘要。" +
+			"可映射为客户端权限的操作还会生成待审草稿，返回 permissionRequestId。规则由用户编辑并批准后签发。" +
 			"MCP 提供的 summary 不能替代用户审批，也不会作为可信摘要。" +
 			"无需单次确认的工具会被拒绝。可确认的 action 见 initialize.instructions。",
 			InputSchema: obj(map[string]any{
@@ -419,6 +422,11 @@ func confirmableActionsDoc() string {
 func (s *Server) withCapabilityNotes(list []mcpTool) []mcpTool {
 	for i := range list {
 		list[i].Description = strings.TrimRight(list[i].Description, "\n") + "\n" + s.capabilityRequirementText(list[i].Name)
+		if s.opts.TrustedLocal != nil {
+			if _, needsApproval := ToolConfirmAction(list[i].Name); needsApproval || list[i].Name == OpAppCommand {
+				list[i].Description = "当前连接已获本机 AI 完全调试授权，可直接调用本工具。\n" + list[i].Description
+			}
+		}
 	}
 	return list
 }
@@ -949,6 +957,12 @@ func (s *Server) mcpDispatch(ctx context.Context, req rpcRequest) rpcResponse {
 		if p.ProtocolVersion == "2024-11-05" || p.ProtocolVersion == "2025-03-26" || p.ProtocolVersion == "2025-06-18" {
 			version = p.ProtocolVersion
 		}
+		approvalInstructions := "持久化变更先 confirm.prepare（建议提供精确 tool/action/args），用户在独立系统窗口批准后才返回一次性 token，再调用原工具或 confirm.commit；MCP 不能修改自身授权。"
+		approvalSummary := "两段式确认：" + confirmableActionsDoc()
+		if IsTrustedLocal(ctx) {
+			approvalInstructions = "当前是用户已批准的本机 AI 完全调试会话。请直接调用工具，无需逐次审批或确认 token。SFTP 白名单与 SSH 主机信任仍然适用。"
+			approvalSummary = ""
+		}
 		logx.Infof("[debugsrv/mcp] 客户端初始化: requested=%q negotiated=%s server=%s", p.ProtocolVersion, version, mcpServerVersion)
 		return ok(map[string]any{
 			"protocolVersion": version,
@@ -960,11 +974,11 @@ func (s *Server) mcpDispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			"serverInfo": map[string]any{"name": mcpServerName, "version": mcpServerVersion},
 			"instructions": "ding-ssh 控制面。先用 app.health 检查环境，app.preflight(tool,args) 一次预检具体操作的权限与约束；tools.search 查找工具和推荐工作流。目录 profile=" + contextToolProfile(ctx) + "，只调整工具发现，不改变授权。使用 X-Ding-SSH-Tool-Profile: operations 可获得精简运维目录；默认 full 保持兼容。新连接默认观察模式，各类终端/远端文件/UI 读取分别受能力控制。" +
 				"独立运维命令优先 exec.start，然后用 jobs.get/wait/output 查询；任务超时或连接丢失不能假定远端命令已停止。交互才用 terminal.run/expect；静默不等于执行完成。" +
-				"持久化变更先 confirm.prepare（建议提供精确 tool/action/args），用户在独立系统窗口批准后才返回一次性 token，再调用原工具或 confirm.commit；MCP 不能修改自身授权。" +
+				approvalInstructions +
 				"credentials.use 允许应用内部使用保存凭据，secrets.read 另行控制明文导出；两者互不隐含。" +
 				"SFTP 写路径必须命中全局及客户端范围，符号链接另校验；条件写入用 expectedHash，修改前先 sftp.patch.preview。任意 shell 可绕过 SFTP 工具路径策略，受限账号隔离请在远端配置。" +
 				"ui.click/type/key/storePatch 与 eval_js 属于完全信任自动化，可能触发持久化宿主操作；不能承诺刷新还原。只读观测 ui.layout/query/styles/tree/console 要 ui.inspect。" +
-				"服务端事件带 seq/gap，丢失时重新读取状态。HTTP GET /v1/tools 与 tools/list 同源。" + s.capabilitySnapshotText() + "两段式确认：" + confirmableActionsDoc(),
+				"服务端事件带 seq/gap，丢失时重新读取状态。HTTP GET /v1/tools 与 tools/list 同源。" + s.capabilitySnapshotText() + approvalSummary,
 		})
 
 	case "ping":
@@ -1134,7 +1148,7 @@ func (s *Server) mcpCallToolAudited(ctx context.Context, name string, args map[s
 		if !isConfirmTool(name) {
 			logx.Warnf("[debugsrv/mcp] 未知工具调用: tool=%s", name)
 			rec := newAuditRecorder(s.opts.Audits, s.opts.Hub, "mcp", name, CapRead, auditSafeArgs(name, args))
-			rec.ClientID = CallerID(ctx)
+			rec.ClientID = auditCallerID(ctx)
 			err := fmt.Errorf("未知工具: %s（可用 tools/list 查看全部工具）", name)
 			return nil, rec.finish(err, false, ""), err
 		}
@@ -1146,7 +1160,7 @@ func (s *Server) mcpCallToolAudited(ctx context.Context, name string, args map[s
 	// M8 再叠一层 sftpAuditSafeArgs：sftp.write 的 content / base64 动辄几百 KB，
 	// 原样进（只有 500 条的）环形缓冲会把内存与 app.recent_calls 一起淹掉。
 	rec := newAuditRecorder(s.opts.Audits, s.opts.Hub, "mcp", name, primary, sftpAuditSafeArgs(name, auditSafeArgs(name, args)))
-	rec.ClientID = CallerID(ctx)
+	rec.ClientID = auditCallerID(ctx)
 	rec.OperationID = "call_" + newSessionID()
 
 	// Identity scopes and argument-dependent capabilities are checked together,
@@ -1171,7 +1185,7 @@ func (s *Server) mcpCallToolAudited(ctx context.Context, name string, args map[s
 
 	// 2) 两段式确认：需要确认的工具必须携带 token（由 confirm.prepare 取得）。
 	//    约定：缺 token 时**不执行**，只提示怎么拿 token。
-	if action, need := ToolConfirmAction(name); need {
+	if action, need := ToolConfirmAction(name); need && !IsTrustedLocal(ctx) {
 		// token 是既有工具的参数名；M7 的应用控制面工具按规格把同一个东西写成 confirm，
 		// 因此这里两个名字都收（token 优先），保证 AI 用任意一个都能通过。
 		token, _ := args["token"].(string)
@@ -1421,6 +1435,23 @@ func (s *Server) mcpCallTool(ctx context.Context, name string, args map[string]a
 	// ---- 本波新增：权限 / 审计 / 确认 ----
 	case "app.permissions":
 		return text(s.permissionsView(ctx)), nil
+	case OpClientPermissionRequest, OpClientPermissionStatus:
+		entry, _ := toolEntryByName(name)
+		if err := validatePreflightSchema(args, entry.InputSchema, "args"); err != nil {
+			return nil, err
+		}
+		if name == OpClientPermissionRequest {
+			request, err := s.submitClientPermissionRequest(ctx, args)
+			if err != nil {
+				return nil, err
+			}
+			return text(map[string]any{"requestId": request.ID, "status": request.Status, "expiresAt": request.ExpiresAt}), nil
+		}
+		status, err := s.clientPermissionStatus(ctx, appctlString(args, "requestId"))
+		if err != nil {
+			return nil, err
+		}
+		return text(status), nil
 	case "app.recent_calls":
 		return text(s.recentCallsView(args)), nil
 	case "app.health":
@@ -1534,7 +1565,7 @@ func (s *Server) toolsHTTP(w http.ResponseWriter, r *http.Request) {
 	out := make([]any, 0, len(tools))
 	structuredCount := 0
 	for _, t := range tools {
-		entry := toolCatalogEntry(t)
+		entry := s.toolCatalogEntry(t)
 		if entry["hasStructuredOutput"] == true {
 			structuredCount++
 		}
@@ -1554,8 +1585,9 @@ func (s *Server) toolsHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // toolCatalogEntry 组装工具目录里的一条记录（/v1/tools 用）。
-func toolCatalogEntry(t mcpTool) map[string]any {
+func (s *Server) toolCatalogEntry(t mcpTool) map[string]any {
 	action, needToken := ToolConfirmAction(t.Name)
+	needToken = needToken && s.opts.TrustedLocal == nil
 	hasStructured := t.OutputSchema != nil && t.structured != nil
 	entry := map[string]any{
 		"name":                t.Name,
@@ -1610,7 +1642,7 @@ func (s *Server) permissionsView(ctx context.Context) map[string]any {
 		}
 	}
 	logx.Debugf("[debugsrv/mcp] 返回权限快照: caps=%d enabled=%d", len(caps), enabled)
-	return map[string]any{
+	view := map[string]any{
 		"caps":                  caps,
 		"effectiveCapabilities": caps,
 		"globalCapabilities":    global,
@@ -1623,8 +1655,23 @@ func (s *Server) permissionsView(ctx context.Context) map[string]any {
 		// 用途：AI / 脚本判断「目录是否完整」，以及 M9 起 GET /v1/tools 的条数对照。
 		"toolCount": len(mcpTools(s)),
 		"note": "caps / effectiveCapabilities 是全局开关与当前身份授权的交集；globalCapabilities 仅表示全局开关。拥有能力仍须满足服务器/会话、路径范围和有效期。基础 read 不包含终端、远端文件、界面内容或明文凭据读取。" +
-			"权限只能由用户在应用内修改；MCP 无权扩展自身授权。需确认的操作由独立用户审批产生一次性 token。完整工具目录见 HTTP GET /v1/tools。",
+			"可用 app.permissions.request 提交客户端授权申请，用户在应用内编辑并批准规则后，用 app.permissions.requestStatus 领取客户端 token。需确认的操作仍由独立用户审批产生一次性 token。完整工具目录见 HTTP GET /v1/tools。",
 	}
+	if restricted {
+		view["clientScope"] = map[string]any{
+			"serverIds": p.ServerIDs, "sessionIds": p.SessionIDs, "serverSessions": p.ServerSessions, "allTargets": p.AllTargets,
+			"readPaths": p.ReadPaths, "writePaths": p.WritePaths, "expiresAt": p.ExpiresAt,
+		}
+	}
+	if IsTrustedLocal(ctx) {
+		view["approvalMode"] = "trusted_local"
+		if expires, ok := s.opts.TrustedLocal.Deadline(); ok {
+			view["approvalExpiresAt"] = expires.UnixMilli()
+		}
+		view["confirmActions"] = []string{}
+		view["note"] = "本机 AI 完全调试会话。可直接调用工具，无需逐次审批。仍须遵守 SFTP 写入白名单和 SSH 主机信任。"
+	}
+	return view
 }
 
 // recentCallsView 组装 app.recent_calls 的返回（审计记录）。
@@ -1689,8 +1736,8 @@ func (s *Server) confirmPrepareContext(ctx context.Context, args map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	pending, _ := s.opts.Confirms.Peek(token)
-	return text(map[string]any{
+	pending, active := s.opts.Confirms.Peek(token)
+	result := map[string]any{
 		"token":       token,
 		"operationId": operationID,
 		"status":      "approved",
@@ -1701,7 +1748,24 @@ func (s *Server) confirmPrepareContext(ctx context.Context, args map[string]any)
 		"summary":     pending.Summary,
 		"hint": "用户已通过独立审批通道批准；使用 confirm.commit {token} 执行，" +
 			"或把 token 作为 token 参数传给对应写工具。token 一次性、绑定 action+args，默认 120 秒过期。",
-	}), nil
+	}
+	if IsTrustedLocal(ctx) {
+		result["hint"] = "本机 AI 完全调试会话可直接调用工具；此一次性 token 仍可用于 confirm.commit。"
+		return text(result), nil
+	}
+	if active {
+		if draft, ok := s.operationPermissionDraft(action, tool, pending.Args); ok {
+			req, err := s.enqueueClientPermissionRequest(ctx, draft, i18n.T("由已批准的操作生成。签发前可修改范围和有效期。"), draft.Name)
+			if err != nil {
+				logx.Warnf("[debugsrv/confirm] 无法生成操作授权草稿: operationId=%s err=%v", operationID, err)
+				result["permissionDraftStatus"] = "unavailable"
+			} else {
+				result["permissionRequestId"] = req.ID
+				result["permissionDraftStatus"] = req.Status
+			}
+		}
+	}
+	return text(result), nil
 }
 
 // confirmCommit 实现 confirm.commit：校验并消费 token，然后由宿主（Executor）执行动作。

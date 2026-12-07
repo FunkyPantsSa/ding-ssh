@@ -37,6 +37,7 @@ type Notifier func(eventName string, payload interface{})
 
 // activeTransfer 一条进行中的 SFTP 传输，cancel 用于通知传输协程停止。
 type transferContextKey struct{}
+type sftpScopeKey struct{}
 
 type activeTransfer struct {
 	id        string
@@ -83,6 +84,21 @@ func NewManager(notify Notifier) *Manager {
 		cache:           NewSFTPCacheManager(),
 		rawSubs:         make(map[string]map[uint64]func([]byte)),
 	}
+}
+
+// DescribeSession returns the existing connection's identity without secrets.
+func (m *Manager) DescribeSession(id string) (models.SessionInfo, models.ServerNode, error) {
+	s, err := m.get(id)
+	if err != nil {
+		return models.SessionInfo{}, models.ServerNode{}, err
+	}
+	info := s.Info()
+	s.mu.Lock()
+	node := s.server
+	s.mu.Unlock()
+	node.Password = ""
+	node.KeyContent = ""
+	return info, node, nil
 }
 
 // SubscribeRawOutput 注册指定会话的原始二进制输出监听器（返回注销函数）。
@@ -678,7 +694,7 @@ func (m *Manager) SftpDownload(sessionID, remotePath, localPath string) error {
 //
 // 整个文件夹作为**一条**传输记录（name=本地文件夹名）：进度按全部文件的累计字节上报，
 // 取消即取消整个文件夹（与 SftpUpload / SftpDownload 共用取消表与限速器）。
-func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string) error {
+func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots ...string) error {
 	start := time.Now()
 	logx.Debugf("[sshx] 开始上传文件夹: session=%s local=%s remote=%s", sessionID, localDir, remoteDir)
 	s, err := m.get(sessionID)
@@ -705,6 +721,11 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string) error 
 
 	name := filepath.Base(localDir)
 	root := joinRemote(remoteDir, name)
+	if len(roots) > 0 {
+		if err := ValidateRemoteWritePath(client, roots, root, false); err != nil {
+			return err
+		}
+	}
 	// 远端目标目录整体创建（已存在时 MkdirAll 不报错）。
 	if err := client.MkdirAll(root); err != nil {
 		return fmt.Errorf(i18n.T("创建远端目录失败: %w"), err)
@@ -714,6 +735,7 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string) error 
 	tr := m.registerTransfer(sessionID, "upload", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)
+	ctx = context.WithValue(ctx, sftpScopeKey{}, roots)
 
 	var transferred atomic.Int64
 	stop := make(chan struct{})
@@ -786,7 +808,7 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string) error 
 //
 // 整个文件夹作为**一条**传输记录（name=远端文件夹名）：进度按全部文件的累计字节上报，
 // 取消即取消整个文件夹（与 SftpUpload / SftpDownload 共用取消表与限速器）。
-func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string) error {
+func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, roots ...string) error {
 	start := time.Now()
 	logx.Debugf("[sshx] 开始下载文件夹: session=%s remote=%s local=%s", sessionID, remoteDir, localDir)
 	s, err := m.get(sessionID)
@@ -798,6 +820,11 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string) erro
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
 	}
 	remoteDir = strings.TrimRight(remoteDir, "/")
+	if len(roots) > 0 {
+		if err := ValidateRemoteReadPath(client, roots, remoteDir); err != nil {
+			return err
+		}
+	}
 	fi, err := client.Stat(remoteDir)
 	if err != nil {
 		return fmt.Errorf(i18n.T("读取远端文件夹失败: %w"), err)
@@ -826,7 +853,7 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string) erro
 	}
 	defer localRoot.Close()
 	// 第一遍统计总字节数，让进度条一开始就有确定的总数。
-	total, err := remoteDirBytes(client, remoteDir)
+	total, err := remoteDirBytes(client, remoteDir, roots...)
 	if err != nil {
 		return fmt.Errorf(i18n.T("统计远端文件夹字节数失败: %w"), err)
 	}
@@ -835,6 +862,7 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string) erro
 	tr := m.registerTransfer(sessionID, "download", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)
+	ctx = context.WithValue(ctx, sftpScopeKey{}, roots)
 
 	var transferred atomic.Int64
 	stop := make(chan struct{})
@@ -901,14 +929,14 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string) erro
 
 // remoteDirBytes 统计远端目录树内全部常规文件的总字节数（用于文件夹下载的进度总数）。
 // 符号链接不跟随、不计入（与下载时的跳过规则一致）。
-func remoteDirBytes(client *sftp.Client, root string) (int64, error) {
+func remoteDirBytes(client *sftp.Client, root string, roots ...string) (int64, error) {
 	var total int64
 	err := walkRemote(client, root, func(_ string, fi os.FileInfo) error {
 		if fi.Mode().IsRegular() {
 			total += fi.Size()
 		}
 		return nil
-	})
+	}, roots...)
 	if err != nil {
 		return total, err
 	}
@@ -917,7 +945,12 @@ func remoteDirBytes(client *sftp.Client, root string) (int64, error) {
 
 // walkRemote 深度优先遍历远端目录树（目录本身与其子项都访问，目录先于子项），
 // 对每个条目调用 fn(path, fi)。符号链接一律跳过，避免跟随链接造成循环或意外访问。
-func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.FileInfo) error) error {
+func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.FileInfo) error, roots ...string) error {
+	if len(roots) > 0 {
+		if err := ValidateRemoteReadPath(client, roots, root); err != nil {
+			return err
+		}
+	}
 	fi, err := client.Stat(root)
 	if err != nil {
 		return err
@@ -938,10 +971,15 @@ func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.Fil
 		}
 		child := joinRemote(root, c.Name())
 		if c.IsDir() {
-			if err := walkRemote(client, child, fn); err != nil {
+			if err := walkRemote(client, child, fn, roots...); err != nil {
 				return err
 			}
 			continue
+		}
+		if len(roots) > 0 {
+			if err := ValidateRemoteReadPath(client, roots, child); err != nil {
+				return err
+			}
 		}
 		if err := fn(child, c); err != nil {
 			return err
@@ -969,6 +1007,7 @@ func (m *Manager) downloadFolderTree(ctx context.Context, client *sftp.Client, r
 
 func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Client, remoteRoot string, localRoot *os.Root, transferred *atomic.Int64) error {
 	files := rootedLocalFiles(localRoot)
+	roots, _ := ctx.Value(sftpScopeKey{}).([]string)
 	return walkRemote(client, remoteRoot, func(path string, fi os.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return ErrTransferCancelled
@@ -1023,7 +1062,7 @@ func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Cli
 			return fmt.Errorf(i18n.T("发布本地文件失败: %w"), err)
 		}
 		return nil
-	})
+	}, roots...)
 }
 
 // dirBytes 统计本地文件夹内全部常规文件的总字节数（用于文件夹上传的进度总数）。
@@ -1053,6 +1092,7 @@ func dirBytes(root string) (int64, error) {
 //
 // 符号链接 / 设备等非常规条目一律跳过，避免链接循环或意外传输。
 func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, localRoot, remoteRoot string, transferred *atomic.Int64) error {
+	roots, _ := ctx.Value(sftpScopeKey{}).([]string)
 	return filepath.WalkDir(localRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -1069,6 +1109,11 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 				return nil // 远端根目录已由 SftpUploadFolder 创建
 			}
 			dir := joinRemote(remoteRoot, rel)
+			if len(roots) > 0 {
+				if err := ValidateRemoteWritePath(client, roots, dir, false); err != nil {
+					return err
+				}
+			}
 			logx.Debugf("[sshx] 上传文件夹: 创建远端目录 remote=%s", dir)
 			return client.MkdirAll(dir)
 		}
@@ -1076,6 +1121,11 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 			return nil
 		}
 		remotePath := joinRemote(remoteRoot, rel)
+		if len(roots) > 0 {
+			if err := ValidateRemoteWritePath(client, roots, remotePath, false); err != nil {
+				return err
+			}
+		}
 		if info, ierr := d.Info(); ierr == nil {
 			logx.Debugf("[sshx] 上传文件夹: 上传文件 local=%s remote=%s size=%d", p, remotePath, info.Size())
 		} else {
@@ -1110,6 +1160,12 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 		if closeDstErr != nil {
 			_ = client.Remove(tempPath)
 			return fmt.Errorf(i18n.T("关闭远程文件失败: %w"), closeDstErr)
+		}
+		if len(roots) > 0 {
+			if err := ValidateRemoteWritePath(client, roots, remotePath, false); err != nil {
+				_ = client.Remove(tempPath)
+				return err
+			}
 		}
 		if err := replaceRemoteFile(client, tempPath, remotePath); err != nil {
 			_ = client.Remove(tempPath)

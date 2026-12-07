@@ -265,3 +265,37 @@ it('uploads browser file drops on HTTP origins without crypto.randomUUID', async
     vi.unstubAllGlobals()
   }
 })
+
+
+it('loads /tmp immediately, confines navigation and never sends cd from a detached SFTP view', async () => {
+  const pinia=createPinia(); setActivePinia(pinia)
+  useSettingsStore().sftpToTerminalSync = true
+  vi.mocked(sshService.sftpList).mockResolvedValue([{name:'logs',path:'/tmp/logs',isDir:true,size:0,modTime:0}])
+  const wrapper=mount(SftpPanel,{props:{tab:{...tab,sftpPath:'',sftpRoot:'/tmp'}},global:{plugins:[pinia]}})
+  await flushPromises()
+  expect(sshService.sftpList).toHaveBeenCalledWith('sess-1','/tmp')
+  expect(wrapper.get('[aria-label="返回上级目录"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[data-testid="sftp-breadcrumbs"]').text()).toBe('/tmp')
+  await wrapper.get('[data-path="/tmp/logs"]').trigger('dblclick'); await flushPromises()
+  expect(sshService.syncSftpToTerminal).not.toHaveBeenCalled()
+  await wrapper.get('[data-testid="sftp-breadcrumbs"]').trigger('click')
+  await wrapper.get('input[aria-label="远程路径"]').setValue('/tmp/../../etc')
+  await wrapper.get('input[aria-label="远程路径"]').trigger('keyup', {key:'Enter'})
+  await flushPromises()
+  expect(wrapper.text()).toContain('仅允许操作 /tmp')
+  expect(sshService.sftpList).not.toHaveBeenCalledWith('sess-1','/etc')
+  wrapper.unmount()
+})
+
+it('shows loading rather than an empty directory until the first response arrives', async () => {
+  const pinia=createPinia(); setActivePinia(pinia)
+  let resolve!: (entries: []) => void
+  vi.mocked(sshService.sftpList).mockImplementationOnce(() => new Promise(done => {resolve=done}))
+  const wrapper=mount(SftpPanel,{props:{tab:{...tab,sftpPath:'/tmp',sftpRoot:'/tmp'}},global:{plugins:[pinia]}})
+  await flushPromises()
+  expect(wrapper.text()).toContain('加载中')
+  expect(wrapper.text()).not.toContain('空目录')
+  resolve([]); await flushPromises()
+  expect(wrapper.text()).toContain('空目录')
+  wrapper.unmount()
+})

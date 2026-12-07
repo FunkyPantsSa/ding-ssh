@@ -192,12 +192,15 @@ type DebugSettings struct {
 	// 能力位 = 「允不允许这类操作」；破坏性 / 不可逆操作另外还要两段式确认
 	// （先经独立用户审批再取得执行凭据）；终端命令按持续执行授权放行，
 	// 任意 DOM/JS 还需完全信任权限，不能据此推断无持久化副作用。
-	CapTerminalInput bool `json:"capTerminalInput"` // terminal.input（向终端写入，默认关；不需要 token）
-	CapUIWrite       bool `json:"capUiWrite"`       // ui.write（改 CSS / 令牌 / store / 合成事件，默认关；不需要 token）
-	CapConfigWrite   bool `json:"capConfigWrite"`   // config.write（服务器 / 隧道 / 设置写入，默认关；设置类改动需 token）
-	CapSecretWrite   bool `json:"capSecretWrite"`   // secrets.write（凭据写入，默认关；与明文导出权限独立，需 token）
-	CapRemoteFSWrite bool `json:"capRemoteFsWrite"` // fs.remote.write（SFTP 写 / 删，默认关；需 token）
-	CapLifecycle     bool `json:"capLifecycle"`     // lifecycle（reload / 退出 / 重启 / 清日志，默认关；需 token）
+	CapTerminalInput     bool `json:"capTerminalInput"` // terminal.input（向终端写入，默认关；不需要 token）
+	CapRemoteExec        bool `json:"capRemoteExec"`
+	CapRemoteDiagnostics bool `json:"capRemoteDiagnostics"`
+	CapServiceRestart    bool `json:"capServiceRestart"`
+	CapUIWrite           bool `json:"capUiWrite"`       // ui.write（改 CSS / 令牌 / store / 合成事件，默认关；不需要 token）
+	CapConfigWrite       bool `json:"capConfigWrite"`   // config.write（服务器 / 隧道 / 设置写入，默认关；设置类改动需 token）
+	CapSecretWrite       bool `json:"capSecretWrite"`   // secrets.write（凭据写入，默认关；与明文导出权限独立，需 token）
+	CapRemoteFSWrite     bool `json:"capRemoteFsWrite"` // fs.remote.write（SFTP 写 / 删，默认关；需 token）
+	CapLifecycle         bool `json:"capLifecycle"`     // lifecycle（reload / 退出 / 重启 / 清日志，默认关；需 token）
 
 	// CapSudoCredential sudo.credential（用应用里保存的密码在当前会话的服务器上执行 sudo -i，默认关；需 token）。
 	//

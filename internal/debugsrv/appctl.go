@@ -86,6 +86,9 @@ func appctlText(v any) ([]any, error) {
 //
 // 只用于审计副本，不影响真正传给执行器的参数。
 func auditSafeArgs(tool string, args map[string]any) map[string]any {
+	if tool == OpClientPermissionRequest {
+		return nil // Free-form application descriptions can contain private data.
+	}
 	if len(args) == 0 {
 		return args
 	}
@@ -1598,7 +1601,7 @@ func (s *Server) appctlAppCommand(ctx context.Context, h Handler, args map[strin
 			return nil, err
 		}
 	}
-	if rule.confirm {
+	if rule.confirm && !IsTrustedLocal(ctx) {
 		token := appctlTokenArg(args)
 		if token == "" {
 			logx.Warnf("[debugsrv/appctl] 命令缺少确认 token: id=%s action=%s", id, appctlCommandConfirmAction)

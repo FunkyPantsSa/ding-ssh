@@ -115,6 +115,15 @@ func (m *Manager) Has(sessionID string) bool {
 	return ok
 }
 
+// SessionInfo observes a live local terminal without starting a replacement.
+func (m *Manager) SessionInfo(id string) (models.SessionInfo, bool) {
+	s, err := m.get(id)
+	if err != nil {
+		return models.SessionInfo{}, false
+	}
+	return s.Info(), true
+}
+
 // SessionName reports the shell actually started for this session.
 func (m *Manager) SessionName(sessionID string) string {
 	s, err := m.get(sessionID)

@@ -4,7 +4,8 @@ import {nextTick, reactive} from 'vue'
 import type {SessionTab} from '../types'
 
 const sessions = reactive({
-  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false,
+  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false, paneViewport: {width: 1200, height: 800},
+  planSplit: vi.fn(() => ({})),
   leafByTabId: vi.fn(), detachTabFromSplit: vi.fn(), moveTabToEnd: vi.fn(), reorientSplit: vi.fn(), equalizeSplit: vi.fn(), togglePaneFocus: vi.fn(),
   tabs: [] as SessionTab[], activeId: 'one', panes: null as unknown, splitShown: false,
   collectLeaves: vi.fn(() => [{paneActiveId: 'one'}, {paneActiveId: 'two'}]),
@@ -13,9 +14,12 @@ const sessions = reactive({
 const ui = {view: 'workspace', showWorkspace: vi.fn(), openTerminalSidebar: vi.fn()}
 vi.mock('../stores/sessions', () => ({useSessionsStore: () => sessions}))
 vi.mock('../stores/ui', () => ({useUIStore: () => ui}))
-vi.mock('../services/backend', () => ({OpenTerminalWindow: vi.fn(), OpenSFTPWindow: vi.fn()}))
+const {showError} = vi.hoisted(() => ({showError: vi.fn()}))
+vi.mock('../composables/useToast', () => ({useToast: () => ({error: showError})}))
+vi.mock('../services/backend', () => ({OpenTerminalWindow: vi.fn().mockResolvedValue(undefined), OpenSFTPWindow: vi.fn().mockResolvedValue(undefined)}))
 vi.mock('../utils/clipboard', () => ({copyText: vi.fn().mockResolvedValue(undefined)}))
 import {copyText} from '../utils/clipboard'
+import {OpenSFTPWindow, OpenTerminalWindow} from '../services/backend'
 import TabBar from './TabBar.vue'
 
 beforeEach(() => {
@@ -23,6 +27,7 @@ beforeEach(() => {
   sessions.draggingTabId = ''
   sessions.draggingSplitGroup = false
   sessions.paneZoomed = false
+  sessions.paneViewport = {width: 1200, height: 800}
   sessions.leafByTabId.mockReturnValue(null)
   sessions.activeId = 'one'
   sessions.tabs = [
@@ -136,7 +141,7 @@ describe('session tab context-menu selection', () => {
     wrapper.unmount()
   })
 
-  it.each([false, true])('opens the split-group menu and copies the focused pane, side=%s', async side => {
+  it.each([false, true])('requires choosing a group member instead of silently copying the focused pane, side=%s', async side => {
     sessions.panes = {}
     sessions.activeId = 'two'
     const wrapper = mount(TabBar, {props: {side}, attachTo: document.body, global: {stubs: {Icon: true}}})
@@ -152,11 +157,16 @@ describe('session tab context-menu selection', () => {
     expect(selection.toString()).toBe('')
     const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
     expect(menu.text()).toContain('复制终端')
-    expect(menu.text()).toContain('复制IP')
-    expect(menu.text()).toContain('显示分屏')
-    await menu.findAll('button').find(button => button.text() === '复制IP')!.trigger('click')
+    expect(menu.text()).toContain('复制 IP')
+    expect(menu.text()).toContain('左右排列')
+    await menu.findAll('button').find(button => button.text() === '复制 IP')!.trigger('click')
     await flushPromises()
-    expect(copyText).toHaveBeenCalledWith('two')
+    expect(copyText).not.toHaveBeenCalled()
+    const submenu = new DOMWrapper(document.querySelector<HTMLElement>('.split-submenu')!)
+    expect(menu.element.contains(submenu.element)).toBe(false)
+    await submenu.findAll('button')[0]!.trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith('one')
     wrapper.unmount()
   })
 
@@ -266,7 +276,7 @@ it.each([false, true])('offers cancel split in the group keyboard menu, side=%s'
   await wrapper.get('.tab-main').trigger('keydown', {key: 'F10', shiftKey: true})
   const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
   expect(menu.text()).toContain('关闭分屏组')
-  await menu.findAll('button').find(button => button.text() === '取消分屏')!.trigger('click')
+  await menu.findAll('button').find(button => button.text() === '取消分屏（保留终端）')!.trigger('click')
   expect(sessions.cancelSplit).toHaveBeenCalledOnce()
   expect(sessions.closeSplitGroup).not.toHaveBeenCalled()
   wrapper.unmount()
@@ -288,12 +298,82 @@ it.each([false, true])('detaches a pane-header drag in the empty tab bar without
 it('keeps whole-group rearrangement as explicit menu actions', async () => {
   sessions.panes = {}
   const wrapper = mount(TabBar, {props: {side: true}, global: {stubs: {Icon: true}}})
-  for (const [label, action] of [['整个分屏组横排', 'row'], ['整个分屏组竖排', 'column'], ['均分面板', 'equal']] as const) {
+  for (const [label, action] of [['左右排列', 'row'], ['上下排列', 'column'], ['均分面板', 'equal']] as const) {
     await wrapper.get('.tab-main').trigger('contextmenu')
     const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
     await menu.findAll('button').find(button => button.text() === label)!.trigger('click')
     if (action === 'equal') expect(sessions.equalizeSplit).toHaveBeenCalledOnce()
     else expect(sessions.reorientSplit).toHaveBeenCalledWith(action)
   }
+  wrapper.unmount()
+})
+
+
+it('disables a layout that cannot fit and explains the required dimensions', async () => {
+  sessions.panes = {}
+  sessions.paneViewport = {width: 500, height: 400}
+  const wrapper = mount(TabBar, {props: {side: true}, global: {stubs: {Icon: true}}})
+  await wrapper.get('.tab-main').trigger('contextmenu')
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  const row = menu.findAll('button').find(button => button.text().includes('左右排列'))!
+  expect(row.attributes('disabled')).toBeDefined()
+  expect(row.attributes('title')).toContain('565')
+  expect(menu.findAll('button').find(button => button.text() === '上下排列')!.attributes('disabled')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('returns from settings to the split workspace when rearranging', async () => {
+  sessions.panes = {}
+  ui.view = 'settings'
+  const wrapper = mount(TabBar, {props: {side: true}, global: {stubs: {Icon: true}}})
+  await wrapper.get('.tab-main').trigger('contextmenu')
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  await menu.findAll('button').find(button => button.text() === '上下排列')!.trigger('click')
+  expect(ui.showWorkspace).toHaveBeenCalledOnce()
+  expect(sessions.showSplit).toHaveBeenCalledOnce()
+  wrapper.unmount()
+})
+
+it.each([false, true])('disables detached windows for a disconnected tab, side=%s', async side => {
+  sessions.tabs[0]!.sessionId = 'existing'
+  sessions.tabs[0]!.status = 'disconnected'
+  const wrapper = mount(TabBar, {props: {side}, global: {stubs: {Icon: true}}})
+  await wrapper.get('[data-tab-id="one"]').trigger('contextmenu')
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  for (const label of ['独立窗口终端', '独立窗口 SFTP']) {
+    expect(menu.findAll('button').find(button => button.text() === label)!.attributes('disabled')).toBeDefined()
+  }
+  expect(OpenTerminalWindow).not.toHaveBeenCalled()
+  expect(OpenSFTPWindow).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('reports a detached-window failure instead of leaving an unhandled rejection', async () => {
+  sessions.tabs[0]!.sessionId = 'existing'
+  vi.mocked(OpenTerminalWindow).mockRejectedValueOnce(new Error('window unavailable'))
+  const wrapper = mount(TabBar, {global: {stubs: {Icon: true}}})
+  await wrapper.get('[data-tab-id="one"]').trigger('contextmenu')
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  await menu.findAll('button').find(button => button.text() === '独立窗口终端')!.trigger('click')
+  await flushPromises()
+  expect(OpenTerminalWindow).toHaveBeenCalledExactlyOnceWith('existing', '第一台')
+  expect(showError).toHaveBeenCalledWith('Error: window unavailable')
+  expect(document.querySelector('[data-ui="context-menu"]')).toBeNull()
+  wrapper.unmount()
+})
+
+it('opens the selected split member using its existing session', async () => {
+  sessions.panes = {}
+  sessions.tabs[0]!.sessionId = 'first-session'
+  sessions.tabs[1]!.sessionId = 'second-session'
+  const wrapper = mount(TabBar, {global: {stubs: {Icon: true}}})
+  await wrapper.get('.tab-main').trigger('contextmenu')
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+  await menu.findAll('button').find(button => button.text() === '独立窗口 SFTP')!.trigger('click')
+  const submenu = new DOMWrapper(document.querySelector<HTMLElement>('.split-submenu')!)
+  await submenu.findAll('button')[1]!.trigger('click')
+  await flushPromises()
+  expect(OpenSFTPWindow).toHaveBeenCalledExactlyOnceWith('second-session', '第二台 - SFTP')
+  expect(sessions.activateTab).not.toHaveBeenCalled()
   wrapper.unmount()
 })

@@ -5,6 +5,118 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+export class ClientPermissionDraft {
+    "name": string;
+    "capabilities": string[];
+    "serverIds": string[];
+    "sessionIds": string[];
+    "serverSessions"?: boolean;
+    "readPaths": string[];
+    "writePaths": string[];
+    "durationMinutes": number;
+
+    /** Creates a new ClientPermissionDraft instance. */
+    constructor($$source: Partial<ClientPermissionDraft> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("capabilities" in $$source)) {
+            this["capabilities"] = [];
+        }
+        if (!("serverIds" in $$source)) {
+            this["serverIds"] = [];
+        }
+        if (!("sessionIds" in $$source)) {
+            this["sessionIds"] = [];
+        }
+        if (!("readPaths" in $$source)) {
+            this["readPaths"] = [];
+        }
+        if (!("writePaths" in $$source)) {
+            this["writePaths"] = [];
+        }
+        if (!("durationMinutes" in $$source)) {
+            this["durationMinutes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ClientPermissionDraft instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ClientPermissionDraft {
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
+        const $$createField3_0 = $$createType0;
+        const $$createField5_0 = $$createType0;
+        const $$createField6_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("capabilities" in $$parsedSource) {
+            $$parsedSource["capabilities"] = $$createField1_0($$parsedSource["capabilities"]);
+        }
+        if ("serverIds" in $$parsedSource) {
+            $$parsedSource["serverIds"] = $$createField2_0($$parsedSource["serverIds"]);
+        }
+        if ("sessionIds" in $$parsedSource) {
+            $$parsedSource["sessionIds"] = $$createField3_0($$parsedSource["sessionIds"]);
+        }
+        if ("readPaths" in $$parsedSource) {
+            $$parsedSource["readPaths"] = $$createField5_0($$parsedSource["readPaths"]);
+        }
+        if ("writePaths" in $$parsedSource) {
+            $$parsedSource["writePaths"] = $$createField6_0($$parsedSource["writePaths"]);
+        }
+        return new ClientPermissionDraft($$parsedSource as Partial<ClientPermissionDraft>);
+    }
+}
+
+export class ClientPermissionRequest {
+    "requestId": string;
+    "requesterId": string;
+    "reason": string;
+    "sourceTool"?: string;
+    "draft": ClientPermissionDraft;
+    "status": string;
+    "expiresAt": number;
+
+    /** Creates a new ClientPermissionRequest instance. */
+    constructor($$source: Partial<ClientPermissionRequest> = {}) {
+        if (!("requestId" in $$source)) {
+            this["requestId"] = "";
+        }
+        if (!("requesterId" in $$source)) {
+            this["requesterId"] = "";
+        }
+        if (!("reason" in $$source)) {
+            this["reason"] = "";
+        }
+        if (!("draft" in $$source)) {
+            this["draft"] = (new ClientPermissionDraft());
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("expiresAt" in $$source)) {
+            this["expiresAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ClientPermissionRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ClientPermissionRequest {
+        const $$createField4_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("draft" in $$parsedSource) {
+            $$parsedSource["draft"] = $$createField4_0($$parsedSource["draft"]);
+        }
+        return new ClientPermissionRequest($$parsedSource as Partial<ClientPermissionRequest>);
+    }
+}
+
 /**
  * ClientPolicy is immutable once issued. An empty target list means no access
  * to that kind of target, unless AllTargets was explicitly authorized.
@@ -18,6 +130,7 @@ export class ClientPolicy {
     "readPaths": string[];
     "writePaths": string[];
     "allTargets": boolean;
+    "serverSessions"?: boolean;
     "expiresAt": number;
 
     /** Creates a new ClientPolicy instance. */
@@ -84,3 +197,4 @@ export class ClientPolicy {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = ClientPermissionDraft.createFrom;

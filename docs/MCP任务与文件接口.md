@@ -8,7 +8,36 @@
 - 任务属于鉴权客户端身份，不属于 HTTP 传输会话。同一客户端重连后可以继续读取自己的任务；其他客户端即使获准使用同一个 SSH 会话，也不能读取、取消或接收该任务的状态事件。
 - 能力开关、客户端目标范围和远端路径范围共同生效。客户端撤销会取消其活动任务并删除尚未执行的计划。客户端权限不会因为调用 MCP 而扩大。
 - `terminal.input` 允许在相应目标上执行任意 SSH 命令，是高权限能力。SFTP 路径白名单只约束文件接口，不构成 shell 沙箱。受限客户端禁止本机执行、任意 JS 和明文凭据导出。
-- 文件写入和服务重启经独立可信界面批准，确认 token 一次性绑定客户端、精确工具、动作和参数。MCP 不能批准自己或修改自身授权配置。
+- 普通连接的文件写入和服务重启经独立可信界面批准，确认 token 一次性绑定客户端、精确工具、动作和参数。MCP 不能修改自身授权配置。
+
+### 本机 AI 完全调试
+
+打开「设置 → 调试模式 → 本机 AI 完全调试」，选择时长并在系统窗口确认。默认 60 分钟，可设置 1 到 480 分钟。将面板提供的地址和 Bearer 凭据填入本机 AI 客户端。直接使用 Streamable HTTP 时填写完整的 `/mcp` 地址。使用 `ding-ssh-mcp` 的 stdio bridge 时，将该地址和凭据分别传给 `DING_SSH_DEBUG_URL` 和 `DING_SSH_DEBUG_TOKEN`。
+
+该连接可直接调用 MCP 工具，`app.permissions` 返回 `approvalMode: "trusted_local"`。它开放本机及远端执行、敏感信息、配置和界面操作等能力，并沿用 SFTP 写入白名单、SSH 主机信任与操作系统权限。点击「结束调试授权」、会话到期或应用重启后，该地址和凭据失效。普通调试连接和客户端授权继续按各自规则运行。
+
+### 客户端权限申请
+
+已连接的应用可用当前 Bearer token 提交 `app.permissions.request`。Ding-SSH 会通知用户，并在「设置 → 调试模式 → 权限申请」显示规则草稿。用户可调整客户端名称、能力、服务器或会话、读写路径和有效期。系统弹窗批准后，Ding-SSH 按最终规则签发客户端 token。
+
+```text
+app.permissions.request {"name":"发布助手","reason":"上传本次发布产物","capabilities":["fs.remote.write"],"sessionIds":["ssh-1"],"writePaths":["/srv/releases"],"durationMinutes":30}
+app.permissions.requestStatus {"requestId":"request_…"}
+```
+
+申请返回 `requestId/status/expiresAt`，待审批时限为 30 分钟。重复提交相同的待审批申请会返回同一 ID。只能用原申请身份查询，状态为 `pending`、`approved`、`denied` 或 `expired`。批准后查询返回 `client` 最终规则及 `token`。在结果保留的 30 分钟内，首次用新 token 鉴权前可重试领取。后续操作使用新 token，并继续遵守全局能力开关、写入白名单和 `confirm.prepare` 单次审批。
+
+`confirm.prepare` 经用户批准后也会为可映射的操作生成客户端授权草稿，例如上传、服务重启和已授权服务器的配置操作。草稿使用实际工具、服务器或会话及相关文件路径，审批人可以在「设置 → 调试模式 → 客户端授权 → 待审批」编辑。结果中的 `permissionRequestId` 可用于 `app.permissions.requestStatus`，`permissionDraftStatus` 表示草稿状态。申请队列暂不可用时返回 `unavailable`，本次操作的确认凭据仍可按原流程使用。草稿另行批准后签发客户端凭据。
+
+规则可用 `serverSessions:true` 将授权应用到 `serverIds` 对应服务器当前及后续建立的 SSH 会话。默认按显式填写的 `sessionIds` 授权。使用已获批的 token 调用 `app.permissions`，可在 `clientScope` 查看目标、读写路径及到期时间。
+
+| 独立部署权限 | 覆盖的工具 |
+| --- | --- |
+| `exec.remote` | `exec.start` 的远端模式，以及 `exec.plan`、`exec.batch` |
+| `host.diagnostics` | `hosts.metrics`、`processes.list`、`services.status`、`services.logs` |
+| `service.restart` | `services.restart`，按会话和服务名称单次审批 |
+
+三项权限分别受全局开关和客户端规则控制。已授予终端权限的旧规则继续适用原有的能力组合。部署和排障预设可在客户端规则编辑窗口中使用。
 
 ## 工具发现、流程与配置
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,6 +54,52 @@ func TestNativeApprovalsFollowUILanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestClientPermissionReviewRequiresNativeApprovalOfEditedRule(t *testing.T) {
+	a := newReloadTestApp(t)
+	server := snapshotDebug(a.debug)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.permissions.request","arguments":{"name":"Original client","reason":"Read remote files","capabilities":["fs.remote.read"],"sessionIds":["s1"],"readPaths":["/srv"]}}}`
+	req, err := http.NewRequest(http.MethodPost, "http://"+server.addr+"/mcp", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+server.tok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	pending := a.ListDebugPermissionRequests()
+	if resp.StatusCode != http.StatusOK || len(pending) != 1 {
+		t.Fatalf("request was not queued: HTTP %d, %d requests", resp.StatusCode, len(pending))
+	}
+	draft := pending[0].Draft
+	draft.Name = "Reviewed client"
+	draft.ReadPaths = []string{"/srv//reports/./", "/srv/reports"}
+	data, err := json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := i18n.T("取消")
+	a.debugDialog = func(options approvalDialogOptions) (string, error) {
+		if options.DefaultButton != i18n.T("取消") || !strings.Contains(options.Message, `"/srv/reports"`) || strings.Contains(options.Message, "Original client") {
+			t.Fatalf("native dialog did not present the edited permission rule: %#v", options)
+		}
+		return decision, nil
+	}
+	if err := a.ResolveDebugPermissionRequest(pending[0].ID, true, string(data)); err == nil || len(a.ListDebugClients()) != 0 || len(a.ListDebugPermissionRequests()) != 1 {
+		t.Fatal("canceling native approval should leave an ungranted request")
+	}
+	decision = i18n.T("批准授权规则")
+	if err := a.ResolveDebugPermissionRequest(pending[0].ID, true, string(data)); err != nil {
+		t.Fatal(err)
+	}
+	issued := a.ListDebugClients()
+	if len(issued) != 1 || issued[0].Name != draft.Name || !reflect.DeepEqual(issued[0].ReadPaths, []string{"/srv/reports"}) || len(a.ListDebugPermissionRequests()) != 0 {
+		t.Fatalf("native approval did not issue the edited rule: %#v", issued)
 	}
 }
 
@@ -206,7 +253,7 @@ func TestDebugCredentialUseWriteAndExportAreIndependent(t *testing.T) {
 	if err := c.app.settings.Save(st); err != nil {
 		t.Fatal(err)
 	}
-	gate := debugGate{c}
+	gate := debugGate{ctrl: c}
 	for _, cap := range []debugsrv.Capability{debugsrv.CapCredentialUse, debugsrv.CapSudoCredential, debugsrv.CapSecretsWrite} {
 		if err := gate.Allow(cap, ""); err != nil {
 			t.Fatalf("internal use/write required plaintext export: cap=%s err=%v", cap, err)

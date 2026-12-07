@@ -183,7 +183,7 @@ func TestExecStartDiscoveryExplainsConditionalCapabilities(t *testing.T) {
 
 	// Keep the old union field for existing catalog clients, while making its
 	// conditional meaning explicit in additive fields.
-	entry := toolCatalogEntry(*listed)
+	entry := s.toolCatalogEntry(*listed)
 	legacyCaps, ok := entry["capability"].([]string)
 	if !ok || !hasString(legacyCaps, string(CapTerminalInput)) {
 		t.Fatalf("legacy capability union changed unexpectedly: %#v", entry["capability"])

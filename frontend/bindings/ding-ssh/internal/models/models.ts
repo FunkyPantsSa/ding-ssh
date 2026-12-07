@@ -181,6 +181,9 @@ export class DebugSettings {
      * terminal.input（向终端写入，默认关；不需要 token）
      */
     "capTerminalInput": boolean;
+    "capRemoteExec": boolean;
+    "capRemoteDiagnostics": boolean;
+    "capServiceRestart": boolean;
 
     /**
      * ui.write（改 CSS / 令牌 / store / 合成事件，默认关；不需要 token）
@@ -276,6 +279,15 @@ export class DebugSettings {
         if (!("capTerminalInput" in $$source)) {
             this["capTerminalInput"] = false;
         }
+        if (!("capRemoteExec" in $$source)) {
+            this["capRemoteExec"] = false;
+        }
+        if (!("capRemoteDiagnostics" in $$source)) {
+            this["capRemoteDiagnostics"] = false;
+        }
+        if (!("capServiceRestart" in $$source)) {
+            this["capServiceRestart"] = false;
+        }
         if (!("capUiWrite" in $$source)) {
             this["capUiWrite"] = false;
         }
@@ -305,10 +317,10 @@ export class DebugSettings {
      * Creates a new DebugSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): DebugSettings {
-        const $$createField23_0 = $$createType0;
+        const $$createField26_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sftpWriteAllowlist" in $$parsedSource) {
-            $$parsedSource["sftpWriteAllowlist"] = $$createField23_0($$parsedSource["sftpWriteAllowlist"]);
+            $$parsedSource["sftpWriteAllowlist"] = $$createField26_0($$parsedSource["sftpWriteAllowlist"]);
         }
         return new DebugSettings($$parsedSource as Partial<DebugSettings>);
     }

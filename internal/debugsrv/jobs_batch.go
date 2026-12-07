@@ -95,9 +95,6 @@ func (s *Server) authorizeJobBatch(ctx context.Context, tool string, args map[st
 		if err := s.authorizeInvocation(ctx, OpExecStart, jobRequestArgs(req)); err != nil {
 			return err
 		}
-		if err := s.allowCap(CapTerminalInput, req.SessionID); err != nil {
-			return err
-		}
 	}
 	return nil
 }

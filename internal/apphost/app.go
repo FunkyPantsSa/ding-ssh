@@ -741,7 +741,10 @@ func (a *App) DeleteCredential(id string) error {
 // ---- SFTP ----
 
 // SftpList 列出指定会话的远程目录。
-func (a *App) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
+func (a *App) SftpList(ctx context.Context, sessionID, path string) ([]models.SFTPEntry, error) {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, path, false, false); err != nil {
+		return nil, err
+	}
 	logx.Debugf("[apphost] 列出远端目录: session=%s path=%q", sessionID, path)
 	entries, err := a.manager.SftpList(sessionID, path)
 	if err != nil {
@@ -835,7 +838,10 @@ func (a *App) SelectSavePath(defaultName string) (string, error) {
 }
 
 // SftpUpload 上传本地文件到远程路径（含进度事件）。
-func (a *App) SftpUpload(sessionID, localPath, remotePath string) error {
+func (a *App) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, remotePath, true, true); err != nil {
+		return err
+	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 上传开始: session=%s local=%q remote=%q", sessionID, localPath, remotePath)
 	if err := a.manager.SftpUpload(sessionID, localPath, remotePath); err != nil {
@@ -848,10 +854,13 @@ func (a *App) SftpUpload(sessionID, localPath, remotePath string) error {
 }
 
 // SftpUploadFolder 递归上传本地文件夹到远端目录（保留文件夹名与内部结构，整条传输带进度事件）。
-func (a *App) SftpUploadFolder(sessionID, localDir, remoteDir string) error {
+func (a *App) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, remoteDir, false, false); err != nil {
+		return err
+	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 上传文件夹开始: session=%s local=%q remote=%q", sessionID, localDir, remoteDir)
-	if err := a.manager.SftpUploadFolder(sessionID, localDir, remoteDir); err != nil {
+	if err := a.manager.SftpUploadFolder(sessionID, localDir, remoteDir, scopedSFTPRoot(ctx, sessionID)...); err != nil {
 		logx.Errorf("[apphost] SFTP 上传文件夹失败: session=%s local=%s remote=%s err=%v", sessionID, localDir, remoteDir, err)
 		return err
 	}
@@ -861,7 +870,10 @@ func (a *App) SftpUploadFolder(sessionID, localDir, remoteDir string) error {
 }
 
 // SftpDownload 下载远程文件到本地路径（含进度事件）。
-func (a *App) SftpDownload(sessionID, remotePath, localPath string) error {
+func (a *App) SftpDownload(ctx context.Context, sessionID, remotePath, localPath string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, remotePath, false, false); err != nil {
+		return err
+	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 下载开始: session=%s remote=%q local=%q", sessionID, remotePath, localPath)
 	if err := a.manager.SftpDownload(sessionID, remotePath, localPath); err != nil {
@@ -874,10 +886,13 @@ func (a *App) SftpDownload(sessionID, remotePath, localPath string) error {
 }
 
 // SftpDownloadFolder 递归下载远端文件夹到本地目录（保留文件夹名与内部结构，整条传输带进度事件）。
-func (a *App) SftpDownloadFolder(sessionID, remoteDir, localDir string) error {
+func (a *App) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localDir string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, remoteDir, false, false); err != nil {
+		return err
+	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 下载文件夹开始: session=%s remote=%q local=%q", sessionID, remoteDir, localDir)
-	if err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localDir); err != nil {
+	if err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localDir, scopedSFTPRoot(ctx, sessionID)...); err != nil {
 		logx.Errorf("[apphost] SFTP 下载文件夹失败: session=%s remote=%s local=%s err=%v", sessionID, remoteDir, localDir, err)
 		return err
 	}
@@ -897,7 +912,13 @@ func (a *App) SftpCancelTransfer(sessionID, direction, name string) error {
 }
 
 // SftpRename 重命名远程文件或目录。
-func (a *App) SftpRename(sessionID, oldPath, newPath string) error {
+func (a *App) SftpRename(ctx context.Context, sessionID, oldPath, newPath string) error {
+	for _, target := range []string{oldPath, newPath} {
+		if err := a.validateSFTPWindowPath(ctx, sessionID, target, true, true); err != nil {
+			return err
+		}
+	}
+
 	logx.Debugf("[apphost] SFTP 重命名: session=%s old=%q new=%q", sessionID, oldPath, newPath)
 	if err := a.manager.SftpRename(sessionID, oldPath, newPath); err != nil {
 		logx.Errorf("[apphost] SFTP 重命名失败: session=%s old=%s new=%s err=%v", sessionID, oldPath, newPath, err)
@@ -908,7 +929,10 @@ func (a *App) SftpRename(sessionID, oldPath, newPath string) error {
 }
 
 // SftpMkdir 在远程路径新建目录。
-func (a *App) SftpMkdir(sessionID, path string) error {
+func (a *App) SftpMkdir(ctx context.Context, sessionID, path string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, path, true, true); err != nil {
+		return err
+	}
 	logx.Debugf("[apphost] SFTP 新建目录: session=%s path=%q", sessionID, path)
 	if err := a.manager.SftpMkdir(sessionID, path); err != nil {
 		logx.Errorf("[apphost] SFTP 新建目录失败: session=%s path=%s err=%v", sessionID, path, err)
@@ -919,7 +943,10 @@ func (a *App) SftpMkdir(sessionID, path string) error {
 }
 
 // SftpRemove 删除远程文件或目录（目录递归删除）。
-func (a *App) SftpRemove(sessionID, path string) error {
+func (a *App) SftpRemove(ctx context.Context, sessionID, path string) error {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, path, true, true); err != nil {
+		return err
+	}
 	logx.Debugf("[apphost] SFTP 删除: session=%s path=%q", sessionID, path)
 	if err := a.manager.SftpRemove(sessionID, path); err != nil {
 		logx.Errorf("[apphost] SFTP 删除失败: session=%s path=%s err=%v", sessionID, path, err)
@@ -1592,6 +1619,13 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 	if a.desktop == nil {
 		return errors.New(i18n.T("桌面环境未就绪"))
 	}
+	info, err := a.GetDesktopSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if info.Status != models.StatusConnected {
+		return errors.New("会话未连接")
+	}
 	winName := "terminal-" + sessionID
 	if existing, ok := a.desktop.Window.GetByName(winName); ok {
 		existing.Show()
@@ -1628,6 +1662,7 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	win := a.desktop.Window.NewWithOptions(opts)
+	a.setupDetachedReturn(win, sessionID)
 	a.setupNativeAppearance(win)
 	win.Show()
 	win.Focus()
@@ -1638,6 +1673,13 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 func (a *App) OpenSFTPWindow(sessionID, title string) error {
 	if a.desktop == nil {
 		return errors.New(i18n.T("桌面环境未就绪"))
+	}
+	info, err := a.GetDesktopSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if info.Kind != "ssh" || info.Status != models.StatusConnected {
+		return errors.New("SFTP 需要已连接的远端会话")
 	}
 	winName := "sftp-" + sessionID
 	if existing, ok := a.desktop.Window.GetByName(winName); ok {
@@ -1675,6 +1717,7 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	win := a.desktop.Window.NewWithOptions(opts)
+	a.setupDetachedReturn(win, sessionID)
 	a.setupNativeAppearance(win)
 	win.Show()
 	win.Focus()
@@ -1762,7 +1805,12 @@ func (a *App) SetSftpPathFromTerminal(sessionID, path string) error {
 }
 
 // SyncSftpToTerminal 在 SFTP 面板双击文件夹时，向终端发送 cd 命令实现目录同步。
-func (a *App) SyncSftpToTerminal(sessionID, path string) error {
+func (a *App) SyncSftpToTerminal(ctx context.Context, sessionID, path string) error {
+	if root, err := sftpWindowScope(ctx, sessionID); err != nil {
+		return err
+	} else if root != "" {
+		return errors.New("独立 SFTP 不改变终端目录")
+	}
 	logx.Debugf("[apphost] SFTP 面板目录同步到终端: session=%s path=%q", sessionID, path)
 	if err := a.manager.SyncSftpToTerminal(sessionID, path); err != nil {
 		logx.Debugf("[apphost] 同步终端目录失败: session=%s path=%q err=%v", sessionID, path, err)

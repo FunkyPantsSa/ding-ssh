@@ -7,6 +7,9 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as models$0 from "../models/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as updater$0 from "../updater/models.js";
 
 export class AgentIdentity {
@@ -31,6 +34,62 @@ export class AgentIdentity {
     static createFrom($$source: any = {}): AgentIdentity {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new AgentIdentity($$parsedSource as Partial<AgentIdentity>);
+    }
+}
+
+/**
+ * DesktopSession describes an existing connection; obtaining it never connects.
+ */
+export class DesktopSession {
+    "sessionId": string;
+    "serverName": string;
+    "host": string;
+    "user": string;
+    "status": models$0.SessionStatus;
+    "createdAt": number;
+    "kind": string;
+    "node": models$0.ServerNode;
+
+    /** Creates a new DesktopSession instance. */
+    constructor($$source: Partial<DesktopSession> = {}) {
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("serverName" in $$source)) {
+            this["serverName"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("user" in $$source)) {
+            this["user"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = models$0.SessionStatus.$zero;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = 0;
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("node" in $$source)) {
+            this["node"] = (new models$0.ServerNode());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DesktopSession instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DesktopSession {
+        const $$createField7_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("node" in $$parsedSource) {
+            $$parsedSource["node"] = $$createField7_0($$parsedSource["node"]);
+        }
+        return new DesktopSession($$parsedSource as Partial<DesktopSession>);
     }
 }
 
@@ -91,7 +150,7 @@ export class UpdateInfo {
      * Creates a new UpdateInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): UpdateInfo {
-        const $$createField0_0 = $$createType0;
+        const $$createField0_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
@@ -101,4 +160,5 @@ export class UpdateInfo {
 }
 
 // Private type creation functions
-const $$createType0 = updater$0.Manifest.createFrom;
+const $$createType0 = models$0.ServerNode.createFrom;
+const $$createType1 = updater$0.Manifest.createFrom;

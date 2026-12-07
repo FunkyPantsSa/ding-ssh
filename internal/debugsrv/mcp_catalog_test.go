@@ -23,6 +23,7 @@ import (
 var structuredExpect = []string{
 	OpAppObserve, OpRuntimeCapabilities, OpDiagnostics, OpUIObserve, OpUIInspect, OpUIDiagnose, OpUIWait, OpUIAct, OpUICompare, OpVerifyRun, OpVerifyGet, OpTargetsProbe,
 	"app_state", "app.health", "app.permissions", "app.preflight", "tools.search",
+	OpClientPermissionRequest, OpClientPermissionStatus,
 	"confirm.status",
 	"list_terminals", "read_terminal",
 	OpUILayout, OpUIDiff, OpUIQuery,

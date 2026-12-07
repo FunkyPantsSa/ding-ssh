@@ -13,12 +13,16 @@ import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
 import {getDisplayRect, getElementRect} from '../utils/dom'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
+import {useToast} from '../composables/useToast'
+import {errorText} from '../i18n'
 import {TAB_CONTEXT_MENU_REQUEST, type TabContextMenuRequest} from '../utils/tab-context-menu'
 
-import type {SessionTab, SplitDirection} from '../types'
+import type {PaneDirection, SessionTab, SplitDirection} from '../types'
+import {DIVIDER_PX, MIN_PANE_HEIGHT, MIN_PANE_WIDTH} from '../panes/layout'
 
 const sessions = useSessionsStore()
 const ui = useUIStore()
+const toast = useToast()
 
 // side=true：渲染为左侧导航内的纵向标签列表（设置项「会话标签页位置」）
 const props = defineProps<{side?: boolean}>()
@@ -63,9 +67,12 @@ const splitTabIds = computed<Set<string>>(() => {
   return set
 })
 
-/** 分屏组标签（按 tabs 原顺序）。 */
+/** 成员始终按窗格顺序展示。 */
 const splitGroupTabs = computed<SessionTab[]>(() =>
-  sessions.tabs.filter((t) => splitTabIds.value.has(t.clientId)),
+  sessions.panes ? sessions.collectLeaves(sessions.panes).flatMap(leaf => {
+    const tab = sessions.tabs.find(tab => tab.clientId === leaf.paneActiveId)
+    return tab ? [tab] : []
+  }) : [],
 )
 
 function groupStatus(tabs: SessionTab[]): string {
@@ -113,7 +120,9 @@ function activateSplitGroup() {
 const tabMenu = ref<{x: number; y: number; clientId: string; splitGroup?: boolean} | null>(null)
 const {menuEl: tabMenuEl, menuStyle: tabMenuStyle, place: placeTabMenu} = useMenuPlacement()
 const {menuEl: splitMenuEl, menuStyle: splitMenuStyle, place: placeSplitMenu} = useMenuPlacement()
-const splitSubmenu = ref(false)
+type MemberAction = 'host' | 'name' | 'duplicate' | 'terminal' | 'sftp'
+const submenu = ref<MemberAction | 'split' | null>(null)
+let submenuTrigger: HTMLElement | null = null
 const splitCloseTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const draggingId = ref('')
 const dropState = ref<TabDropState | null>(null)
@@ -130,7 +139,7 @@ function cancelSplitClose() {
 function scheduleSplitClose() {
   cancelSplitClose()
   splitCloseTimer.value = setTimeout(() => {
-    splitSubmenu.value = false
+    submenu.value = null
     splitCloseTimer.value = null
   }, 150)
 }
@@ -163,7 +172,7 @@ function openTabMenu(e: MouseEvent, clientId: string, trigger = e.currentTarget 
   clearTabSelection(trigger)
   menuTrigger = trigger?.querySelector<HTMLElement>('.tab-main') ?? trigger
   tabMenu.value = {x: e.clientX, y: e.clientY, clientId, splitGroup}
-  splitSubmenu.value = false
+  submenu.value = null
   // 渲染后按真实高度/宽度贴边或上移，避免贴底时被窗口裁掉
   void placeTabMenu(e.clientX, e.clientY)
   const selection = window.getSelection()
@@ -203,23 +212,34 @@ function dismissTabMenu() {
   menuTrigger?.focus()
 }
 
-/** 展开分屏子菜单：贴主菜单右侧，放不下时翻到左侧/上方。 */
-function openSplitSubmenu(e: Event) {
+/** 所有子菜单均为 body 下的同级浮层，避免主菜单裁剪和 backdrop 定位。 */
+function openSubmenu(kind: MemberAction | 'split', e: Event) {
+  if (kind === 'split' && !splitTarget.value) return
   cancelSplitClose()
-  splitSubmenu.value = true
+  submenu.value = kind
   const row = e.currentTarget as HTMLElement | null
   if (!row) return
-  const anchor = row.getBoundingClientRect()
-  void placeSplitMenu(anchor.right + 4, anchor.top, {anchor})
+  submenuTrigger = row
+  const anchor = getDisplayRect(row)
+  const bounds = tabMenuEl.value ? getDisplayRect(tabMenuEl.value) : anchor
+  // Keep the gap outside the main menu's border, including when flipped left.
+  const menuAnchor = {...anchor, left: bounds.left, right: bounds.right}
+  void placeSplitMenu(bounds.right + 4, anchor.top, {anchor: menuAnchor})
   if (e.type !== 'mouseenter') {
-    void nextTick(() => splitMenuEl.value?.querySelector<HTMLButtonElement>('button')?.focus())
+    void nextTick(() => splitMenuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus())
   }
+}
+
+function closeSubmenu() {
+  cancelSplitClose()
+  submenu.value = null
+  submenuTrigger?.focus()
 }
 
 function closeTabMenu() {
   cancelSplitClose()
   tabMenu.value = null
-  splitSubmenu.value = false
+  submenu.value = null
 }
 
 /** 右键分屏：把右键标签合并到当前活跃标签，direction 表示右键标签位于活跃标签的哪一侧。 */
@@ -228,14 +248,9 @@ function splitTab(clientId: string, dir: SplitDirection) {
     closeTabMenu()
     return
   }
-  const targetId = sessions.activeId && sessions.activeId !== clientId
-    ? sessions.activeId
-    : sessions.tabs.find((t) => t.clientId !== clientId)?.clientId
-  if (!targetId) {
-    closeTabMenu()
-    return
-  }
-  sessions.mergeTabsForSplit(clientId, targetId, dir)
+  const targetId = splitTarget.value?.clientId
+  if (!targetId) { closeTabMenu(); return }
+  if (sessions.mergeTabsForSplit(clientId, targetId, dir)) ui.showWorkspace()
   closeTabMenu()
 }
 
@@ -305,16 +320,72 @@ const tabMenuTab = computed<SessionTab | undefined>(() =>
   tabMenu.value ? sessions.tabs.find((t) => t.clientId === tabMenu.value!.clientId) : undefined,
 )
 
+const splitTarget = computed(() => sessions.tabs.find(tab => tab.clientId === sessions.activeId && tab.clientId !== tabMenu.value?.clientId)
+  ?? sessions.tabs.find(tab => tab.clientId !== tabMenu.value?.clientId))
+const memberActions: Array<{key: MemberAction; label: string; icon: string}> = [
+  {key: 'host', label: '复制 IP', icon: 'clipboard-copy'},
+  {key: 'name', label: '复制名称', icon: 'clipboard-copy'},
+  {key: 'duplicate', label: '复制终端', icon: 'copy'},
+  ...(!isWebMode() ? [
+    {key: 'terminal' as const, label: '独立窗口终端', icon: 'terminal'},
+    {key: 'sftp' as const, label: '独立窗口 SFTP', icon: 'folder'},
+  ] : []),
+]
+function memberLabel(tab: SessionTab, index: number): string {
+  const name = tab.serverName
+  const host = tab.host || tab.node.host
+  const duplicate = splitGroupTabs.value.filter(item => item.serverName === name).length > 1
+  const suffix = submenu.value === 'host' || duplicate ? (tab.kind === 'local' ? t('本机') : host) : ''
+  const same = splitGroupTabs.value.filter(item => item.serverName === name && (item.host || item.node.host) === host).length > 1
+  return name + (suffix ? ` · ${suffix}` : '') + (duplicate && (same || !suffix) ? ` · ${index + 1}` : '')
+}
+function memberDisabled(tab: SessionTab): boolean {
+  if (submenu.value === 'host') return tab.kind === 'local' || !(tab.host || tab.node.host)
+  if (submenu.value === 'sftp') return tab.kind === 'local' || !tab.sessionId || tab.status !== 'connected'
+  return submenu.value === 'terminal' && (!tab.sessionId || tab.status !== 'connected')
+}
+function runMemberAction(tab: SessionTab) {
+  if (memberDisabled(tab)) return
+  if (submenu.value === 'host') void copyTabHost(tab.clientId)
+  else if (submenu.value === 'name') void copyTabName(tab.clientId)
+  else if (submenu.value === 'duplicate') duplicateTab(tab.clientId)
+  else if (submenu.value === 'terminal') openDetachedTerminal(tab)
+  else if (submenu.value === 'sftp') openDetachedSFTP(tab)
+}
+function layoutOption(direction: PaneDirection) {
+  const count = splitGroupTabs.value.length
+  const width = direction === 'row' ? count * MIN_PANE_WIDTH + (count - 1) * DIVIDER_PX : MIN_PANE_WIDTH
+  const height = direction === 'column' ? count * MIN_PANE_HEIGHT + (count - 1) * DIVIDER_PX : MIN_PANE_HEIGHT
+  const viewport = sessions.paneViewport
+  const blocked = !!viewport?.width && !!viewport?.height && (viewport.width < width || viewport.height < height)
+  return {blocked, hint: blocked ? t('需要工作区至少 {0} × {1}px', [width, height]) : '',
+    current: sessions.panes?.direction === direction && sessions.panes?.children?.every(child => !child.children?.length)}
+}
+function rearrange(direction: PaneDirection) {
+  if (layoutOption(direction).blocked) return
+  sessions.reorientSplit(direction)
+  ui.showWorkspace()
+  sessions.showSplit()
+  closeTabMenu()
+}
+function equalize() {
+  sessions.equalizeSplit()
+  activateSplitGroup()
+  closeTabMenu()
+}
+
 function openDetachedTerminal(tab?: SessionTab) {
-  if (!tab || !tab.sessionId) return
+  if (!tab?.sessionId || tab.status !== 'connected') return
   closeTabMenu()
   void OpenTerminalWindow(tab.sessionId, tab.serverName || tab.node?.name || 'Terminal')
+    .catch(error => toast.error(errorText(error)))
 }
 
 function openDetachedSFTP(tab?: SessionTab) {
-  if (!tab || !tab.sessionId) return
+  if (!tab?.sessionId || tab.kind === 'local' || tab.status !== 'connected') return
   closeTabMenu()
   void OpenSFTPWindow(tab.sessionId, (tab.serverName || tab.node?.name || 'SFTP') + ' - SFTP')
+    .catch(error => toast.error(errorText(error)))
 }
 
 function clearDragState() {
@@ -469,7 +540,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <div class="flex-1" @dragover.prevent @drop.prevent="onTabBarDrop"></div>
+    <div class="flex-1 tabbar-drop-area" @dragover.prevent @drop.prevent="onTabBarDrop"><span v-if="sessions.draggingSplitGroup || (sessions.draggingTabId && sessions.leafByTabId(sessions.draggingTabId))" class="tabbar-drop-hint">{{ $t('移出分屏组') }}</span></div>
   </div>
 
   <!-- 左侧导航纵向标签列表 (Arc 风格会话树) -->
@@ -549,14 +620,14 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </template>
-    <div class="side-tabs-fill" @dragover.prevent @drop.prevent="onTabBarDrop"></div>
+    <div class="side-tabs-fill tabbar-drop-area" @dragover.prevent @drop.prevent="onTabBarDrop"><span v-if="sessions.draggingSplitGroup || (sessions.draggingTabId && sessions.leafByTabId(sessions.draggingTabId))" class="tabbar-drop-hint">{{ $t('移出分屏组') }}</span></div>
   </div>
 
   <Teleport to="body">
     <div
       v-if="tabMenu"
       ref="tabMenuEl"
-      class="menu-pop neo fixed"
+      class="menu-pop neo fixed tab-context-menu"
       data-ui="context-menu"
       data-keyboard-nav="vertical"
       :style="tabMenuStyle"
@@ -564,75 +635,87 @@ onBeforeUnmount(() => {
       @click.stop
       @keydown.esc.stop.prevent="dismissTabMenu"
     >
-      <button class="!flex items-center gap-1.5" @click="duplicateTab(tabMenu.clientId)">
-        <Icon name="copy" :size="13" />{{ $t('复制终端') }}</button>
-      <button
-        class="!flex items-center gap-1.5"
-        :disabled="tabMenuTab?.kind === 'local'"
-        :title="tabMenuTab?.kind === 'local' ? t('本机终端没有远程 IP') : t('复制 IP {0}', [tabMenuTab?.host ?? ''])"
-        @click="copyTabHost(tabMenu.clientId)"
-      >
-        <Icon :name="copiedTabId === tabMenu.clientId ? 'check' : 'clipboard-copy'" :size="13" />
-        {{ copiedTabId === tabMenu.clientId ? t('已复制 IP') : t('复制IP') }}
-      </button>
-      <button class="!flex items-center gap-1.5" @click="copyTabName(tabMenu.clientId)">
-        <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}
-      </button>
-      <div class="divider-h my-1"></div>
-      <!-- 分屏子菜单 -->
-      <div v-if="!tabMenu.splitGroup" class="relative" @mouseenter="openSplitSubmenu" @mouseleave="scheduleSplitClose">
-        <button class="!flex items-center gap-1.5 justify-between w-full" type="button" aria-haspopup="true" :aria-expanded="splitSubmenu" @click="openSplitSubmenu" @keydown.right.stop.prevent="openSplitSubmenu">
-          <span class="flex items-center gap-1.5">
-            <Icon name="columns" :size="13" />{{ $t('分屏') }}</span>
-          <Icon name="chevron-right" :size="12" class="text-mist" />
-        </button>
-        <div
-          v-if="splitSubmenu"
-          ref="splitMenuEl"
-          class="menu-pop neo fixed split-submenu"
-          data-ui="context-menu"
-          data-keyboard-nav="vertical"
-          :style="splitMenuStyle"
-          @mouseenter="cancelSplitClose()"
-          @mouseleave="scheduleSplitClose"
-          @keydown.left.stop.prevent="splitSubmenu = false; ($event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLButtonElement>('button')?.focus()"
-        >
-          <button @click="splitTab(tabMenu.clientId, 'left')">{{ $t('分屏到左侧') }}</button>
-          <button @click="splitTab(tabMenu.clientId, 'right')">{{ $t('分屏到右侧') }}</button>
-          <button @click="splitTab(tabMenu.clientId, 'up')">{{ $t('分屏到上方') }}</button>
-          <button @click="splitTab(tabMenu.clientId, 'down')">{{ $t('分屏到下方') }}</button>
-        </div>
-      </div>
-      <div class="divider-h my-1"></div>
-      <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" @click="openDetachedTerminal(tabMenuTab)">
-        <Icon name="terminal" :size="13" />
-        {{ $t('独立窗口终端') }}
-      </button>
-      <button v-if="!isWebMode() && tabMenuTab?.sessionId && tabMenuTab?.kind !== 'local'" class="!flex items-center gap-1.5" @click="openDetachedSFTP(tabMenuTab)">
-        <Icon name="folder" :size="13" />
-        {{ $t('独立窗口 SFTP') }}
-      </button>
-      <div class="divider-h my-1"></div>
-      <button v-if="tabMenu.splitGroup" @click="activateSplitGroup(); closeTabMenu()">{{ $t('显示分屏') }}</button>
-      <button v-else @click="sessions.activateTab(tabMenu.clientId); closeTabMenu()">{{ $t('切换到此标签') }}</button>
       <template v-if="tabMenu.splitGroup">
-        <button @click="sessions.reorientSplit('row'); closeTabMenu()">{{ $t('整个分屏组横排') }}</button>
-        <button @click="sessions.reorientSplit('column'); closeTabMenu()">{{ $t('整个分屏组竖排') }}</button>
-        <button @click="sessions.equalizeSplit(); closeTabMenu()">{{ $t('均分面板') }}</button>
+        <button v-for="direction in (['row', 'column'] as const)" :key="direction" class="menu-layout-option"
+          :disabled="layoutOption(direction).blocked" :title="layoutOption(direction).hint"
+          :aria-pressed="!!layoutOption(direction).current" @click="rearrange(direction)">
+          <span class="flex items-center gap-1.5">
+            <Icon :name="direction === 'row' ? 'columns' : 'rows'" :size="13" />
+            {{ direction === 'row' ? $t('左右排列') : $t('上下排列') }}
+            <Icon v-if="layoutOption(direction).current" name="check" :size="12" class="ml-auto" />
+          </span>
+          <small v-if="layoutOption(direction).blocked" class="menu-space-hint">{{ layoutOption(direction).hint }}</small>
+        </button>
+        <button @click="equalize">{{ $t('均分面板') }}</button>
+        <div class="divider-h my-1"></div>
+        <button v-for="action in memberActions" :key="action.key" class="!flex items-center gap-1.5 justify-between w-full" type="button"
+          aria-haspopup="true" :aria-expanded="submenu === action.key"
+          @mouseenter="openSubmenu(action.key, $event)" @mouseleave="scheduleSplitClose"
+          @click="openSubmenu(action.key, $event)" @keydown.right.stop.prevent="openSubmenu(action.key, $event)">
+          <span class="flex items-center gap-1.5"><Icon :name="action.icon" :size="13" />{{ $t(action.label) }}</span>
+          <Icon name="chevron-right" :size="12" />
+        </button>
+        <div class="divider-h my-1"></div>
+        <button @click="sessions.cancelSplit(); ui.showWorkspace(); closeTabMenu()">{{ $t('取消分屏（保留终端）') }}</button>
+        <button class="danger" @click="sessions.closeSplitGroup(); closeTabMenu()">{{ $t('关闭分屏组') }}</button>
       </template>
-      <button v-if="splitTabIds.has(tabMenu.clientId)" @click="sessions.togglePaneFocus(tabMenu.clientId); closeTabMenu()">{{ sessions.paneZoomed ? $t('退出聚焦') : $t('聚焦当前终端') }}</button>
-      <button v-if="sessions.panes" @click="sessions.cancelSplit(); closeTabMenu()">{{ $t('取消分屏') }}</button>
-      <button v-if="tabMenu.splitGroup" @click="sessions.closeSplitGroup(); closeTabMenu()">{{ $t('关闭分屏组') }}</button>
       <template v-else>
+        <button class="!flex items-center gap-1.5" @click="duplicateTab(tabMenu.clientId)">
+          <Icon name="copy" :size="13" />{{ $t('复制终端') }}</button>
+        <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local'"
+          :title="tabMenuTab?.kind === 'local' ? t('本机终端没有远程 IP') : t('复制 IP {0}', [tabMenuTab?.host || tabMenuTab?.node.host || ''])"
+          @click="copyTabHost(tabMenu.clientId)">
+          <Icon name="clipboard-copy" :size="13" />{{ $t('复制IP') }}
+        </button>
+        <button class="!flex items-center gap-1.5" @click="copyTabName(tabMenu.clientId)">
+          <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}</button>
+        <div class="divider-h my-1"></div>
+        <button class="!flex items-center gap-1.5 justify-between w-full" type="button" aria-haspopup="true"
+          :disabled="!splitTarget" :title="splitTarget ? t('相对 {0} 放置', [splitTarget.serverName]) : t('没有可用的目标终端')"
+          :aria-expanded="submenu === 'split'" @mouseenter="openSubmenu('split', $event)" @mouseleave="scheduleSplitClose"
+          @click="openSubmenu('split', $event)" @keydown.right.stop.prevent="openSubmenu('split', $event)">
+          <span class="flex items-center gap-1.5"><Icon name="columns" :size="13" />{{ $t('移动到分屏位置') }}</span>
+          <Icon name="chevron-right" :size="12" />
+        </button>
+        <div class="divider-h my-1"></div>
+        <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" :disabled="tabMenuTab.status !== 'connected'" @click="openDetachedTerminal(tabMenuTab)">
+          <Icon name="terminal" :size="13" />{{ $t('独立窗口终端') }}</button>
+        <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local' || tabMenuTab?.status !== 'connected'" @click="openDetachedSFTP(tabMenuTab)">
+          <Icon name="folder" :size="13" />{{ $t('独立窗口 SFTP') }}</button>
+        <div class="divider-h my-1"></div>
+        <button @click="activate(tabMenu.clientId); closeTabMenu()">{{ $t('切换到此标签') }}</button>
+        <button v-if="splitTabIds.has(tabMenu.clientId)" @click="ui.showWorkspace(); sessions.togglePaneFocus(tabMenu.clientId); closeTabMenu()">{{ sessions.paneZoomed ? $t('退出聚焦') : $t('聚焦当前终端') }}</button>
+        <button v-if="sessions.panes" @click="sessions.cancelSplit(); closeTabMenu()">{{ $t('取消分屏（保留终端）') }}</button>
         <button @click="close(tabMenu.clientId); closeTabMenu()">{{ $t('关闭标签') }}</button>
         <button @click="closeOthers(tabMenu.clientId)">{{ $t('关闭其他标签') }}</button>
+        <button class="danger" @click="closeAll">{{ $t('关闭全部标签') }}</button>
       </template>
-      <button class="danger" @click="closeAll">{{ $t('关闭全部标签') }}</button>
+    </div>
+    <div v-if="tabMenu && submenu" ref="splitMenuEl" class="menu-pop neo fixed split-submenu tab-context-menu"
+      data-ui="context-menu" data-keyboard-nav="vertical" :style="splitMenuStyle"
+      @click.stop @contextmenu.prevent @mouseenter="cancelSplitClose" @mouseleave="scheduleSplitClose"
+      @keydown.left.stop.prevent="closeSubmenu" @keydown.esc.stop.prevent="closeSubmenu">
+      <template v-if="submenu === 'split'">
+        <div class="px-3 py-1 text-xs text-mist">{{ $t('相对 {0} 放置', [splitTarget?.serverName || '']) }}</div>
+        <button v-for="direction in (['left', 'right', 'up', 'down'] as const)" :key="direction"
+          :disabled="!splitTarget || !sessions.planSplit(tabMenu.clientId, splitTarget.clientId, direction)"
+          @click="splitTab(tabMenu.clientId, direction)">{{ $t(({left: '放到左侧', right: '放到右侧', up: '放到上方', down: '放到下方'})[direction]) }}</button>
+      </template>
+      <template v-else>
+        <button v-for="(tab, index) in splitGroupTabs" :key="tab.clientId" :disabled="memberDisabled(tab)"
+          :title="tab.kind === 'local' && (submenu === 'host' || submenu === 'sftp') ? $t('本机终端不支持此操作') : memberLabel(tab, index)"
+          @click="runMemberAction(tab)">{{ memberLabel(tab, index) }}</button>
+      </template>
     </div>
   </Teleport>
 </template>
 
 <style scoped>
+.tab-context-menu { width: max-content; }
+.menu-layout-option { flex-direction: column; align-items: stretch; gap: 2px; }
+.menu-layout-option:disabled { opacity: 1; color: var(--muted-foreground); }
+.menu-layout-option:disabled > span { opacity: 0.55; }
+.menu-layout-option .menu-space-hint { max-width: 240px; font-size: 11px; line-height: 1.4; color: var(--foreground-secondary); }
 .tab, .side-tab {
   -webkit-user-select: none;
   user-select: none;

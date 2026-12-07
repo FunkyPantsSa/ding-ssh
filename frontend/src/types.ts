@@ -83,6 +83,9 @@ export interface SudoPromptEvent {
 // 前端会话标签（连接建立前尚无后端 sessionId）。
 export interface SessionTab {
   securityPrompts?: boolean
+  /** A detached desktop view owns no connection lifecycle. */
+  attached?: boolean
+  sftpRoot?: '/tmp'
   clientId: string
   sessionId: string
   serverName: string
@@ -227,6 +230,9 @@ export interface DebugSettings {
   cdpEnabled: boolean // WebView2 CDP 配置预留
   // ---- 能力位（权限内核，对应 Go 端 internal/debugsrv 的 Capability）----
   capTerminalInput: boolean // terminal.input：向终端写入（默认关）
+  capRemoteExec?: boolean
+  capRemoteDiagnostics?: boolean
+  capServiceRestart?: boolean
   capUiWrite: boolean // ui.write：改 CSS / 令牌 / store / 合成事件（默认关）
   capConfigWrite: boolean // config.write：服务器 / 隧道 / 设置写入（默认关）
   capSecretWrite: boolean // secrets.write：凭据写入（默认关；与明文导出独立）

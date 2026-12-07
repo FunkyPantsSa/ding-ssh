@@ -4,6 +4,14 @@ import (
 	"context"
 )
 
+func (c *debugController) SessionServerID(id string) string {
+	if c.app.manager == nil {
+		return ""
+	}
+	serverID, _ := c.app.manager.SessionState(id)["serverId"].(string)
+	return serverID
+}
+
 // SessionTargetLocal resolves the actual existing target without reconnecting
 // or creating it. Closed local tabs still need exec.local on reconnect.
 func (c *debugController) SessionTargetLocal(ctx context.Context, id string) (bool, bool, error) {

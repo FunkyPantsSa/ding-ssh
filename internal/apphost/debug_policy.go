@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +32,9 @@ func (c *debugController) approveDebugOperation(ctx context.Context, req debugsr
 		return debugsrv.ApprovalDecision{}, ctx.Err()
 	}
 	message := fmt.Sprintf(i18n.T("客户端：%s\n操作：%s\n\n%s\n\n仅批准这次操作，或在 10 分钟内批准相同参数的同一操作。"), req.ClientID, req.Tool, req.Summary)
+	if req.HasPermissionDraft {
+		message += "\n\n" + i18n.T("批准后会生成可编辑的客户端授权草稿，可在设置的「客户端授权」中查看。")
+	}
 	if len(message) > 12000 {
 		return debugsrv.ApprovalDecision{}, errors.New(i18n.T("操作摘要过长，请缩小变更范围"))
 	}
@@ -59,6 +64,9 @@ func (a *App) CreateDebugClient(policyJSON string) (map[string]any, error) {
 	if err := json.Unmarshal([]byte(policyJSON), &p); err != nil {
 		return nil, errors.New(i18n.T("客户端策略不是合法 JSON"))
 	}
+	if err := p.NormalizeFilePaths(); err != nil {
+		return nil, err
+	}
 	if a.ctx == nil && a.debugDialog == nil {
 		return nil, errors.New(i18n.T("无法显示可信授权窗口"))
 	}
@@ -81,6 +89,94 @@ func (a *App) ListDebugClients() []debugsrv.ClientPolicy {
 	}
 	return a.debug.srv.ListClients()
 }
+
+func (c *debugController) ClientPermissionRequested(fromOperation bool) {
+	c.app.emit("mcp:permission-requested", fromOperation)
+}
+
+func (c *debugController) permissionServer() *debugsrv.Server {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.srv
+}
+
+func (a *App) ListDebugPermissionRequests() []debugsrv.ClientPermissionRequest {
+	if srv := a.debug.permissionServer(); srv != nil {
+		return srv.ListClientPermissionRequests()
+	}
+	return []debugsrv.ClientPermissionRequest{}
+}
+
+func (a *App) ResolveDebugPermissionRequest(id string, approve bool, policyJSON string) error {
+	srv := a.debug.permissionServer()
+	if srv == nil {
+		return errors.New(i18n.T("调试服务未启动"))
+	}
+	if !approve {
+		return srv.ResolveClientPermissionRequest(id, nil)
+	}
+	var draft debugsrv.ClientPermissionDraft
+	if len(policyJSON) > 12000 || json.Unmarshal([]byte(policyJSON), &draft) != nil {
+		return errors.New(i18n.T("客户端策略不是合法 JSON"))
+	}
+	if err := draft.Normalize(); err != nil {
+		return err
+	}
+	for _, req := range srv.ListClientPermissionRequests() {
+		if req.ID == id {
+			return a.approveDebugPermissionRequest(srv, req, draft)
+		}
+	}
+	return errors.New(i18n.T("申请已处理或已过期"))
+}
+
+func (a *App) approveDebugPermissionRequest(srv *debugsrv.Server, req debugsrv.ClientPermissionRequest, draft debugsrv.ClientPermissionDraft) error {
+	list := func(items []string) string {
+		if len(items) == 0 {
+			return i18n.T("无")
+		}
+		quoted := make([]string, len(items))
+		for i, item := range items {
+			quoted[i] = strconv.Quote(item)
+		}
+		return strings.Join(quoted, ", ")
+	}
+	sessions := i18n.T("仅使用明确选择的 SSH 会话")
+	if draft.ServerSessions && len(draft.ServerIDs) > 0 {
+		sessions = i18n.T("包含所选服务器的当前和后续 SSH 会话")
+	}
+	details := strings.Join([]string{
+		fmt.Sprintf("%s  %s", i18n.T("客户端名称"), strconv.Quote(draft.Name)),
+		fmt.Sprintf("%s  %d", i18n.T("授权时长（分钟）"), draft.DurationMinutes),
+		fmt.Sprintf("%s  %s", i18n.T("能力"), strings.Join(draft.Capabilities, ", ")),
+		fmt.Sprintf("%s  %s", i18n.T("已保存服务器"), list(draft.ServerIDs)),
+		fmt.Sprintf("%s  %s", i18n.T("SSH 会话"), list(draft.SessionIDs)), sessions,
+		fmt.Sprintf("%s  %s", i18n.T("客户端可读路径"), list(draft.ReadPaths)),
+		fmt.Sprintf("%s  %s", i18n.T("客户端可写路径"), list(draft.WritePaths)),
+	}, "\n")
+	message := fmt.Sprintf(i18n.T("申请方：%s\n批准后，申请方会收到按以下规则签发的客户端 token。\n\n%s"), req.RequesterID, details)
+	nativeApprovalMu.Lock()
+	defer nativeApprovalMu.Unlock()
+	cancel, approve := i18n.T("取消"), i18n.T("批准授权规则")
+	choice, err := a.showDebugDialog(approvalDialogOptions{
+		Title: i18n.T("批准客户端权限申请"), Message: message,
+		Buttons: []string{cancel, approve}, DefaultButton: cancel, CancelButton: cancel,
+	})
+	if err != nil {
+		return err
+	}
+	if choice != approve {
+		return errors.New(i18n.T("已取消审批，申请仍待处理"))
+	}
+	if a.debug.permissionServer() != srv {
+		return errors.New(i18n.T("调试服务未启动"))
+	}
+	return srv.ResolveClientPermissionRequest(req.ID, &draft)
+}
+
 func (a *App) RevokeDebugClient(id string) {
 	if a.debug != nil && a.debug.srv != nil {
 		a.debug.srv.RevokeClient(id)
@@ -105,6 +201,12 @@ func (a *App) configureDebugAudit(d models.DebugSettings) {
 
 func debugCapabilityValue(d models.DebugSettings, cap debugsrv.Capability) (bool, bool) {
 	switch cap {
+	case debugsrv.CapRemoteExec:
+		return d.CapRemoteExec, true
+	case debugsrv.CapRemoteDiagnostics:
+		return d.CapRemoteDiagnostics, true
+	case debugsrv.CapServiceRestart:
+		return d.CapServiceRestart, true
 	case debugsrv.CapTerminalRead:
 		return d.CapTerminalRead, true
 	case debugsrv.CapRemoteFSRead:
@@ -128,6 +230,12 @@ func debugCapabilityValue(d models.DebugSettings, cap debugsrv.Capability) (bool
 }
 func setDebugCapability(d *models.DebugSettings, cap debugsrv.Capability, value bool) bool {
 	switch cap {
+	case debugsrv.CapRemoteExec:
+		d.CapRemoteExec = value
+	case debugsrv.CapRemoteDiagnostics:
+		d.CapRemoteDiagnostics = value
+	case debugsrv.CapServiceRestart:
+		d.CapServiceRestart = value
 	case debugsrv.CapTerminalRead:
 		d.CapTerminalRead = value
 	case debugsrv.CapRemoteFSRead:
@@ -227,6 +335,7 @@ func (a *App) ApplyDebugPreset(mode string) error {
 		d.CapTerminalRead = true
 		d.CapRemoteFSRead = true
 		d.CapUIInspect = true
+		d.CapRemoteDiagnostics = true
 	case "operate":
 		d.CapTerminalRead = true
 		d.CapRemoteFSRead = true
@@ -234,6 +343,9 @@ func (a *App) ApplyDebugPreset(mode string) error {
 		d.CapDisconnect = true
 		d.CapCredentialUse = true
 		d.CapTerminalInput = true
+		d.CapRemoteDiagnostics = true
+		d.CapRemoteExec = true
+		d.CapServiceRestart = true
 		d.CapTransferCancel = true
 		d.CapConfigWrite = true
 		d.CapRemoteFSWrite = true

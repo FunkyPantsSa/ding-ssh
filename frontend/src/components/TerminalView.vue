@@ -63,7 +63,7 @@ import {remoteFontStatus} from '../theme/remote-fonts'
 import {systemTone} from '../composables/useSystemTone'
 import {ClipboardGetText} from '../services/desktop'
 import {LogClient, SetLogTrace} from '../services/backend'
-import {AttachWebSession, DetachWebSession} from '../services/backend'
+import {AttachWebSession, DetachWebSession, AttachDesktopSession, ResizeDesktopSession} from '../services/backend'
 import {isWebMode} from '../services/web-runtime'
 import {effectiveBrand, isManagedTerminalBackground, monoFontStack, readableOn, rgba, resolveTerminalForeground, resolveTerminalSurface, terminalAccentColor, terminalForegroundColor, terminalSurfaceColor} from '../theme/engine'
 import {presetById, resolveActiveTerminalPalette} from '../theme/presets'
@@ -526,17 +526,16 @@ function scheduleFocusActiveSurface(intent: 'background' | 'activate' = 'backgro
 
 function fit() {
   if (!term || !fitAddon || disposed) return
-  const {cols, rows} = term
   fitAddon.fit()
   lastFitAt = Date.now()
   // fit 改了网格尺寸：WebGL 下确保 canvas 位图 / GL viewport 跟着对齐
   // （CSS zoom 下观察器上报的是含 zoom 的尺寸，不能直接采用）
   if (webglAddon) syncWebglCanvas(webglAddon)
-  if (props.tab.sessionId && (cols !== term.cols || rows !== term.rows)) {
-    if (terminalStream && terminalStream.isOpen()) {
+  if (props.tab.sessionId && container.value?.clientWidth && container.value?.clientHeight) {
+    if (!isWebMode()) {
+      void ResizeDesktopSession(props.tab.sessionId, term.cols, term.rows).catch(() => {})
+    } else if (terminalStream && terminalStream.isOpen()) {
       terminalStream.sendResize(term.cols, term.rows)
-    } else if (!isWebMode()) {
-      sshService.resize(props.tab.sessionId, term.cols, term.rows).catch(() => {})
     }
   }
   positionSudo()
@@ -855,7 +854,7 @@ async function connect(keepBuffer = false): Promise<boolean> {
  *   登录横幅开头清掉，历史也仍留在回滚里可查。仅在用户显式重连/新会话时才清屏。
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
-  const attaching = isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true)
+  const attaching = !!props.tab.attached || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
   cancelAutoReconnect()
   sudo.reset()
   disposers.forEach((d) => d())
@@ -895,7 +894,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       sessions.setStatus(props.tab.clientId, evt.status, evt.message)
       if (evt.status !== 'connected') sudo.reset()
       if (evt.status !== 'connected') hideSuggestions()
-      if (evt.status === 'disconnected' && settings.autoReconnect && !disposed) {
+      if (evt.status === 'disconnected' && settings.autoReconnect && !disposed && !props.tab.attached) {
         scheduleAutoReconnect()
       }
     }),
@@ -963,22 +962,22 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
 
   try {
     const isLocal = props.tab.kind === 'local'
-    const result = attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
+    const result = props.tab.attached ? await AttachDesktopSession(sid) : attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
       ? await sshService.connectLocal(sid, term?.cols ?? 80, term?.rows ?? 24)
       : await sshService.connect(sid, props.tab.node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
     if (disposed) {
-      const keepSession = isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId)
-      void (keepSession ? DetachWebSession(result.sessionId) : sshService.disconnect(result.sessionId)).catch(() => {})
+      const keepSession = props.tab.attached || (isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId))
+      if (!props.tab.attached) void (keepSession ? DetachWebSession(result.sessionId) : sshService.disconnect(result.sessionId)).catch(() => {})
       return false
     }
     sessions.bindSession(props.tab.clientId, result.sessionId, result.server)
     sessions.setStatus(props.tab.clientId, 'connected')
-    if (!isLocal) recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()})
-    if (!isLocal) {
+    if (!isLocal && !attaching) recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()})
+    if (!isLocal && !props.tab.attached) {
       await setupZmodem(result.sessionId)
     }
     // 本机会话无远程 SFTP / 系统监控
-    if (!isLocal) {
+    if (!isLocal && !props.tab.attached) {
       // 「登录后自动采集」开关关闭时，不在远端启动采集（status bar / 看板无数据）。
       if (settings.sysInfoCollectEnabled) {
         disposers.push(onSysInfoSnapshot(result.sessionId, snap => cacheServerSnapshot(props.tab.node, snap)))
@@ -1048,6 +1047,7 @@ function scheduleAutoReconnect() {
 
 async function reconnectSession(countLogin = true): Promise<boolean> {
   if (!term) return false
+  if (props.tab.attached) return connect(true)
   cancelAutoReconnect()
   const prevStatus = props.tab.status
   // Taking a browser stream back does not require a new SSH connection. A real
@@ -1298,6 +1298,8 @@ onMounted(() => {
   // 捕获阶段拦截原生粘贴（WebView2 关闭加速键时不会触发；浏览器 / 未来环境可用时避免与 xterm 重复写入）
   container.value?.addEventListener('paste', onPasteEvent, true)
   window.addEventListener('click', onWindowClick)
+  window.addEventListener('focus', fit)
+  terminalDisposers.push(() => window.removeEventListener('focus', fit))
   void connect()
   scheduleFocusActiveSurface('activate')
 })
@@ -1424,8 +1426,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('click', onWindowClick)
   zmodem?.dispose()
   disableWebGL()
-  if (props.tab.sessionId) {
-    const keepSession = isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId)
+  if (props.tab.sessionId && !props.tab.attached) {
+    const keepSession = props.tab.attached || (isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId))
     void (keepSession ? DetachWebSession(props.tab.sessionId) : sshService.disconnect(props.tab.sessionId)).catch(() => {})
   }
   // 补写挂起的半行（没有换行结尾的最后一段输出，否则会随终端一起丢掉）

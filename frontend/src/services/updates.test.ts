@@ -154,7 +154,7 @@ it('clears a previous update when the source changes or a new check fails', asyn
   await checkUpdates(true)
   expect(updateInfo.value).toBeUndefined()
   expect(updateVisible.value).toBe(false)
-  expect(updateMessage.value).toContain('signature invalid')
+  expect(updateMessage.value).toBe('signature invalid')
 })
 
 it.each(['busy', 'ready'])('locks channel and route settings while an update is %s', state => {

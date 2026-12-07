@@ -203,6 +203,13 @@ html[data-tone="light"][data-preset="arc-sunset"] {
   z-index: 5;
 }
 
+/* Standalone windows fill the space below the titlebar without drawer animation.
+   WebKit may pause animations in hidden windows, including at opacity: 0. */
+.detached-workspace { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; background:var(--surface-bg); }
+.detached-terminal { padding:4px; }
+.detached-sftp { padding:8px; }
+.detached-workspace > .tool { width:100%; height:100%; flex:1; animation:none; }
+
 /* ---------- 主壳网格：导航 + 悬浮工作台 ---------- */
 .app-layout, .shell {
   /* Web and Linux have no custom title bar to reserve space for. */
@@ -1521,6 +1528,19 @@ html[data-tone="light"] .topbar-chip-btn.active {
 .pane-drop-preview span { max-width:100%; padding:6px 10px; border-radius:var(--radius-sm); background:var(--surface-2); color:var(--foreground); font-size:12px; text-align:center; box-shadow:0 2px 8px #0002; }
 .pane-drop-preview.is-blocked { border-color:var(--warning); background:transparent; }
 .pane-drop-preview.is-blocked span { color:var(--warning); }
+.pane-drop-preview { transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease, opacity 180ms ease; }
+.pane-preview-enter-from, .pane-preview-leave-to { opacity:0; }
+.pane-preview-enter-active, .pane-preview-leave-active { transition: opacity 180ms ease; }
+.pane-layout-animating :is(.terminal-slot, .split-leaf) { transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease; }
+.pane-drop-landed::after { content:''; position:absolute; inset:0; z-index:31; pointer-events:none; border:2px solid var(--primary-hover); border-radius:var(--radius-sm); animation:pane-landed 650ms ease-out both; }
+@keyframes pane-landed { from { background:color-mix(in srgb,var(--primary-hover) 20%,transparent); opacity:1; } to { background:transparent; opacity:0; } }
+.tabbar-drop-area { position:relative; min-width:72px; min-height:36px; }
+.tabbar-drop-hint { display:block; margin:6px; padding:8px; border:1px dashed var(--primary-hover); border-radius:var(--radius-sm); color:var(--primary-hover); font-size:11px; text-align:center; pointer-events:none; }
+.menu-space-hint { display:block; max-width:180px; white-space:normal; font-size:10px; }
+@media (prefers-reduced-motion: reduce) {
+  .pane-drop-preview, .pane-preview-enter-active, .pane-preview-leave-active, .pane-layout-animating :is(.terminal-slot, .split-leaf) { transition:none; }
+  .pane-drop-landed::after { animation:none; }
+}
 
 /* ============================================================
    工具类

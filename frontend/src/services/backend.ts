@@ -63,6 +63,11 @@ export interface PerformanceSnapshot {
   error?: string
 }
 
+export interface DesktopSession {sessionId: string; serverName: string; host: string; user: string; createdAt: number; status: SessionStatus; kind: 'ssh' | 'local'; node: ServerNode}
+export const GetDesktopSession = (id: string): Promise<DesktopSession> => Call.ByName('ding-ssh/internal/apphost.App.GetDesktopSession', id)
+export const AttachDesktopSession = (id: string): Promise<ConnectResult> => Call.ByName('ding-ssh/internal/apphost.App.AttachDesktopSession', id)
+export const ResizeDesktopSession = (id: string, cols: number, rows: number): Promise<void> => Call.ByName('ding-ssh/internal/apphost.App.ResizeDesktopSession', id, cols, rows)
+
 export interface WebSession {sessionId: string; serverName: string; host: string; user: string; kind: 'ssh' | 'local'; status: SessionStatus; node?: ServerNode}
 export const GetWebSessions = (): Promise<WebSession[]> => Call.ByName('ding-ssh/internal/apphost.WebFacade.GetWebSessions')
 export const AttachWebSession = (sessionId: string, cols: number, rows: number): Promise<ConnectResult> => Call.ByName('ding-ssh/internal/apphost.WebFacade.AttachWebSession', sessionId, cols, rows)
@@ -90,7 +95,39 @@ export const ConnectAuthenticated = hostMethod('ConnectAuthenticated')
 export const ConnectLocal = hostMethod('ConnectLocal')
 export const CopyText = hostMethod('CopyText')
 export const CreateDebugClient = hostMethod('CreateDebugClient')
+export interface DebugPermissionDraft {
+  name: string
+  capabilities: string[]
+  serverIds: string[]
+  sessionIds: string[]
+  serverSessions?: boolean
+  readPaths: string[]
+  writePaths: string[]
+  durationMinutes: number
+}
+export interface DebugPermissionRequest {
+  requestId: string
+  requesterId: string
+  reason: string
+  sourceTool?: string
+  draft: DebugPermissionDraft
+  expiresAt: number
+}
+export const ListDebugPermissionRequests = (): Promise<DebugPermissionRequest[]> =>
+  Call.ByName('ding-ssh/internal/apphost.App.ListDebugPermissionRequests')
+export const ResolveDebugPermissionRequest = (id: string, approve: boolean, policyJSON: string): Promise<void> =>
+  Call.ByName('ding-ssh/internal/apphost.App.ResolveDebugPermissionRequest', id, approve, policyJSON)
 export const DebugInfo = hostMethod('DebugInfo')
+export interface TrustedDebugSession {
+  url: string
+  expiresAt: number
+}
+export const GetTrustedDebugSession = (): Promise<TrustedDebugSession | null> =>
+  Call.ByName('ding-ssh/internal/apphost.App.TrustedDebugSession')
+export const StartTrustedDebugSession = (minutes: number): Promise<TrustedDebugSession & {token: string}> =>
+  Call.ByName('ding-ssh/internal/apphost.App.StartTrustedDebugSession', minutes)
+export const StopTrustedDebugSession = (): Promise<void> =>
+  Call.ByName('ding-ssh/internal/apphost.App.StopTrustedDebugSession')
 export const DebugReply = hostMethod('DebugReply')
 export const DeleteCredential = hostMethod('DeleteCredential')
 export const DeleteHostTrust = hostMethod('DeleteHostTrust')

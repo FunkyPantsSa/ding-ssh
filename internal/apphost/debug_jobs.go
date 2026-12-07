@@ -48,7 +48,7 @@ func (c *debugController) PreflightJob(ctx context.Context, req debugsrv.JobRequ
 }
 
 func (c *debugController) PrepareJob(ctx context.Context, req debugsrv.JobRequest) (debugsrv.JobRunner, error) {
-	gate := debugGate{c}
+	gate := c.gateFor(ctx)
 	if req.Local {
 		if err := gate.Allow(debugsrv.CapLocalExec, "exec.start"); err != nil {
 			return nil, err
@@ -60,7 +60,7 @@ func (c *debugController) PrepareJob(ctx context.Context, req debugsrv.JobReques
 			return runLocalJobRequest(ctx, req, emit)
 		}, nil
 	}
-	if err := gate.Allow(debugsrv.CapTerminalInput, req.SessionID); err != nil {
+	if err := debugsrv.AllowRemoteJobTool(ctx, gate, req.RemoteTool(), req.SessionID); err != nil {
 		return nil, err
 	}
 	if req.Shell != "" {
@@ -201,7 +201,7 @@ func (c *debugController) handleJobsHostOp(ctx context.Context, op string, raw j
 		if id == "" {
 			return nil, fmt.Errorf("%w: 缺少 sessionId", debugsrv.ErrBadInput)
 		}
-		if err := (debugGate{c}).Allow(debugsrv.CapTerminalInput, id); err != nil {
+		if err := debugsrv.AllowRemoteJobTool(ctx, c.gateFor(ctx), op, id); err != nil {
 			return nil, err
 		}
 		if c.app.manager == nil {

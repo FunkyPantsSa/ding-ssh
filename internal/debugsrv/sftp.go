@@ -1345,25 +1345,20 @@ func (s *Server) sessionSftpPath(ctx context.Context, sessionID string) (string,
 // 「从发送前到结束之间新增的文本」对任何一方都不再成立（会互相偷走对方的输出），
 // 明确失败比给出不可信的结果更好。
 func (s *Server) acquireTerminal(id string) bool {
-	s.termMu.Lock()
-	defer s.termMu.Unlock()
-	if s.termBusy == nil {
-		s.termBusy = make(map[string]bool)
-	}
-	if s.termBusy[id] {
+	s.terminal.mu.Lock()
+	defer s.terminal.mu.Unlock()
+	if s.terminal.busy[id] {
 		return false
 	}
-	s.termBusy[id] = true
+	s.terminal.busy[id] = true
 	return true
 }
 
 // releaseTerminal 释放名额。
 func (s *Server) releaseTerminal(id string) {
-	s.termMu.Lock()
-	if s.termBusy != nil {
-		delete(s.termBusy, id)
-	}
-	s.termMu.Unlock()
+	s.terminal.mu.Lock()
+	delete(s.terminal.busy, id)
+	s.terminal.mu.Unlock()
 }
 
 // terminalBusyError 并发冲突时的中文原因。

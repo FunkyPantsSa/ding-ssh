@@ -78,7 +78,7 @@ export async function checkUpdates(manual = false, presentation: 'floating' | 'a
     updateMessageSource.value = result.available ? '发现新版本' : '当前已是最新版本'
     updateVisible.value = result.available && (manual || result.manifest.commit !== dismissedCommit)
   } catch (e) {
-    updateMessageSource.value = String(e)
+	    updateMessageSource.value = e instanceof Error ? e.message : String(e)
   } finally {
     updateBusy.value = false
   }

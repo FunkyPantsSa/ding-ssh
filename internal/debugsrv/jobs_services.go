@@ -18,7 +18,7 @@ func serviceRequest(name string, args map[string]any) (JobRequest, error) {
 	if id == "" || !serviceUnit.MatchString(unit) {
 		return JobRequest{}, fmt.Errorf("%w: sessionId不能为空，unit必须为有效的精确systemd名称", ErrBadInput)
 	}
-	req := JobRequest{SessionID: id, TimeoutMs: 10000, MaxBytes: 262144, Mode: "posix"}
+	req := JobRequest{SessionID: id, TimeoutMs: 10000, MaxBytes: 262144, Mode: "posix", serviceTool: name}
 	switch name {
 	case OpServicesStatus:
 		req.Command = "systemctl --no-pager --no-ask-password show --property=Id,LoadState,ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus,Result -- '" + unit + "'"

@@ -65,6 +65,9 @@ const (
 	CapDisconnect        Capability = "session.disconnect"
 	CapTransferCancel    Capability = "transfer.cancel"
 	CapLocalExec         Capability = "exec.local"
+	CapRemoteExec        Capability = "exec.remote"
+	CapRemoteDiagnostics Capability = "host.diagnostics"
+	CapServiceRestart    Capability = "service.restart"
 	CapCredentialUse     Capability = "credentials.use"
 	CapTrustedAutomation Capability = "automation.trusted"
 	// CapTerminalInput 向终端 / 会话写入数据（等价于在该终端里键入）。
@@ -98,6 +101,7 @@ const (
 var allCapabilities = []Capability{
 	CapRead, CapTerminalRead, CapRemoteFSRead, CapUIInspect, CapConnect, CapDisconnect, CapTransferCancel, CapLocalExec, CapCredentialUse, CapTrustedAutomation, CapTerminalInput, CapUIWrite, CapConfigWrite,
 	CapSecretsRead, CapSecretsWrite, CapRemoteFSWrite, CapSudoCredential, CapLifecycle, CapEval,
+	CapRemoteExec, CapRemoteDiagnostics, CapServiceRestart,
 }
 
 // AllCapabilities 返回全部能力位（副本，调用方可安全修改）。
@@ -121,6 +125,9 @@ var capabilityDescriptions = map[Capability]string{
 	CapDisconnect:        "断开连接：关闭或重连会话，可能中断正在运行的作业。",
 	CapTransferCancel:    "取消传输：停止属于当前调用方的传输，并报告可能残留的文件。",
 	CapLocalExec:         "本机命令执行：以应用的操作系统身份执行任意命令，须完全信任调用方。",
+	CapRemoteExec:        "远端独立执行：使用 SSH 独立通道运行命令和批量任务，可改动目标服务器。",
+	CapRemoteDiagnostics: "远端诊断：读取 Linux 主机指标、进程、systemd 服务状态和服务日志。",
+	CapServiceRestart:    "服务重启：以当前 SSH 用户重启指定的 systemd 服务，每次操作均需系统审批。",
 	CapCredentialUse:     "使用凭据：仅允许应用内部使用保存的凭据，不向调用方导出明文。",
 	CapTrustedAutomation: "完全信任的界面自动化：允许 DOM 交互或任意 JS，能够触发持久化业务变更及宿主绑定；不是沙箱。",
 	CapRead:              "基本读取：应用元信息与安全投影。终端、文件、界面和敏感字段分别要求对应读取权限。",
@@ -182,6 +189,12 @@ func CapabilityLabel(c Capability) string {
 		return i18n.T("取消传输")
 	case CapLocalExec:
 		return i18n.T("本机命令执行")
+	case CapRemoteExec:
+		return i18n.T("远端独立执行")
+	case CapRemoteDiagnostics:
+		return i18n.T("远端诊断")
+	case CapServiceRestart:
+		return i18n.T("服务重启")
 	case CapCredentialUse:
 		return i18n.T("内部使用凭据")
 	case CapTrustedAutomation:
@@ -285,7 +298,7 @@ func (s *Server) CapabilitySnapshot() map[Capability]bool {
 func (s *Server) capabilityRequirementText(tool string) string {
 	if tool == OpExecStart {
 		confirmAction, needConfirm := ToolConfirmAction(tool)
-		text := "能力要求：local=true 仅需本机命令执行（exec.local）；远端 sessionId 需终端输入（terminal.input）。"
+		text := "能力要求：local=true 需本机命令执行（exec.local）；远端 sessionId 需远端独立执行（exec.remote），兼容已有 terminal.input 授权。"
 		if needConfirm {
 			text += fmt.Sprintf("该工具要求独立用户审批：需先 confirm.prepare（action=%s），用户批准后取得 token=… 再调用。", confirmAction)
 		} else {
@@ -295,6 +308,7 @@ func (s *Server) capabilityRequirementText(tool string) string {
 	}
 	caps, _ := ToolCapabilities(tool)
 	confirmAction, needConfirm := ToolConfirmAction(tool)
+	needConfirm = needConfirm && s.opts.TrustedLocal == nil
 	if len(caps) == 0 {
 		base := "能力要求：基础 read；仍须满足客户端身份、目标范围与有效期授权。"
 		if needConfirm {
@@ -316,6 +330,9 @@ func (s *Server) capabilityRequirementText(tool string) string {
 		text += strings.Join(parts, "；")
 	}
 	text += "。"
+	if cap := dedicatedRemoteCapability(tool); cap != "" {
+		text += fmt.Sprintf("也可单独授权%s（%s）。", CapabilityLabel(cap), cap)
+	}
 	if needConfirm {
 		text += fmt.Sprintf("该工具要求独立用户审批：需先 confirm.prepare（action=%s），用户批准后取得 token=… 再调用。", confirmAction)
 	} else {
@@ -602,6 +619,12 @@ func capabilityField(c Capability) (string, bool) {
 		return "capTransferCancel", true
 	case CapLocalExec:
 		return "capLocalExec", true
+	case CapRemoteExec:
+		return "capRemoteExec", true
+	case CapRemoteDiagnostics:
+		return "capRemoteDiagnostics", true
+	case CapServiceRestart:
+		return "capServiceRestart", true
 	case CapCredentialUse:
 		return "capCredentialUse", true
 	case CapTrustedAutomation:

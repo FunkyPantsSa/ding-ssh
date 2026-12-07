@@ -33,7 +33,7 @@ func (c *debugController) sftpHostPatch(ctx context.Context, args map[string]any
 	if err := ctlScopedReadPath(ctx, client, target); err != nil {
 		return nil, err
 	}
-	if err := (debugGate{c}).Allow(debugsrv.CapRemoteFSRead, target); err != nil {
+	if err := c.gateFor(ctx).Allow(debugsrv.CapRemoteFSRead, target); err != nil {
 		return nil, err
 	}
 	dry := ctlArgBool(args, "dryRun")
@@ -41,7 +41,7 @@ func (c *debugController) sftpHostPatch(ctx context.Context, args map[string]any
 		if err := ctlScopedWritePath(ctx, client, target, false); err != nil {
 			return nil, err
 		}
-		if _, err := c.ctlRequireSftpWritePaths(target); err != nil {
+		if _, err := c.ctlRequireSftpWritePaths(ctx, target); err != nil {
 			return nil, err
 		}
 		if err := sshx.ValidateRemoteWritePath(client, c.app.currentDebugSettings().SFTPWriteAllowlist, target, false); err != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -17,6 +18,21 @@ import (
 )
 
 type callerKey struct{}
+type trustedLocalKey struct{}
+
+// IsTrustedLocal reports whether this request was authenticated on the
+// dedicated local AI listener and its host-approved session is still active.
+func IsTrustedLocal(ctx context.Context) bool {
+	lifetime, _ := ctx.Value(trustedLocalKey{}).(context.Context)
+	return lifetime != nil && lifetime.Err() == nil
+}
+
+func auditCallerID(ctx context.Context) string {
+	if ctx.Value(trustedLocalKey{}) != nil {
+		return "local-ai"
+	}
+	return CallerID(ctx)
+}
 
 // CallerID is an authorization identity, never an MCP transport session ID.
 func CallerID(ctx context.Context) string {
@@ -33,15 +49,16 @@ func WithCaller(ctx context.Context, id string) context.Context {
 // ClientPolicy is immutable once issued. An empty target list means no access
 // to that kind of target, unless AllTargets was explicitly authorized.
 type ClientPolicy struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Capabilities []string `json:"capabilities"`
-	ServerIDs    []string `json:"serverIds"`
-	SessionIDs   []string `json:"sessionIds"`
-	ReadPaths    []string `json:"readPaths"`
-	WritePaths   []string `json:"writePaths"`
-	AllTargets   bool     `json:"allTargets"`
-	ExpiresAt    int64    `json:"expiresAt"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Capabilities   []string `json:"capabilities"`
+	ServerIDs      []string `json:"serverIds"`
+	SessionIDs     []string `json:"sessionIds"`
+	ReadPaths      []string `json:"readPaths"`
+	WritePaths     []string `json:"writePaths"`
+	AllTargets     bool     `json:"allTargets"`
+	ServerSessions bool     `json:"serverSessions,omitempty"`
+	ExpiresAt      int64    `json:"expiresAt"`
 }
 
 type clientEntry struct {
@@ -49,33 +66,80 @@ type clientEntry struct {
 	hash   [32]byte
 }
 type ClientRegistry struct {
-	mu      sync.Mutex
-	entries map[string]clientEntry
+	mu       sync.Mutex
+	entries  map[string]clientEntry
+	requests map[string]clientPermissionRequest
 }
 
 func NewClientRegistry() *ClientRegistry {
-	return &ClientRegistry{entries: make(map[string]clientEntry)}
+	return &ClientRegistry{entries: make(map[string]clientEntry), requests: make(map[string]clientPermissionRequest)}
 }
 
 func (r *ClientRegistry) Issue(p ClientPolicy) (ClientPolicy, string, error) {
 	if r == nil {
 		return p, "", errors.New("客户端注册表不可用")
 	}
+	if err := validateClientPolicy(&p); err != nil {
+		return p, "", err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sweepLocked()
+	return r.issueLocked(p)
+}
+
+func validateClientPolicy(p *ClientPolicy) error {
 	if p.ExpiresAt <= time.Now().UnixMilli() || p.ExpiresAt > time.Now().Add(24*time.Hour).UnixMilli() {
-		return p, "", errors.New("客户端有效期必须在未来 24 小时以内")
+		return errors.New("客户端有效期必须在未来 24 小时以内")
 	}
 	for _, c := range p.Capabilities {
 		if _, ok := KnownCapability(c); !ok {
-			return p, "", fmt.Errorf("未知能力 %q", c)
+			return fmt.Errorf("未知能力 %q", c)
 		}
 		if c == string(CapEval) || c == string(CapTrustedAutomation) || c == string(CapLocalExec) || c == string(CapSecretsRead) {
-			return p, "", errors.New("受限客户端不支持任意 JS、本机执行或明文凭据导出；请使用本机所有者的可信连接")
+			return errors.New("受限客户端不支持任意 JS、本机执行或明文凭据导出；请使用本机所有者的可信连接")
 		}
 	}
-	for _, root := range append(append([]string{}, p.ReadPaths...), p.WritePaths...) {
-		if _, err := NormalizeRemotePath(root); err != nil {
-			return p, "", err
+	return p.NormalizeFilePaths()
+}
+
+// NormalizeFilePaths keeps the reviewed and issued scopes in the same form
+// as the operation paths used by the SFTP permission check.
+func (p *ClientPolicy) NormalizeFilePaths() error {
+	read, err := normalizeClientPaths(p.ReadPaths)
+	if err != nil {
+		return fmt.Errorf("客户端可读路径：%w", err)
+	}
+	write, err := normalizeClientPaths(p.WritePaths)
+	if err != nil {
+		return fmt.Errorf("客户端可写路径：%w", err)
+	}
+	p.ReadPaths, p.WritePaths = read, write
+	return nil
+}
+
+func normalizeClientPaths(paths []string) ([]string, error) {
+	var normalized []string
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		path, err := NormalizeRemotePath(raw)
+		if err != nil {
+			return nil, err
 		}
+		if path == "/" || strings.ContainsAny(raw, "\x00\r\n") || strings.TrimSpace(path) != path {
+			return nil, fmt.Errorf("路径 %q 无效，请指定可明确匹配的绝对文件或目录路径", raw)
+		}
+		if !seen[path] {
+			seen[path] = true
+			normalized = append(normalized, path)
+		}
+	}
+	return normalized, nil
+}
+
+func (r *ClientRegistry) issueLocked(p ClientPolicy) (ClientPolicy, string, error) {
+	if len(r.entries) >= 32 {
+		return p, "", errors.New("客户端数量已达上限 32")
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -83,26 +147,17 @@ func (r *ClientRegistry) Issue(p ClientPolicy) (ClientPolicy, string, error) {
 	}
 	token := "dsc_" + hex.EncodeToString(key)
 	p.ID = "client_" + hex.EncodeToString(key[:8])
-	p.Capabilities = append([]string(nil), p.Capabilities...)
-	p.ServerIDs = append([]string(nil), p.ServerIDs...)
-	p.SessionIDs = append([]string(nil), p.SessionIDs...)
-	p.ReadPaths = append([]string(nil), p.ReadPaths...)
-	p.WritePaths = append([]string(nil), p.WritePaths...)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sweepLocked()
-	if len(r.entries) >= 32 {
-		return p, "", errors.New("客户端数量已达上限 32")
-	}
 	r.entries[p.ID] = clientEntry{cloneClientPolicy(p), sha256.Sum256([]byte(token))}
 	return cloneClientPolicy(p), token, nil
 }
 func (r *ClientRegistry) sweepLocked() {
+	now := time.Now()
 	for id, e := range r.entries {
-		if e.policy.ExpiresAt <= time.Now().UnixMilli() {
+		if e.policy.ExpiresAt <= now.UnixMilli() {
 			delete(r.entries, id)
 		}
 	}
+	r.sweepPermissionRequestsLocked(now)
 }
 func (r *ClientRegistry) Authenticate(token string) (ClientPolicy, bool) {
 	if r == nil {
@@ -114,6 +169,13 @@ func (r *ClientRegistry) Authenticate(token string) (ClientPolicy, bool) {
 	r.sweepLocked()
 	for _, e := range r.entries {
 		if subtle.ConstantTimeCompare(hash[:], e.hash[:]) == 1 {
+			for id, request := range r.requests {
+				if request.token != "" && request.approved.ID == e.policy.ID {
+					request.token = ""
+					r.requests[id] = request
+					break
+				}
+			}
 			return cloneClientPolicy(e.policy), true
 		}
 	}
@@ -133,6 +195,7 @@ func (r *ClientRegistry) Revoke(id string) {
 	if r != nil {
 		r.mu.Lock()
 		delete(r.entries, id)
+		r.sweepLocked()
 		r.mu.Unlock()
 	}
 }
@@ -153,6 +216,16 @@ func (r *ClientRegistry) List() []ClientPolicy {
 
 func (s *Server) authenticateClient(r *http.Request) (*http.Request, error) {
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if lifetime := s.opts.TrustedLocal; lifetime != nil {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(host).IsLoopback() || lifetime.Err() != nil || s.opts.Token == "" ||
+			!strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") ||
+			subtle.ConstantTimeCompare([]byte(token), []byte(s.opts.Token)) != 1 {
+			return r, errors.New("invalid or expired local AI session credential")
+		}
+		ctx := WithCaller(r.Context(), "local-owner")
+		return r.WithContext(context.WithValue(ctx, trustedLocalKey{}, lifetime)), nil
+	}
 	if s.opts.Token == "" {
 		return r.WithContext(WithCaller(r.Context(), "local-owner")), nil
 	}
@@ -177,6 +250,9 @@ func hasString(list []string, v string) bool {
 // authorizeInvocation is shared by HTTP and MCP. Host/session identifiers are
 // immutable policy targets; UI selectors and arbitrary node objects are not.
 func (s *Server) authorizeInvocation(ctx context.Context, tool string, args map[string]any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.authorizeInvocationPolicy(ctx, tool, args); err != nil {
 		return err
 	}
@@ -223,7 +299,7 @@ func (s *Server) authorizeInvocationPolicy(ctx context.Context, tool string, arg
 		return errors.New("受限客户端不允许明文凭据、自定义连接对象或本机执行")
 	}
 	if !p.AllTargets {
-		if err := authorizeClientTarget(p, tool, args); err != nil {
+		if err := s.authorizeClientTarget(p, tool, args); err != nil {
 			return err
 		}
 	}
@@ -249,14 +325,15 @@ func (s *Server) authorizeInvocationPolicy(ctx context.Context, tool string, arg
 	return nil
 }
 
-// Targets must come from the exact field consumed by the handler. Looking for
-// any supplied serverId/sessionId lets an unrelated allowed ID mask the real
-// target, or turn an unfiltered global list into an apparently scoped request.
-func authorizeClientTarget(p ClientPolicy, tool string, args map[string]any) error {
-	var serverID, sessionID string
+// Use the same target fields for authorization and for rule drafts. A supplied
+// ID unrelated to the tool's actual target must not appear in either decision.
+func clientToolTargets(tool string, args map[string]any) (serverIDs []string, sessionID string, err error) {
+	var serverID string
 	switch tool {
+	case OpClientPermissionRequest, OpClientPermissionStatus:
+		return nil, "", nil // The request store enforces the authenticated requester ID.
 	case "app.health", "app.permissions", OpAppPreflight, "tools.search", OpJobsGet, OpJobsWait, OpJobsOutput, OpJobsCancel, OpJobsList:
-		return nil // Jobs enforce immutable owner IDs in their own store.
+		return nil, "", nil // Jobs enforce immutable owner IDs in their own store.
 	case "open_tab", OpSessionsConnect:
 		serverID = appctlString(args, "serverId")
 	case OpServersGet, OpServersDelete, OpServersDuplicate, OpServersTest:
@@ -264,14 +341,14 @@ func authorizeClientTarget(p ClientPolicy, tool string, args map[string]any) err
 	case OpServersMoveGroup:
 		ids, ok := appctlStringList(args, "ids")
 		if !ok || len(ids) == 0 {
-			return errors.New("受限批量操作必须指定获授权的服务器")
+			return nil, "", errors.New("受限批量操作必须指定获授权的服务器")
 		}
 		for _, id := range ids {
-			if id == "" || !hasString(p.ServerIDs, id) {
-				return errors.New("服务器不在客户端授权范围内")
+			if id == "" {
+				return nil, "", errors.New("服务器不在客户端授权范围内")
 			}
 		}
-		return nil
+		return ids, "", nil
 	case "read_terminal", "send_input", "scroll_terminal", "resize_terminal", "close_tab", "reconnect_session", "disconnect_session", OpTerminalRun, OpTerminalExpect, OpTerminalSudo:
 		sessionID = appctlString(args, "id")
 	case OpExecStart, OpSessionsGet, OpSessionsWait, OpSessionsDisconnect, OpSessionsReconnect, OpSessionsClose, OpSessionsCloseStatus, OpHostsMetrics, OpProcessesList, OpServicesStatus, OpServicesLogs, OpServicesRestart:
@@ -283,24 +360,41 @@ func authorizeClientTarget(p ClientPolicy, tool string, args map[string]any) err
 				sessionID = appctlString(args, "id")
 			}
 			if tool == OpSftpCancel {
-				var err error
 				sessionID, _, _, err = ParseTransferID(appctlString(args, "transferId"))
 				if err != nil {
-					return err
+					return nil, "", err
 				}
 			}
 		} else {
-			return errors.New("该工具没有安全的目标范围过滤；受限客户端不能调用全局操作")
+			return nil, "", errors.New("该工具没有安全的目标范围过滤；受限客户端不能调用全局操作")
 		}
 	}
 	if serverID != "" {
-		if hasString(p.ServerIDs, serverID) {
+		return []string{serverID}, "", nil
+	}
+	if sessionID == "" {
+		return nil, "", errors.New("会话或服务器不在客户端授权范围内，或缺少精确目标")
+	}
+	return nil, sessionID, nil
+}
+
+func (s *Server) authorizeClientTarget(p ClientPolicy, tool string, args map[string]any) error {
+	serverIDs, sessionID, err := clientToolTargets(tool, args)
+	if err != nil {
+		return err
+	}
+	for _, id := range serverIDs {
+		if !hasString(p.ServerIDs, id) {
+			return errors.New("服务器不在客户端授权范围内")
+		}
+	}
+	if sessionID == "" || hasString(p.SessionIDs, sessionID) {
+		return nil
+	}
+	if resolver, ok := s.opts.Handler.(interface{ SessionServerID(string) string }); ok && p.ServerSessions && len(p.ServerIDs) > 0 {
+		if server := resolver.SessionServerID(sessionID); server != "" && hasString(p.ServerIDs, server) {
 			return nil
 		}
-		return errors.New("服务器不在客户端授权范围内")
-	}
-	if sessionID != "" && hasString(p.SessionIDs, sessionID) {
-		return nil
 	}
 	return errors.New("会话或服务器不在客户端授权范围内，或缺少精确目标")
 }
@@ -340,13 +434,14 @@ func rejectSecurityPatch(tool string, args map[string]any) error {
 }
 
 type ApprovalRequest struct {
-	OperationID string         `json:"operationId"`
-	ClientID    string         `json:"clientId"`
-	Tool        string         `json:"tool"`
-	Action      string         `json:"action"`
-	Summary     string         `json:"summary"`
-	Args        map[string]any `json:"args"`
-	ExpiresAt   int64          `json:"expiresAt"`
+	OperationID        string         `json:"operationId"`
+	ClientID           string         `json:"clientId"`
+	Tool               string         `json:"tool"`
+	Action             string         `json:"action"`
+	Summary            string         `json:"summary"`
+	Args               map[string]any `json:"args"`
+	ExpiresAt          int64          `json:"expiresAt"`
+	HasPermissionDraft bool           `json:"hasPermissionDraft,omitempty"`
 }
 type ApprovalDecision struct {
 	Approved bool
@@ -388,7 +483,7 @@ func (s *Server) approveOperation(ctx context.Context, action, tool string, args
 	opID := "op_" + newSessionID()
 	defer func() {
 		if s.opts.Audits != nil {
-			s.opts.Audits.Append(AuditRecord{Source: "authorization", Tool: "authorization.approve", ClientID: CallerID(ctx), OperationID: opID, OK: resultErr == nil})
+			s.opts.Audits.Append(AuditRecord{Source: "authorization", Tool: "authorization.approve", ClientID: auditCallerID(ctx), OperationID: opID, OK: resultErr == nil})
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -403,6 +498,11 @@ func (s *Server) approveOperation(ctx context.Context, action, tool string, args
 	if tool != "" {
 		if err := s.authorizeInvocation(ctx, tool, args); err != nil {
 			return "", "", 0, err
+		}
+		if tool == OpServicesRestart {
+			if _, err := serviceRequest(tool, args); err != nil {
+				return "", "", 0, err
+			}
 		}
 	} else if cap, ok := CapabilityOfAction(action); ok {
 		if err := s.allowCap(cap, argDetail(args)); err != nil {
@@ -451,13 +551,17 @@ func (s *Server) approveOperation(ctx context.Context, action, tool string, args
 	}
 	state.mu.Unlock()
 	summary := action + "\n" + NormalizeArgsJSON(approvalProjection(args))
-	if !allowed {
+	if !allowed && !IsTrustedLocal(ctx) {
 		if s.opts.Approver == nil {
 			return "", "", 0, errors.New("用户审批不可用：服务端未配置可信审批通道，操作未执行")
 		}
 		approvalCtx, cancel := context.WithTimeout(ctx, DefaultConfirmTTL)
 		defer cancel()
-		decision, err := s.opts.Approver(approvalCtx, ApprovalRequest{opID, caller, tool, action, summary, safeProjection(args).(map[string]any), time.Now().Add(DefaultConfirmTTL).UnixMilli()})
+		_, hasDraft := s.operationPermissionDraft(action, tool, args)
+		decision, err := s.opts.Approver(approvalCtx, ApprovalRequest{
+			OperationID: opID, ClientID: caller, Tool: tool, Action: action, Summary: summary,
+			Args: safeProjection(args).(map[string]any), ExpiresAt: time.Now().Add(DefaultConfirmTTL).UnixMilli(), HasPermissionDraft: hasDraft,
+		})
 		if err != nil {
 			return "", "", 0, fmt.Errorf("用户审批失败：%w", err)
 		}

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {paneDropTarget} from './panes/drop'
-import {ResolveAppClose} from './services/backend'
+import {ResolveAppClose, GetDesktopSession} from './services/backend'
 import {GetWebSessions} from './services/backend'
 import {isWebMode} from './services/web-runtime'
 import UpdatePanel from './components/UpdatePanel.vue'
@@ -114,36 +114,21 @@ function handleImportFile(filePath: string) {
   ui.showSettings('migrate')
 }
 
-onMounted(() => {
-  if (detachedMode.value && detachedSession.value) {
-    if (!sessions.tabs.some(t => t.sessionId === detachedSession.value || t.clientId === detachedSession.value)) {
-      sessions.tabs.push({
-        clientId: detachedSession.value,
-        sessionId: detachedSession.value,
-        serverName: detachedMode.value === 'detached-sftp' ? 'SFTP - ' + detachedSession.value : 'Terminal - ' + detachedSession.value,
-        host: '',
-        user: '',
-        status: 'connected',
-        createdAt: Date.now(),
-        sftpPath: '',
-        kind: 'ssh',
-        node: {
-          id: detachedSession.value,
-          name: detachedSession.value,
-          host: '',
-          port: 22,
-          user: '',
-          group: '',
-          authType: 'password',
-          bgImage: '',
-          blurAmount: 0,
-          envVars: {},
-        },
-      })
-      sessions.activeId = detachedSession.value
-    }
-  }
+const detachedError = ref('')
+async function initializeDetached() {
+  if (!detachedMode.value || !detachedSession.value) return
+  try {
+    const info = await GetDesktopSession(detachedSession.value)
+    const tab = {...info, clientId: info.sessionId, attached: true,
+      sftpPath: detachedMode.value === 'detached-sftp' ? '/tmp' : '/',
+      sftpRoot: detachedMode.value === 'detached-sftp' ? '/tmp' as const : undefined}
+    sessions.tabs = [tab]
+    sessions.activeId = tab.clientId
+    ui.showWorkspace()
+  } catch (e) { detachedError.value = errorText(e) }
+}
 
+onMounted(() => {
   appEventDisposers = [
     EventsOn('app:confirm-close', async () => {
       const confirmed = await confirmAppClose()
@@ -176,6 +161,16 @@ onMounted(() => {
     }),
     EventsOn('menu:open-debug', () => {
       ui.showSettings('debug')
+    }),
+    EventsOn<boolean>('mcp:permission-requested', fromOperation => {
+      if (detachedMode.value) return
+      toast.show(fromOperation ? t('已生成授权规则草稿') : t('收到客户端权限申请'), {
+        key: 'mcp-permission-request', duration: 8000,
+        action: {label: t('查看权限申请'), run: () => {
+          ui.showSettings('debug')
+          void nextTick(() => document.querySelector('[data-ui="debug-permission-requests"]')?.scrollIntoView({block: 'start'}))
+        }},
+      })
     }),
     EventsOn('menu:check-updates', () => {
       void checkUpdates(true)
@@ -359,9 +354,20 @@ function paneIdForTab(tabId: string): string | undefined {
 
 /** 槽位定位：未分屏铺满全区域；分屏按叶子矩形（顶部让出格头高度）。 */
 const PANE_HEADER_H = 28
+const layoutAnimating = ref(false)
+const droppedTabId = ref('')
+let layoutAnimationTimer: ReturnType<typeof setTimeout> | undefined
+let dropHighlightTimer: ReturnType<typeof setTimeout> | undefined
+// Only structural changes animate; divider resizing keeps following the pointer directly.
+watch(() => JSON.stringify(sessions.panes, (key, value) => key === 'size' ? undefined : value), () => {
+  layoutAnimating.value = true
+  clearTimeout(layoutAnimationTimer)
+  layoutAnimationTimer = setTimeout(() => { layoutAnimating.value = false }, 220)
+}, {flush: 'sync'})
+onBeforeUnmount(() => { clearTimeout(layoutAnimationTimer); clearTimeout(dropHighlightTimer) })
 
 function slotStyle(tabId: string) {
-  if (!sessions.splitShown || !paneLayout.value) return {left: '0', top: '0', right: '0', bottom: '0'}
+  if (!sessions.splitShown || !paneLayout.value) return {left: '0px', top: '0px', width: paneSize.value.w + 'px', height: paneSize.value.h + 'px'}
   const leaf = sessions.leafByTabId(tabId)
   if (!leaf) return {display: 'none'}
   const rect = paneLayout.value.leafRects.get(leaf.id)
@@ -430,7 +436,7 @@ function onTerminalDragOver(e: DragEvent) {
   }
   const centerLabel = sessions.leafByTabId(target.sourceId) ? t('交换终端位置') : t('替换此格终端')
   terminalDropPreview.value = {...rect, valid: target.valid,
-    label: target.valid ? (target.direction === null ? centerLabel : t('移动到此处')) : t('空间不足，无法继续分屏')}
+    label: target.valid ? (target.direction === null ? centerLabel : t(({left: '放到左侧', right: '放到右侧', up: '放到上方', down: '放到下方'})[target.direction])) : t('空间不足，无法继续分屏')}
   if (e.dataTransfer) e.dataTransfer.dropEffect = target.valid ? 'move' : 'none'
 }
 
@@ -453,6 +459,11 @@ function onTerminalDrop(e: DragEvent) {
     if (!target.valid) sessions.splitNotice++
     else if (target.paneId) sessions.dropTabOnPane(target.sourceId, target.paneId, target.direction)
     else if (target.direction) sessions.mergeTabsForSplit(target.sourceId, target.targetId, target.direction)
+    if (target.valid) {
+      droppedTabId.value = target.sourceId
+      clearTimeout(dropHighlightTimer)
+      dropHighlightTimer = setTimeout(() => { droppedTabId.value = '' }, 650)
+    }
   }
   clearTerminalDrag()
 }
@@ -614,7 +625,8 @@ onMounted(async () => {
   if (!needsUnlock.value) {
     await settings.load()
     await servers.load()
-    await maybeRestoreLastServers()
+    if (detachedMode.value) await initializeDetached()
+    else await maybeRestoreLastServers()
   }
   window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', onSchemeChange)
 })
@@ -629,7 +641,8 @@ async function doUnlock() {
     unlockPassword.value = ''
     await settings.load()
     await servers.load()
-    await maybeRestoreLastServers()
+    if (detachedMode.value) await initializeDetached()
+    else await maybeRestoreLastServers()
   } catch (e) {
     unlockError.value = errorText(e)
   } finally {
@@ -664,20 +677,19 @@ onBeforeUnmount(() => {
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineCount" />
 
+    <AppUnlock v-if="needsUnlock" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
+    <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->
-    <div v-if="detachedMode === 'detached-terminal'" class="w-full h-full bg-[#0f172a] overflow-hidden flex flex-col p-1">
+    <div v-else-if="detachedMode === 'detached-terminal'" class="detached-workspace detached-terminal">
       <div v-for="tab in sessions.tabs" :key="tab.clientId" class="flex-1 w-full h-full min-h-0">
         <TerminalView v-if="tab.clientId === detachedSession || tab.sessionId === detachedSession" :tab="tab" />
       </div>
     </div>
 
     <!-- 独立 SFTP 窗口模式 -->
-    <div v-else-if="detachedMode === 'detached-sftp'" class="w-full h-full bg-[#0f172a] overflow-hidden flex flex-col p-2">
+    <div v-else-if="detachedMode === 'detached-sftp'" class="detached-workspace detached-sftp">
       <SftpPanel v-if="sessions.activeTab" :tab="sessions.activeTab" class="flex-1 w-full h-full min-h-0" />
     </div>
-
-    <!-- 解锁页 -->
-    <AppUnlock v-else-if="needsUnlock" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
 
     <!-- 主壳 -->
     <AppLayout
@@ -746,6 +758,7 @@ onBeforeUnmount(() => {
                 <div
                   ref="terminalArea"
                   class="relative terminal-drop"
+                  :class="{'pane-layout-animating': layoutAnimating}"
                   :style="{width: paneCanvasSize.width + 'px', height: paneCanvasSize.height + 'px'}"
                   @dragover="onTerminalDragOver"
                   @dragleave="onTerminalDragLeave"
@@ -758,7 +771,7 @@ onBeforeUnmount(() => {
                       class="terminal-slot"
                       :data-tab-id="tab.clientId"
                       :data-state="tab.status"
-                      :class="paneIdForTab(tab.clientId) ? 'split' : ''"
+                      :class="{split: !!paneIdForTab(tab.clientId), 'pane-drop-landed': droppedTabId === tab.clientId}"
                       :style="slotStyle(tab.clientId)"
                       @mousedown="onPaneMousedown(tab.clientId)"
                     >
@@ -768,9 +781,11 @@ onBeforeUnmount(() => {
 
                   <!-- 分屏覆盖层：格头 + 分隔条 + 拖放热区 -->
                   <SplitView v-if="sessions.splitShown" :layout="paneLayout!" />
+                  <Transition name="pane-preview">
                   <div v-if="terminalDropPreview" class="pane-drop-preview" :class="{'is-blocked': !terminalDropPreview.valid}"
                     :style="{left: terminalDropPreview.left + 'px', top: terminalDropPreview.top + 'px', width: terminalDropPreview.width + 'px', height: terminalDropPreview.height + 'px'}"
                     role="status"><span>{{ terminalDropPreview.label }}</span></div>
+                  </Transition>
                 </div>
                 </div>
 

@@ -53,6 +53,9 @@ func (s *Server) invocationCapabilities(ctx context.Context, tool string, args m
 
 func (s *Server) invocationCapabilitiesForTarget(ctx context.Context, tool string, args map[string]any, resolveTarget bool) ([]Capability, error) {
 	caps, _ := ToolCapabilities(tool)
+	if tool != OpExecStart || !appctlBool(args, "local") {
+		caps = remoteToolCapabilities(ctx, s.gate(), tool, caps)
+	}
 	caps = append([]Capability{}, caps...)
 	add := func(c Capability) {
 		for _, current := range caps {
@@ -210,6 +213,13 @@ func (s *Server) handlePreflight(ctx context.Context, args map[string]any) ([]an
 		}
 	}
 	action, confirm := ToolConfirmAction(tool)
+	if tool == OpAppCommand {
+		confirm = appctlCommandRuleFor(appctlString(planned, "id")).confirm
+		if confirm {
+			action = appctlCommandConfirmAction
+		}
+	}
+	confirm = confirm && !IsTrustedLocal(ctx)
 	if confirm {
 		next = append(next, "Call confirm.prepare with the exact tool/action/args, obtain user approval, then invoke the original tool with the returned token.")
 	}

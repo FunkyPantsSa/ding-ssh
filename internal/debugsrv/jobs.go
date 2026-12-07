@@ -63,7 +63,16 @@ type JobRequest struct {
 	MaxBytes       int               `json:"maxBytes"`
 	IdempotencyKey string            `json:"idempotencyKey,omitempty"`
 	Shell          string            `json:"shell,omitempty"`
+	serviceTool    string
 }
+
+func (r JobRequest) RemoteTool() string {
+	if r.serviceTool != "" {
+		return r.serviceTool
+	}
+	return OpExecStart
+}
+
 type JobExecutionResult struct {
 	ExitCode          *int   `json:"exitCode,omitempty"`
 	Signal            string `json:"signal,omitempty"`

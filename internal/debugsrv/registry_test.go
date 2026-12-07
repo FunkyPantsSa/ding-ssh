@@ -60,6 +60,7 @@ func ensureAllRegistrations(t *testing.T) {
 	registerJobsCaps()
 	registerDiscoveryCaps()
 	registerPreflightCaps()
+	registerClientPermissionTools()
 
 	t.Helper()
 	ensureUIRegistrations(t)

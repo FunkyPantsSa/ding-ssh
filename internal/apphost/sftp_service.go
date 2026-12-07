@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"context"
 	"ding-ssh/internal/models"
 )
 
@@ -13,36 +14,36 @@ func NewSFTPService(app *App) *SFTPService {
 	return &SFTPService{app: app}
 }
 
-func (s *SFTPService) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
-	return s.app.SftpList(sessionID, path)
+func (s *SFTPService) SftpList(ctx context.Context, sessionID, path string) ([]models.SFTPEntry, error) {
+	return s.app.SftpList(ctx, sessionID, path)
 }
 
-func (s *SFTPService) SftpMkdir(sessionID, path string) error {
-	return s.app.SftpMkdir(sessionID, path)
+func (s *SFTPService) SftpMkdir(ctx context.Context, sessionID, path string) error {
+	return s.app.SftpMkdir(ctx, sessionID, path)
 }
 
-func (s *SFTPService) SftpRemove(sessionID, path string) error {
-	return s.app.SftpRemove(sessionID, path)
+func (s *SFTPService) SftpRemove(ctx context.Context, sessionID, path string) error {
+	return s.app.SftpRemove(ctx, sessionID, path)
 }
 
-func (s *SFTPService) SftpRename(sessionID, oldPath, newPath string) error {
-	return s.app.SftpRename(sessionID, oldPath, newPath)
+func (s *SFTPService) SftpRename(ctx context.Context, sessionID, oldPath, newPath string) error {
+	return s.app.SftpRename(ctx, sessionID, oldPath, newPath)
 }
 
-func (s *SFTPService) SftpUpload(sessionID, localPath, remotePath string) error {
-	return s.app.SftpUpload(sessionID, localPath, remotePath)
+func (s *SFTPService) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string) error {
+	return s.app.SftpUpload(ctx, sessionID, localPath, remotePath)
 }
 
-func (s *SFTPService) SftpUploadFolder(sessionID, localDir, remoteDir string) error {
-	return s.app.SftpUploadFolder(sessionID, localDir, remoteDir)
+func (s *SFTPService) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) error {
+	return s.app.SftpUploadFolder(ctx, sessionID, localDir, remoteDir)
 }
 
-func (s *SFTPService) SftpDownload(sessionID, remotePath, localPath string) error {
-	return s.app.SftpDownload(sessionID, remotePath, localPath)
+func (s *SFTPService) SftpDownload(ctx context.Context, sessionID, remotePath, localPath string) error {
+	return s.app.SftpDownload(ctx, sessionID, remotePath, localPath)
 }
 
-func (s *SFTPService) SftpDownloadFolder(sessionID, remoteDir, localDir string) error {
-	return s.app.SftpDownloadFolder(sessionID, remoteDir, localDir)
+func (s *SFTPService) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localDir string) error {
+	return s.app.SftpDownloadFolder(ctx, sessionID, remoteDir, localDir)
 }
 
 func (s *SFTPService) SftpCancelTransfer(sessionID, direction, name string) error {
@@ -53,8 +54,8 @@ func (s *SFTPService) SetSftpPathFromTerminal(sessionID, path string) error {
 	return s.app.SetSftpPathFromTerminal(sessionID, path)
 }
 
-func (s *SFTPService) SyncSftpToTerminal(sessionID, path string) error {
-	return s.app.SyncSftpToTerminal(sessionID, path)
+func (s *SFTPService) SyncSftpToTerminal(ctx context.Context, sessionID, path string) error {
+	return s.app.SyncSftpToTerminal(ctx, sessionID, path)
 }
 
 func (s *SFTPService) LocalPathIsDir(path string) (bool, error) {

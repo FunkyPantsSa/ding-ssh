@@ -20,6 +20,7 @@ export {
 
 export {
     AgentIdentity,
+    DesktopSession,
     SSHImportChoice,
     UpdateInfo
 } from "./models.js";
