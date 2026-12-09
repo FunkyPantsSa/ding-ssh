@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import {t as $t} from '../../i18n'
 import {computed, ref, watch} from 'vue'
-import {Button, Dialog, Input} from '../ui'
+import {Button, Dialog, Input, Select, Textarea} from '../ui'
+import Icon from '../Icon.vue'
 import {normalizeGroupPath, splitGroupPath, validateGroupNameInput} from '../../utils/groupTree'
 
 const props = defineProps<{
   modelValue: boolean
   mode: 'create' | 'rename'
   parentPath: string
+  groupPaths: string[]
   initialValue: string
   error: string
   submitting: boolean
@@ -15,11 +17,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
-  submit: [value: string]
+  submit: [values: string[]]
   clearError: []
 }>()
 
 const value = ref('')
+const parent = ref('')
 const localError = ref('')
 const dirty = ref(false)
 
@@ -28,26 +31,29 @@ watch(
   ([open]) => {
     if (!open) return
     value.value = props.initialValue
+    parent.value = props.parentPath
     localError.value = ''
     dirty.value = false
   },
   {immediate: true},
 )
 
-watch(value, (next) => {
+watch([value, parent], ([next, nextParent]) => {
   localError.value = ''
-  dirty.value = next !== props.initialValue
-  if (props.error && next !== props.initialValue) emit('clearError')
+  dirty.value = next !== props.initialValue || nextParent !== props.parentPath
+  if (props.error) emit('clearError')
 })
 
-const targetPath = computed(() => normalizeGroupPath([props.parentPath, value.value.trim()].filter(Boolean).join('/')))
-const previewParts = computed(() => {
+const names = computed(() => value.value.split(/\r?\n/).map(name => name.trim()).filter(Boolean))
+const rawPaths = computed(() => names.value.map(name => [parent.value, name].filter(Boolean).join('/')))
+const paths = computed(() => [...new Set(rawPaths.value.map(path => normalizeGroupPath(path).normalize('NFC')))])
+const previews = computed(() => {
   if (props.mode === 'rename') {
-    return [...splitGroupPath(props.parentPath), value.value.trim() || $t('分组名称')]
+    return [[...splitGroupPath(props.parentPath), value.value.trim() || $t('分组名称')]]
   }
-  const parts = splitGroupPath(targetPath.value)
-  if (!value.value.trim()) parts.push($t('分组名称'))
-  return parts
+  return paths.value.length
+    ? paths.value.map(splitGroupPath)
+    : [[...splitGroupPath(parent.value), $t('分组名称')]]
 })
 
 const validation = computed(() => {
@@ -60,11 +66,9 @@ const validation = computed(() => {
     if (/[\u0000-\u001f\u007f]/.test(leaf)) return $t('分组名称不能包含控制字符')
     return ''
   }
-  const raw = value.value.trim()
-  if (!raw) return $t('请输入分组名称')
-  if (raw.startsWith('/') || raw.endsWith('/')) return $t('分组名称不能以 / 开头或结尾')
-  if (raw.includes('//')) return $t('分组路径不能包含空层级')
-  return validateGroupNameInput(targetPath.value, 6)
+  if (!names.value.length) return $t('请输入分组名称')
+  if (names.value.some(name => name.startsWith('/') || name.endsWith('/'))) return $t('分组名称不能以 / 开头或结尾')
+  return rawPaths.value.map(path => validateGroupNameInput(path.normalize('NFC'))).find(Boolean) ?? ''
 })
 
 const message = computed(() => props.error || localError.value || (dirty.value ? validation.value : ''))
@@ -82,32 +86,53 @@ function submit() {
     localError.value = validation.value
     return
   }
-  emit('submit', value.value.trim())
+  emit('submit', props.mode === 'create' ? paths.value : [value.value.trim()])
 }
 </script>
 
 <template>
-  <Dialog v-model="open" :title="title" :width="440" :close-disabled="submitting">
+  <Dialog v-model="open" :title="title" :width="440" :close-disabled="submitting" initial-focus="#group-editor-input">
     <div class="group-editor">
+      <template v-if="mode === 'create'">
+        <label class="label" for="group-editor-parent">{{ $t('父分组') }}</label>
+        <Select id="group-editor-parent" v-model="parent" :disabled="submitting">
+          <option value="">{{ $t('根目录') }}</option>
+          <option v-for="path in groupPaths" :key="path" :value="path">{{ path }}</option>
+        </Select>
+      </template>
       <label class="label" for="group-editor-input">{{ $t('分组名称') }}</label>
+      <Textarea
+        v-if="mode === 'create'"
+        id="group-editor-input"
+        v-model="value"
+        rows="3"
+        spellcheck="false"
+        :invalid="!!message"
+        :disabled="submitting"
+        :placeholder="$t('每行一个分组，支持父组/子组')"
+        @keydown.ctrl.enter.prevent="submit"
+        @keydown.meta.enter.prevent="submit"
+      />
       <Input
+        v-else
         id="group-editor-input"
         v-model="value"
         autocomplete="off"
         spellcheck="false"
         :aria-invalid="!!message"
-        :placeholder="$t('输入分组名称，支持 父组/子组')"
+        :disabled="submitting"
         @keyup.enter="submit"
       />
-      <div class="preview" :aria-label="$t('分组路径预览')">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
-        <template v-for="(part, index) in previewParts" :key="index">
-          <span v-if="index" class="slash">/</span>
-          <span class="part">{{ part }}</span>
-        </template>
+      <div class="previews" :aria-label="$t('分组路径预览')">
+        <div v-for="parts in previews" :key="parts.join('/')" class="preview" :title="parts.join(' / ')">
+          <Icon name="folder" :size="13" />
+          <template v-for="(part, index) in parts" :key="index">
+            <span v-if="index" class="slash">/</span>
+            <span class="part">{{ part }}</span>
+          </template>
+        </div>
       </div>
-      <p v-if="mode === 'create'" class="hint">{{ $t('支持输入「父组/子组」一次创建多级；当前父级为「{0}」。', [parentPath || $t('根目录')]) }}</p>
-      <p v-else class="hint">{{ $t('只修改当前层名称，子分组与服务器会自动跟随。') }}</p>
+      <p v-if="mode === 'rename'" class="hint">{{ $t('只修改当前层名称，子分组与服务器会自动跟随。') }}</p>
       <p v-if="message" class="error" role="alert">{{ message }}</p>
     </div>
     <template #footer>
@@ -131,6 +156,12 @@ function submit() {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted-foreground);
+}
+.previews {
+  display: grid;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
 }
 .preview {
   display: flex;

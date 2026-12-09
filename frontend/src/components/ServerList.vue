@@ -2,7 +2,7 @@
 import {t as $t} from '../i18n'
 
 import {t} from '../i18n'
-import {ref} from 'vue'
+import {computed, ref} from 'vue'
 
 import Icon from './Icon.vue'
 import ServerDialog from './ServerDialog.vue'
@@ -18,6 +18,7 @@ import ServerRow from './servers/ServerRow.vue'
 import {Button, Dialog, EmptyState, ErrorState} from './ui'
 
 import {useServerManagement} from '../composables/useServerManagement'
+import {collectGroupPaths} from '../utils/groupTree'
 import type {ServerNode} from '../types'
 
 const {
@@ -28,11 +29,12 @@ const {
   groupDragOver, onRowDragStart, onRowDragEnd, onGroupDragOver, onGroupDragLeave, onGroupDrop, connect,
   nodeStatus, testBadge, isActiveNode, remove, groupMenu, openGroupMenu, closeGroupMenu, menuCreateChild,
   menuNewServer, menuRenameGroup, menuRemoveGroup, openGroupManager, openCreateGroup, closeGroupEditor,
-  submitGroupEditor, createGroupAt, renameGroupAt, deleteGroupAt, requestRemoveGroup, confirmGroupDelete,
+  submitGroupEditor, renameGroupAt, deleteGroupAt, requestRemoveGroup, confirmGroupDelete,
   closeGroupDelete, allCount, ungroupedCount, sidebarExpanded, toggleExpanded, collapseAll, selectGroup,
 } = useServerManagement()
 
 const groupDeleting = ref(false)
+const groupPaths = computed(() => collectGroupPaths(groupTree.value))
 
 /** 在“全部服务器”视图里给每行补一个分组路径标签；进入具体分组后由面包屑提供上下文。 */
 function groupLabelFor(node: ServerNode): string {
@@ -151,24 +153,25 @@ async function confirmDeleteGroup() {
       @close="closeGroupMenu"
     />
 
+    <GroupManagerDialog
+      v-model="showGroupManager"
+      :tree="groupTree"
+      :rename-group="renameGroupAt"
+      :delete-group="deleteGroupAt"
+      @create="openCreateGroup"
+    />
+
     <GroupEditorDialog
       :model-value="!!groupEditor"
       :mode="groupEditor?.mode ?? 'create'"
       :parent-path="groupEditor?.parentPath ?? ''"
+      :group-paths="groupPaths"
       :initial-value="groupEditor?.value ?? ''"
       :error="groupEditor?.error ?? ''"
       :submitting="groupEditor?.submitting ?? false"
       @update:model-value="(visible) => { if (!visible) closeGroupEditor() }"
       @submit="submitGroupEditor"
       @clear-error="groupEditor && (groupEditor.error = '')"
-    />
-
-    <GroupManagerDialog
-      v-model="showGroupManager"
-      :tree="groupTree"
-      :create-group="createGroupAt"
-      :rename-group="renameGroupAt"
-      :delete-group="deleteGroupAt"
     />
 
     <Dialog :model-value="!!confirmNode" :title="$t('删除服务器')" :width="420" @update:model-value="(v) => { if (!v) confirmNode = null }">

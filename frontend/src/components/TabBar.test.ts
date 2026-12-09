@@ -11,8 +11,10 @@ const sessions = reactive({
   collectLeaves: vi.fn(() => [{paneActiveId: 'one'}, {paneActiveId: 'two'}]),
   activateTab: vi.fn(), closeTab: vi.fn(), showSplit: vi.fn(), closeSplitGroup: vi.fn(), cancelSplit: vi.fn(),
 })
-const ui = {view: 'workspace', showWorkspace: vi.fn(), openTerminalSidebar: vi.fn()}
+const ui = {view: 'workspace', showWorkspace: vi.fn(), showServers: vi.fn(), requestEditServer: vi.fn(), openTerminalSidebar: vi.fn()}
+const servers = {servers: [{id: 'saved-two'}]}
 vi.mock('../stores/sessions', () => ({useSessionsStore: () => sessions}))
+vi.mock('../stores/servers', () => ({useServersStore: () => servers}))
 vi.mock('../stores/ui', () => ({useUIStore: () => ui}))
 const {showError} = vi.hoisted(() => ({showError: vi.fn()}))
 vi.mock('../composables/useToast', () => ({useToast: () => ({error: showError})}))
@@ -32,7 +34,7 @@ beforeEach(() => {
   sessions.activeId = 'one'
   sessions.tabs = [
     {clientId: 'one', serverName: '第一台', status: 'connected', node: {host: 'one'}},
-    {clientId: 'two', serverName: '第二台', status: 'connected', node: {host: 'two'}},
+    {clientId: 'two', serverName: '第二台', status: 'connected', node: {host: 'two', id: 'saved-two'}},
   ] as SessionTab[]
   sessions.panes = null
   sessions.splitShown = false
@@ -41,6 +43,28 @@ beforeEach(() => {
 afterEach(() => {
   window.getSelection()?.removeAllRanges()
   document.body.innerHTML = ''
+})
+
+it.each([false, true])('edits the saved server and reconnects the targeted tab, side=%s', async side => {
+  const wrapper = mount(TabBar, {props: {side}, global: {stubs: {Icon: true}}})
+  const target = wrapper.get('[data-tab-id="two"]')
+  const menuButton = (label: string) => new DOMWrapper(document.querySelector<HTMLElement>('[data-ui="context-menu"]')!)
+    .findAll('button').find(button => button.text() === label)!
+
+  await target.trigger('contextmenu')
+  await menuButton('编辑服务器配置').trigger('click')
+  expect(ui.showServers).toHaveBeenCalledOnce()
+  expect(ui.requestEditServer).toHaveBeenCalledExactlyOnceWith('saved-two')
+
+  const listener = vi.fn()
+  window.addEventListener('terminal:reconnect-active', listener, {once: true})
+  await target.trigger('contextmenu')
+  await menuButton('重新连接').trigger('click')
+  expect(listener.mock.calls[0]?.[0].detail).toBe('two')
+  expect(sessions.activateTab).toHaveBeenCalledExactlyOnceWith('two')
+  expect(sessions.tabs.map(tab => tab.clientId)).toEqual(['one', 'two'])
+  window.removeEventListener('terminal:reconnect-active', listener)
+  wrapper.unmount()
 })
 
 describe('session tab copy actions', () => {

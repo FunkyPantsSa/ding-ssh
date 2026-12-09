@@ -10,6 +10,7 @@ import {isWebMode} from '../services/web-runtime'
 import Icon from './Icon.vue'
 import SessionTabLabel from './SessionTabLabel.vue'
 import {useSessionsStore} from '../stores/sessions'
+import {useServersStore} from '../stores/servers'
 import {useUIStore} from '../stores/ui'
 import {getDisplayRect, getElementRect} from '../utils/dom'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
@@ -21,6 +22,7 @@ import type {PaneDirection, SessionTab, SplitDirection} from '../types'
 import {DIVIDER_PX, MIN_PANE_HEIGHT, MIN_PANE_WIDTH} from '../panes/layout'
 
 const sessions = useSessionsStore()
+const servers = useServersStore()
 const ui = useUIStore()
 const toast = useToast()
 
@@ -120,7 +122,7 @@ function activateSplitGroup() {
 const tabMenu = ref<{x: number; y: number; clientId: string; splitGroup?: boolean} | null>(null)
 const {menuEl: tabMenuEl, menuStyle: tabMenuStyle, place: placeTabMenu} = useMenuPlacement()
 const {menuEl: splitMenuEl, menuStyle: splitMenuStyle, place: placeSplitMenu} = useMenuPlacement()
-type MemberAction = 'host' | 'name' | 'duplicate' | 'terminal' | 'sftp'
+type MemberAction = 'host' | 'name' | 'duplicate' | 'edit' | 'reconnect' | 'terminal' | 'sftp'
 const submenu = ref<MemberAction | 'split' | null>(null)
 let submenuTrigger: HTMLElement | null = null
 const splitCloseTimer = ref<ReturnType<typeof setTimeout> | null>(null)
@@ -326,6 +328,8 @@ const memberActions: Array<{key: MemberAction; label: string; icon: string}> = [
   {key: 'host', label: '复制 IP', icon: 'clipboard-copy'},
   {key: 'name', label: '复制名称', icon: 'clipboard-copy'},
   {key: 'duplicate', label: '复制终端', icon: 'copy'},
+  {key: 'edit', label: '编辑服务器配置', icon: 'pencil'},
+  {key: 'reconnect', label: '重新连接', icon: 'refresh'},
   ...(!isWebMode() ? [
     {key: 'terminal' as const, label: '独立窗口终端', icon: 'terminal'},
     {key: 'sftp' as const, label: '独立窗口 SFTP', icon: 'folder'},
@@ -342,6 +346,8 @@ function memberLabel(tab: SessionTab, index: number): string {
 function memberDisabled(tab: SessionTab): boolean {
   if (submenu.value === 'host') return tab.kind === 'local' || !(tab.host || tab.node.host)
   if (submenu.value === 'sftp') return tab.kind === 'local' || !tab.sessionId || tab.status !== 'connected'
+  if (submenu.value === 'edit') return !canEditServer(tab)
+  if (submenu.value === 'reconnect') return tab.status === 'connecting'
   return submenu.value === 'terminal' && (!tab.sessionId || tab.status !== 'connected')
 }
 function runMemberAction(tab: SessionTab) {
@@ -349,8 +355,28 @@ function runMemberAction(tab: SessionTab) {
   if (submenu.value === 'host') void copyTabHost(tab.clientId)
   else if (submenu.value === 'name') void copyTabName(tab.clientId)
   else if (submenu.value === 'duplicate') duplicateTab(tab.clientId)
+  else if (submenu.value === 'edit') editServer(tab)
+  else if (submenu.value === 'reconnect') restartTab(tab)
   else if (submenu.value === 'terminal') openDetachedTerminal(tab)
   else if (submenu.value === 'sftp') openDetachedSFTP(tab)
+}
+
+function canEditServer(tab?: SessionTab) {
+  return !!tab && tab.kind !== 'local' && servers.servers.some(server => server.id === tab.node.id)
+}
+
+function editServer(tab?: SessionTab) {
+  if (!tab || !canEditServer(tab)) return
+  closeTabMenu()
+  ui.showServers()
+  ui.requestEditServer(tab.node.id)
+}
+
+function restartTab(tab?: SessionTab) {
+  if (!tab || tab.status === 'connecting') return
+  activate(tab.clientId)
+  closeTabMenu()
+  window.dispatchEvent(new CustomEvent('terminal:reconnect-active', {detail: tab.clientId}))
 }
 function layoutOption(direction: PaneDirection) {
   const count = splitGroupTabs.value.length
@@ -669,6 +695,11 @@ onBeforeUnmount(() => {
         </button>
         <button class="!flex items-center gap-1.5" @click="copyTabName(tabMenu.clientId)">
           <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}</button>
+        <div class="divider-h my-1"></div>
+        <button v-if="canEditServer(tabMenuTab)" class="!flex items-center gap-1.5" @click="editServer(tabMenuTab)">
+          <Icon name="pencil" :size="13" />{{ $t('编辑服务器配置') }}</button>
+        <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.status === 'connecting'" @click="restartTab(tabMenuTab)">
+          <Icon name="refresh" :size="13" />{{ $t('重新连接') }}</button>
         <div class="divider-h my-1"></div>
         <button class="!flex items-center gap-1.5 justify-between w-full" type="button" aria-haspopup="true"
           :disabled="!splitTarget" :title="splitTarget ? t('相对 {0} 放置', [splitTarget.serverName]) : t('没有可用的目标终端')"

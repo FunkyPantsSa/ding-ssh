@@ -6,14 +6,6 @@ function sortPaths(list: string[]): string[] {
   return [...new Set(list)].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN', {numeric: true}))
 }
 
-/** 把 path 及其所有祖先加入列表（后端也会补齐，这里用于乐观更新）。 */
-function withAncestors(list: string[], path: string): string[] {
-  const next = [...list]
-  for (const ancestor of groupAncestors(path)) next.push(ancestor)
-  next.push(path)
-  return next
-}
-
 export const useGroupsStore = defineStore('groups', {
   state: () => ({
     list: [] as string[],
@@ -24,11 +16,9 @@ export const useGroupsStore = defineStore('groups', {
       this.list = sortPaths(await groupService.list())
       this.loaded = true
     },
-    async add(path: string) {
-      const target = normalizeGroupPath(path)
-      if (!target) return
-      await groupService.add(target)
-      this.list = sortPaths(withAncestors(this.list, target))
+    async addMany(paths: string[]) {
+      await groupService.addMany(paths)
+      this.list = sortPaths([...this.list, ...paths.flatMap(path => [...groupAncestors(path), path])])
     },
     async rename(path: string, newLeaf: string) {
       const oldPath = normalizeGroupPath(path)

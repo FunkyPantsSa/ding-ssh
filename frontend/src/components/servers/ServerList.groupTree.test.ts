@@ -17,7 +17,7 @@ vi.mock('../../services/ssh', () => ({
   },
 }))
 vi.mock('../../services/groups', () => ({
-  groupService: {list: vi.fn(), add: vi.fn(), rename: vi.fn(), remove: vi.fn()},
+  groupService: {list: vi.fn(), addMany: vi.fn(), rename: vi.fn(), remove: vi.fn()},
 }))
 vi.mock('../../services/credentials', () => ({
   credentialService: {list: vi.fn(), save: vi.fn(), remove: vi.fn()},
@@ -147,7 +147,7 @@ describe('nested group tree', () => {
     await wrapper.get('[aria-label="新建分组"]').trigger('click')
     await flushPromises()
 
-    const input = document.querySelector<HTMLInputElement>('#group-editor-input')!
+    const input = document.querySelector<HTMLTextAreaElement>('#group-editor-input')!
     input.value = '测试环境/预发'
     input.dispatchEvent(new Event('input', {bubbles: true}))
     await wrapper.vm.$nextTick()
@@ -155,8 +155,36 @@ describe('nested group tree', () => {
     save.click()
     await flushPromises()
 
-    expect(groupService.add).toHaveBeenCalledWith('测试环境/预发')
+    expect(groupService.addMany).toHaveBeenCalledWith(['测试环境/预发'])
     expect(wrapper.find('[data-group-path="测试环境/预发"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('changes parent and creates multiple relative paths together from the group manager', async () => {
+    const wrapper = await mountList()
+    await wrapper.get('[aria-label="分组管理"]').trigger('click')
+    const east = Array.from(document.querySelectorAll<HTMLElement>('.row'))
+      .find(row => row.querySelector('.row-name')?.textContent === '华东')!
+    east.querySelector<HTMLButtonElement>('[aria-label="新建子分组"]')!.click()
+    await flushPromises()
+
+    const parent = document.querySelector<HTMLSelectElement>('#group-editor-parent')!
+    expect(parent.value).toBe('生产环境/华东')
+    parent.value = '测试环境'
+    parent.dispatchEvent(new Event('change', {bubbles: true}))
+    const input = document.querySelector<HTMLTextAreaElement>('#group-editor-input')!
+    input.value = '预发\n服务 / 日志\n预发'
+    input.dispatchEvent(new Event('input', {bubbles: true}))
+    await wrapper.vm.$nextTick()
+    const previews = Array.from(document.querySelectorAll<HTMLElement>('.preview'), item => item.title)
+    expect(previews).toEqual(['测试环境 / 预发', '测试环境 / 服务 / 日志'])
+    const save = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === '保存')!
+    save.click()
+    await flushPromises()
+
+    expect(groupService.addMany).toHaveBeenCalledExactlyOnceWith(['测试环境/预发', '测试环境/服务/日志'])
+    expect(wrapper.find('[data-group-path="测试环境/预发"]').exists()).toBe(true)
+    expect(wrapper.find('[data-group-path="测试环境/服务/日志"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

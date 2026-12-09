@@ -44,6 +44,13 @@ export function AddGroup(path: string): $CancellablePromise<void> {
     return $Call.ByID(1765965215, path);
 }
 
+/**
+ * AddGroups 保存整批分组路径及其缺失的祖先。
+ */
+export function AddGroups(paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(2678864516, paths);
+}
+
 export function ApplyDebugPreset(mode: string): $CancellablePromise<void> {
     return $Call.ByID(1783565137, mode);
 }

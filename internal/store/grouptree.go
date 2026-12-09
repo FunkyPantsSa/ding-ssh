@@ -92,23 +92,26 @@ func (s *SQLiteGroupTreeStore) List() ([]string, error) {
 
 // Add 创建分组路径及所有隐式祖先；已存在时幂等。
 func (s *SQLiteGroupTreeStore) Add(path string) error {
+	return s.AddMany([]string{path})
+}
+
+func (s *SQLiteGroupTreeStore) AddMany(paths []string) error {
 	start := time.Now()
-	normalized, err := NormalizeGroupPath(path)
-	if err != nil {
-		logx.Warnf("[store] 新增分组被拒（路径非法）: path=%q err=%v", path, err)
+	levels, err := groupPathsWithAncestors(paths)
+	if err != nil || len(levels) == 0 {
 		return err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		logx.Errorf("[store] 新增分组失败（开启事务）: path=%q err=%v", normalized, err)
+		logx.Errorf("[store] 新增分组失败（开启事务）: err=%v", err)
 		return fmt.Errorf(i18n.T("新增分组失败: %w"), err)
 	}
 	defer tx.Rollback()
 	created := 0
-	for _, p := range append(GroupAncestors(normalized), normalized) {
+	for _, p := range levels {
 		res, ierr := tx.Exec(`INSERT INTO groups (name) VALUES (?) ON CONFLICT(name) DO NOTHING`, p)
 		if ierr != nil {
-			logx.Errorf("[store] 新增分组失败（写入分组行）: path=%q level=%q err=%v", normalized, p, ierr)
+			logx.Errorf("[store] 新增分组失败（写入分组行）: path=%q err=%v", p, ierr)
 			return fmt.Errorf(i18n.T("新增分组失败: %w"), ierr)
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
@@ -116,11 +119,10 @@ func (s *SQLiteGroupTreeStore) Add(path string) error {
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		logx.Errorf("[store] 新增分组失败（提交事务）: path=%q err=%v", normalized, err)
+		logx.Errorf("[store] 新增分组失败（提交事务）: err=%v", err)
 		return fmt.Errorf(i18n.T("新增分组失败: %w"), err)
 	}
-	logx.Infof("[store] 新增分组成功(SQLite tree): path=%q created=%d depth=%d elapsed=%s",
-		normalized, created, GroupDepth(normalized), time.Since(start))
+	logx.Infof("[store] 新增分组成功(SQLite tree): created=%d elapsed=%s", created, time.Since(start))
 	return nil
 }
 

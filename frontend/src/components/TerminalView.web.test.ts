@@ -7,17 +7,29 @@ import {useSettingsStore} from '../stores/settings'
 import {getDebugTerminal} from '../debug/registry'
 import {AttachWebSession, DetachWebSession, AttachDesktopSession} from '../services/backend'
 import {reconnect, sshService} from '../services/ssh'
-import type {ServerNode} from '../types'
+import type {ServerNode, SessionStatus} from '../types'
 
-const mocks = vi.hoisted(() => ({webMode: true, takenOver: false, stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver}}))
+const mocks = vi.hoisted(() => ({
+  webMode: true, takenOver: false, write: vi.fn(),
+  status: undefined as undefined | ((event: {status: SessionStatus; message?: string}) => void),
+  output: undefined as undefined | ((bytes: Uint8Array) => void),
+  stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver},
+}))
 vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
 vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
-  onSessionOutput: () => () => {}, onSessionProgress: () => () => {}, onSessionStatus: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
+  onSessionOutput: () => () => {}, onSessionProgress: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
+  onSessionStatus: (_: string, handler: typeof mocks.status) => {
+    mocks.status = handler
+    return () => { mocks.status = undefined }
+  },
   reconnect: vi.fn(),
   sshService: {connect: vi.fn(), connectLocal: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined)},
 }))
-vi.mock('../services/terminal-stream', () => ({openTerminalStream: () => mocks.stream}))
+vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, output: typeof mocks.output) => {
+  mocks.output = output
+  return mocks.stream
+}}))
 vi.mock('../services/zmodem', () => ({attachZmodem: () => ({consume: vi.fn(), dispose: vi.fn(), active: () => false})}))
 vi.mock('../services/recent', () => ({recordRecentServer: vi.fn()}))
 vi.mock('../services/desktop', () => ({ClipboardGetText: vi.fn()}))
@@ -32,7 +44,7 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   open() {}
   refresh() {}
   reset() {}
-  write() {}
+  write(data: string | Uint8Array, parsed?: () => void) { mocks.write(data); parsed?.() }
   focus() {}
   dispose() {}
   clearTextureAtlas() {}
@@ -51,6 +63,8 @@ const node: ServerNode = {id: 'node', name: 'remote', host: 'example.com', port:
 let wrapper: ReturnType<typeof mount> | undefined
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.status = undefined
+  mocks.output = undefined
   mocks.takenOver = false
   mocks.webMode = true
   vi.stubGlobal('ResizeObserver', class {observe() {} disconnect() {}})
@@ -58,12 +72,13 @@ beforeEach(() => {
   const settings = useSettingsStore()
   settings.webGLEnabled = false
   settings.sysInfoCollectEnabled = false
+  settings.terminalColorMode = 'auto'
   vi.mocked(AttachWebSession).mockResolvedValue({sessionId: 'saved', server: 'remote'})
   vi.mocked(reconnect).mockResolvedValue({sessionId: 'saved', server: 'remote'})
   vi.mocked(sshService.connect).mockResolvedValue({sessionId: 'saved', server: 'remote'})
   vi.mocked(sshService.connectLocal).mockResolvedValue({sessionId: 'saved', server: '服务端终端'})
 })
-afterEach(() => {wrapper?.unmount(); wrapper = undefined; vi.unstubAllGlobals()})
+afterEach(() => {wrapper?.unmount(); wrapper = undefined; vi.useRealTimers(); vi.unstubAllGlobals()})
 
 async function setup(local = false) {
   const sessions = useSessionsStore()
@@ -94,6 +109,49 @@ it('keeps failed SSH reconnects disconnected so automatic retry remains availabl
   await retry()
   expect(tab.status).toBe('disconnected')
   expect(tab.message).toContain('connection refused')
+})
+
+it('automatically retries with increasing delays and shows a prompt without a keystroke', async () => {
+  const {tab} = await setup()
+  vi.useFakeTimers()
+  vi.mocked(reconnect).mockRejectedValueOnce(new Error('connection refused')).mockRejectedValueOnce(new Error('still offline'))
+  vi.mocked(reconnect).mockImplementationOnce(async () => {
+    mocks.output!(new TextEncoder().encode('logged-in> '))
+    return {sessionId: 'saved', server: 'remote'}
+  })
+  mocks.status!({status: 'disconnected'})
+  mocks.status!({status: 'disconnected'})
+
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(reconnect).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(reconnect).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(4999)
+  expect(reconnect).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(reconnect).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(9999)
+  expect(reconnect).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(61)
+  expect(reconnect).toHaveBeenCalledTimes(3)
+  expect(tab.status).toBe('connected')
+  expect(mocks.write.mock.calls.filter(([data]) => typeof data === 'string').flat().join('')).toContain('第 3 次尝试')
+  expect(mocks.write.mock.calls.some(([data]) => data instanceof Uint8Array && new TextDecoder().decode(data) === 'logged-in> ')).toBe(true)
+  expect(mocks.stream.send).not.toHaveBeenCalled()
+  expect(mocks.stream.sendInteractive).not.toHaveBeenCalled()
+})
+
+it('restarts a connected tab with updated settings and keeps its tab identity', async () => {
+  const {tab} = await setup()
+  const sessions = useSessionsStore()
+  sessions.syncServerNode({...node, host: 'updated.example.com'})
+  window.dispatchEvent(new CustomEvent('terminal:reconnect-active', {detail: tab.clientId}))
+  await flushPromises()
+
+  expect(sshService.disconnect).toHaveBeenCalledExactlyOnceWith('saved')
+  expect(sshService.connect).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({host: 'updated.example.com'}), 80, 24, true)
+  expect(tab.status).toBe('connected')
+  expect(sessions.tabs.map(item => item.clientId)).toEqual([tab.clientId])
 })
 
 it('takes an existing stream back without restarting SSH', async () => {

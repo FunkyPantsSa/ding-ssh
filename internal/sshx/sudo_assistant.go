@@ -15,13 +15,15 @@ import (
 const sudoPromptLifetime = 30 * time.Second
 
 var (
-	sudoCommand = regexp.MustCompile(`^(?:sudo|/usr/bin/sudo|/bin/sudo)[ \t]+-(?:i|s)[ \t]*$`)
-	sudoPrompt  = regexp.MustCompile(`(?i)^\[sudo\][ \t]+(?:password for ([^:\r\n]+):|([^:\r\n：]+?)[ \t]*的密码[：:])[ \t]*$`)
-	sudoColor   = regexp.MustCompile("\x1b\\[[0-9;]*m")
-	sudoOSC     = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+	sudoCommand  = regexp.MustCompile(`^(?:sudo|/usr/bin/sudo|/bin/sudo)[ \t]+-(?:i|s)[ \t]*$`)
+	sudoPrompt   = regexp.MustCompile(`(?i)^\[sudo\][ \t]+(?:password for ([^:\r\n]+):|([^:\r\n：]+?)[ \t]*的密码[：:])[ \t]*$`)
+	sudoRSPrompt = regexp.MustCompile(`(?i)^\[sudo: authenticate\][ \t]+(?:password|密码)[：:][ \t]*$`)
+	sudoColor    = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	sudoOSC      = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
 	// A plain su switches users on the same host. Subsequent sudo prompts still
 	// require the SSH login user before a saved password can be offered or sent.
 	sudoUserSwitch = regexp.MustCompile(`^(?:su|/usr/bin/su|/bin/su)(?:[ \t]+(?:-|--login|-l))?(?:[ \t]+[A-Za-z_][A-Za-z0-9_.-]*\$?)?[ \t]*$`)
+	sudoOtherShell = regexp.MustCompile(`(?:^|[;&| \t])(?:/(?:usr/)?bin/)?sudo[ \t]+(?:[^;&|]*[ \t])?(?:-[A-Za-z]*[isu][A-Za-z]*|--(?:login|shell|user)(?:=[^ \t]+)?|(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|fish|dash|ksh))(?:[ \t]|$)`)
 	// Other nested destinations (including su -c) cannot be mapped back to the
 	// saved server. Disable the assistant until this SSH session is reconnected.
 	sudoNested = regexp.MustCompile(`(?:^|[;&| \t])(?:ssh|mosh|(?:/(?:usr/)?bin/)?su|telnet|tmux|screen|docker|podman|kubectl|exec)(?:[ \t]|$)`)
@@ -47,7 +49,7 @@ func (s *Session) sudoEventLocked(state string, sensitive bool) models.SudoPromp
 	return models.SudoPromptEvent{
 		Sequence:  s.sudoSequence,
 		RequestID: s.sudo.requestID, State: state, User: s.sudo.user,
-		HasSavedPassword: !s.sudo.submitted && s.sudo.user == s.server.User &&
+		HasSavedPassword: !s.sudo.submitted && s.sudo.user != "" && s.sudo.user == s.server.User &&
 			(s.server.AuthType == "password" || s.server.AuthType == "") && s.server.Password != "",
 		Retry: s.sudo.submitted, Sensitive: sensitive, ExpiresAt: s.sudo.until.UnixMilli(),
 		AutoSubmitDelaySeconds: models.NormalizeSudoAutoSubmitDelaySeconds(s.server.SudoAutoSubmitDelaySeconds),
@@ -91,9 +93,16 @@ func (s *Session) observeSudoOutput(data []byte) {
 		visible := sudoColor.ReplaceAllString(sudoOSC.ReplaceAllString(st.output, ""), "")
 		last := visible[strings.LastIndexAny(visible, "\r\n")+1:]
 		match := sudoPrompt.FindStringSubmatch(last)
-		if len(match) > 0 && !strings.ContainsAny(last, "\x1b\b\x7f") {
+		anonymous := sudoRSPrompt.MatchString(last)
+		if (len(match) > 0 || anonymous) && !strings.ContainsAny(last, "\x1b\b\x7f") {
 			if st.requestID == "" {
-				st.user = strings.TrimSpace(match[1] + match[2])
+				st.user = ""
+				if len(match) > 0 {
+					st.user = strings.TrimSpace(match[1] + match[2])
+				} else if !s.sudoAccountMayHaveChanged {
+					// Ubuntu sudo-rs omits the user in its default PAM prompt.
+					st.user = s.server.User
+				}
 				st.requestID = uuid.NewString()
 				state := "prompt"
 				if st.muted {
@@ -132,6 +141,13 @@ func (s *Session) writeTerminal(data []byte, command string, interactive bool) e
 	hadPrompt := st.requestID != ""
 	hadOperation := !st.until.IsZero()
 	enter := string(data) == "\r" || string(data) == "\n"
+	command = strings.TrimSpace(command)
+	loginSudo := sudoCommand.MatchString(command)
+	if enter && (sudoUserSwitch.MatchString(command) || (!loginSudo && sudoOtherShell.MatchString(command))) {
+		// A sudo-rs prompt without a username cannot establish the identity
+		// of a shell reached after an explicit account or privilege switch.
+		s.sudoAccountMayHaveChanged = true
+	}
 	if interactive && enter && command != "" && sudoNested.MatchString(command) && !sudoUserSwitch.MatchString(strings.TrimSpace(command)) {
 		st.disabled = true
 	}
@@ -139,7 +155,7 @@ func (s *Session) writeTerminal(data []byte, command string, interactive bool) e
 		// Multiline pastes can change destination before the final visible line.
 		st.disabled = true
 	}
-	if interactive && enter && sudoCommand.MatchString(strings.TrimLeft(command, " \t")) &&
+	if interactive && enter && loginSudo &&
 		s.server.SudoAutoFill && !s.server.JumpServerMode && !st.disabled {
 		*st = sudoAssistantState{until: time.Now().Add(sudoPromptLifetime)}
 	} else if len(data) > 0 {
@@ -192,7 +208,7 @@ func (s *Session) submitSudoPassword(requestID, password string, saved bool) err
 	s.mu.Lock()
 	st := &s.sudo
 	if requestID == "" || requestID != st.requestID || s.closed || s.closing || s.reconnecting || time.Now().After(st.until) ||
-		(saved && (st.submitted || st.user != s.server.User || (s.server.AuthType != "password" && s.server.AuthType != ""))) {
+		(saved && (st.submitted || st.user == "" || st.user != s.server.User || (s.server.AuthType != "password" && s.server.AuthType != ""))) {
 		s.mu.Unlock()
 		s.writeMu.Unlock()
 		return sudoExpired()

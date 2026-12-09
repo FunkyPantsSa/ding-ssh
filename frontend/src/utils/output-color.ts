@@ -564,7 +564,11 @@ export class Colorizer {
     this.commands = []
   }
 
-  /** 会话结束 / 关闭时把挂起的半行补写出去。 */
+  get hasPendingOutput(): boolean {
+    return this.pending.length > 0
+  }
+
+  /** 把挂起的半行补写出去。 */
   flush(): Uint8Array {
     if (!this.pending) return EMPTY
     const line = this.pending

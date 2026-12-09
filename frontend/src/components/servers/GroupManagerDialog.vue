@@ -8,12 +8,14 @@ import {groupParent, type GroupNode} from '../../utils/groupTree'
 const props = defineProps<{
   modelValue: boolean
   tree: GroupNode[]
-  createGroup: (parentPath: string, name: string) => Promise<string>
   renameGroup: (path: string, newLeaf: string) => Promise<string>
   deleteGroup: (path: string, keepChildren: boolean) => Promise<string>
 }>()
 
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+  create: [parent: string]
+}>()
 
 const open = computed({
   get: () => props.modelValue,
@@ -30,15 +32,6 @@ function flatten(nodes: GroupNode[], out: GroupNode[] = []): GroupNode[] {
 
 const rows = computed(() => flatten(props.tree))
 
-const rootValue = ref('')
-const rootError = ref('')
-const rootSubmitting = ref(false)
-
-const addParent = ref<string | null>(null)
-const addValue = ref('')
-const addError = ref('')
-const adding = ref(false)
-
 const editPath = ref('')
 const editValue = ref('')
 const editError = ref('')
@@ -53,11 +46,6 @@ watch(
   () => props.modelValue,
   (visible) => {
     if (!visible) return
-    rootValue.value = ''
-    rootError.value = ''
-    addParent.value = null
-    addValue.value = ''
-    addError.value = ''
     editPath.value = ''
     editValue.value = ''
     editError.value = ''
@@ -67,45 +55,10 @@ watch(
   {immediate: true},
 )
 
-async function submitRoot() {
-  if (rootSubmitting.value) return
-  rootError.value = ''
-  rootSubmitting.value = true
-  rootError.value = await props.createGroup('', rootValue.value)
-  rootSubmitting.value = false
-  if (!rootError.value) rootValue.value = ''
-}
-
-function startAdd(parent: string) {
-  addParent.value = parent
-  addValue.value = ''
-  addError.value = ''
-  editPath.value = ''
-  deletePath.value = ''
-}
-
-async function submitAdd() {
-  if (adding.value || addParent.value === null) return
-  adding.value = true
-  addError.value = await props.createGroup(addParent.value, addValue.value)
-  adding.value = false
-  if (!addError.value) {
-    addParent.value = null
-    addValue.value = ''
-  }
-}
-
-function cancelAdd() {
-  addParent.value = null
-  addValue.value = ''
-  addError.value = ''
-}
-
 function startEdit(node: GroupNode) {
   editPath.value = node.path
   editValue.value = node.name
   editError.value = ''
-  addParent.value = null
   deletePath.value = ''
 }
 
@@ -128,7 +81,6 @@ function startDelete(node: GroupNode) {
   deleteKeepChildren.value = false
   deleteError.value = ''
   editPath.value = ''
-  addParent.value = null
 }
 
 async function submitDelete() {
@@ -155,17 +107,10 @@ function nodeCountLabel(node: GroupNode): string {
   <Dialog v-model="open" :title="$t('分组管理')" :width="560">
     <div class="manager">
       <div class="root-create">
-        <Input
-          v-model="rootValue"
-          :aria-label="$t('新建分组')"
-          :placeholder="$t('新建分组，支持 父组/子组')"
-          @keyup.enter="submitRoot"
-        />
-        <Button variant="primary" size="sm" :disabled="rootSubmitting || !rootValue.trim()" @click="submitRoot">
-          {{ rootSubmitting ? $t('保存中…') : $t('添加') }}
+        <Button variant="primary" size="sm" @click="emit('create', '')">
+          <Icon name="folder-plus" :size="13" />{{ $t('新建分组') }}
         </Button>
       </div>
-      <p v-if="rootError" class="error" role="alert">{{ rootError }}</p>
       <p class="hint">{{ $t('每一行右侧的 + 可在该分组下新建子分组；重命名只改当前层。') }}</p>
 
       <div v-if="!rows.length" class="empty">{{ $t('暂无分组，服务器节点使用的分组会自动出现。') }}</div>
@@ -181,7 +126,7 @@ function nodeCountLabel(node: GroupNode): string {
             <span class="row-name" :title="node.path">{{ node.name }}</span>
             <span class="row-count" :title="nodeCountLabel(node)">{{ node.total }}</span>
             <span class="row-actions">
-              <button type="button" class="row-action" :title="$t('新建子分组')" :aria-label="$t('新建子分组')" @click="startAdd(node.path)"><Icon name="folder-plus" :size="13" /></button>
+              <button type="button" class="row-action" :title="$t('新建子分组')" :aria-label="$t('新建子分组')" @click="emit('create', node.path)"><Icon name="folder-plus" :size="13" /></button>
               <button type="button" class="row-action" :title="$t('重命名')" :aria-label="$t('重命名')" @click="startEdit(node)"><Icon name="pencil" :size="13" /></button>
               <button type="button" class="row-action danger" :title="$t('删除')" :aria-label="$t('删除')" @click="startDelete(node)"><Icon name="trash" :size="13" /></button>
             </span>
@@ -194,14 +139,6 @@ function nodeCountLabel(node: GroupNode): string {
             <Button variant="ghost" size="sm" @click="cancelEdit">{{ $t('取消') }}</Button>
           </div>
           <p v-if="editPath === node.path && editError" class="error">{{ editError }}</p>
-
-          <div v-if="addParent === node.path" class="inline-editor">
-            <span class="prefix">{{ node.path }} /</span>
-            <Input v-model="addValue" :aria-label="$t('新分组名称')" :placeholder="$t('支持 父组/子组')" class="flex-1" @keyup.enter="submitAdd" />
-            <Button variant="primary" size="sm" :disabled="adding || !addValue.trim()" @click="submitAdd">{{ $t('确定') }}</Button>
-            <Button variant="ghost" size="sm" @click="cancelAdd">{{ $t('取消') }}</Button>
-          </div>
-          <p v-if="addParent === node.path && addError" class="error">{{ addError }}</p>
 
           <div v-if="deletePath === node.path" class="delete-panel">
             <p class="delete-title">{{ $t('删除「{0}」？', [node.path]) }}</p>

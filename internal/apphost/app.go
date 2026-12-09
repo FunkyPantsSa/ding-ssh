@@ -1156,19 +1156,12 @@ func (a *App) GetGroups() []string {
 
 // AddGroup 新增分组路径及其所有祖先；已存在时幂等。
 func (a *App) AddGroup(path string) error {
-	start := time.Now()
-	normalized, err := store.NormalizeGroupPath(path)
-	if err != nil {
-		logx.Warnf("[apphost] 新增分组被拒（路径非法）: path=%q err=%v", path, err)
-		return err
-	}
-	if err := a.groups.Add(normalized); err != nil {
-		logx.Errorf("[apphost] 新增分组失败: path=%q err=%v", normalized, err)
-		return err
-	}
-	logx.Infof("[apphost] 新增分组完成: path=%q ancestors=%d elapsed=%s",
-		normalized, len(store.GroupAncestors(normalized)), time.Since(start))
-	return nil
+	return a.groups.Add(path)
+}
+
+// AddGroups 保存整批分组路径及其缺失的祖先。
+func (a *App) AddGroups(paths []string) error {
+	return a.groups.AddMany(paths)
 }
 
 // RenameGroup 只修改分组路径的最后一段，并级联更新子分组与服务器分组。

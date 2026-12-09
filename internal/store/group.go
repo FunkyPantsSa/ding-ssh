@@ -24,6 +24,7 @@ import (
 type GroupStore interface {
 	List() ([]string, error)
 	Add(path string) error
+	AddMany(paths []string) error
 	Rename(path, newLeaf string) error
 	Remove(path string, keepChildren bool) error
 	// TODO(第二阶段): MoveGroup(path, newParent string) error 调整父级并校验不能移入自己的子孙。
@@ -147,18 +148,20 @@ func (s *JSONGroupStore) List() ([]string, error) {
 
 // Add 新增分组路径及所有隐式祖先（已存在则忽略）。
 func (s *JSONGroupStore) Add(path string) error {
+	return s.AddMany([]string{path})
+}
+
+func (s *JSONGroupStore) AddMany(paths []string) error {
 	start := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	normalized, err := NormalizeGroupPath(path)
-	if err != nil {
-		logx.Warnf("[store] 新增分组被拒（路径非法，JSON）: path=%q err=%v", path, err)
+	levels, err := groupPathsWithAncestors(paths)
+	if err != nil || len(levels) == 0 {
 		return err
 	}
-	logx.Debugf("[store] 新增分组(JSON): path=%q", normalized)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	list, err := s.load()
 	if err != nil {
-		logx.Errorf("[store] 新增分组(JSON)前读取列表失败: path=%q err=%v", normalized, err)
+		logx.Errorf("[store] 新增分组(JSON)前读取列表失败: err=%v", err)
 		return err
 	}
 	list = normalizeList(list)
@@ -167,7 +170,7 @@ func (s *JSONGroupStore) Add(path string) error {
 		seen[g] = struct{}{}
 	}
 	created := 0
-	for _, p := range append(GroupAncestors(normalized), normalized) {
+	for _, p := range levels {
 		if _, ok := seen[p]; ok {
 			continue
 		}
@@ -177,12 +180,24 @@ func (s *JSONGroupStore) Add(path string) error {
 	}
 	sort.Strings(list)
 	if err := s.save(list); err != nil {
-		logx.Errorf("[store] 新增分组失败(JSON): path=%q err=%v", normalized, err)
+		logx.Errorf("[store] 新增分组失败(JSON): err=%v", err)
 		return fmt.Errorf(i18n.T("新增分组失败: %w"), err)
 	}
-	logx.Infof("[store] 新增分组成功(JSON): path=%q created=%d count=%d elapsed=%s",
-		normalized, created, len(list), time.Since(start))
+	logx.Infof("[store] 新增分组成功(JSON): created=%d count=%d elapsed=%s", created, len(list), time.Since(start))
 	return nil
+}
+
+func groupPathsWithAncestors(paths []string) ([]string, error) {
+	var levels []string
+	for _, path := range paths {
+		normalized, err := NormalizeGroupPath(path)
+		if err != nil {
+			return nil, err
+		}
+		levels = append(levels, GroupAncestors(normalized)...)
+		levels = append(levels, normalized)
+	}
+	return levels, nil
 }
 
 // Rename 只修改最后一段，按路径前缀同步分组列表（非事务）。

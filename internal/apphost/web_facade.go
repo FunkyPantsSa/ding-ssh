@@ -179,7 +179,14 @@ func (f *WebFacade) ConnectLocal(id string, cols, rows int) (models.ConnectResul
 	}
 	return result, err
 }
-func (f *WebFacade) Disconnect(id string) error { f.forget(id); return f.app.Disconnect(id) }
+func (f *WebFacade) Disconnect(id string) error {
+	f.forget(id)
+	err := f.app.Disconnect(id)
+	if errors.Is(err, sshx.ErrSessionNotFound) {
+		return nil
+	}
+	return err
+}
 func (f *WebFacade) Reconnect(id string, cols, rows int) (models.ConnectResult, error) {
 	f.app.web.mu.Lock()
 	entry := f.app.web.sessions[id]
@@ -248,6 +255,8 @@ func (f *WebFacade) DeleteCredential(id string) error { return f.app.DeleteCrede
 func (f *WebFacade) GetGroups() []string { return f.app.GetGroups() }
 
 func (f *WebFacade) AddGroup(path string) error { return f.app.AddGroup(path) }
+
+func (f *WebFacade) AddGroups(paths []string) error { return f.app.AddGroups(paths) }
 
 func (f *WebFacade) RenameGroup(path, newLeaf string) error { return f.app.RenameGroup(path, newLeaf) }
 

@@ -67,17 +67,20 @@ type Session struct {
 	server    models.ServerNode
 	createdAt int64
 
-	mu           sync.Mutex
-	writeMu      sync.Mutex
-	closed       bool
-	closing      bool
-	reconnecting bool
-	onClosed     func(id string)
-	onOutput     func(id string, data []byte)
-	onStatus     func(id string, status models.SessionStatus, message string)
-	onDirSync    func(id string, path string)
-	onProgress   func(id, step, status, log, message string) // 连接过程分步日志
-	lastDir      string                                      // 最近一次同步的路径，用于去重避免重复事件
+	mu              sync.Mutex
+	writeMu         sync.Mutex
+	closed          bool
+	closing         bool
+	closeDone       chan struct{}
+	discarded       bool
+	reconnecting    bool
+	cancelReconnect context.CancelFunc
+	onClosed        func(id string)
+	onOutput        func(id string, data []byte)
+	onStatus        func(id string, status models.SessionStatus, message string)
+	onDirSync       func(id string, path string)
+	onProgress      func(id, step, status, log, message string) // 连接过程分步日志
+	lastDir         string                                      // 最近一次同步的路径，用于去重避免重复事件
 
 	// 终端目录同步：解析结果入队，由单个协程串行处理（必要时做远端存在性校验），
 	// 避免 SFTP 请求阻塞终端输出读取，也保证相对 cd 按顺序解析。
@@ -94,10 +97,11 @@ type Session struct {
 	sftpState *sessionSFTP
 	home      string // 远程 home，用于把提示符里的 ~ 展开成绝对路径
 
-	keepAliveEnabled bool // 是否发送心跳包（由应用设置控制）
-	sudo             sudoAssistantState
-	sudoSequence     uint64
-	onSudoPrompt     func(models.SudoPromptEvent)
+	keepAliveEnabled          bool // 是否发送心跳包（由应用设置控制）
+	sudo                      sudoAssistantState
+	sudoSequence              uint64
+	sudoAccountMayHaveChanged bool
+	onSudoPrompt              func(models.SudoPromptEvent)
 }
 
 type sessionSFTP struct {
@@ -241,10 +245,7 @@ func newSession(
 	go s.prefetchHomeAndSync()
 
 	// 等待 Shell 退出，统一触发清理。
-	go func() {
-		_ = shell.Wait()
-		s.closeClient(client, models.StatusClosed, "")
-	}()
+	go s.waitForShell(client, shell)
 
 	return s, nil
 }
@@ -360,11 +361,12 @@ func splitOutputLines(carry, chunk []byte) ([][]byte, []byte) {
 // 解析结果集中到一个协程处理，终端输出读取不会因为 SFTP 校验而阻塞。
 func (s *Session) startDirSync() {
 	s.mu.Lock()
-	if s.dirJobs != nil {
+	if s.closed || s.closing || s.discarded || s.dirJobs != nil {
 		s.mu.Unlock()
 		return
 	}
 	s.dirGen++
+	gen := s.dirGen
 	s.dirSignal = ""
 	jobs := make(chan dirJob, dirJobQueue)
 	stop := make(chan struct{})
@@ -377,7 +379,7 @@ func (s *Session) startDirSync() {
 	s.dirVerifyMu.Unlock()
 
 	go s.dirSyncLoop(jobs, stop)
-	logx.Debugf("[sshx] 目录同步协程已启动: session=%s queue=%d gen=%d", s.ID, dirJobQueue, s.dirGen)
+	logx.Debugf("[sshx] 目录同步协程已启动: session=%s queue=%d gen=%d", s.ID, dirJobQueue, gen)
 }
 
 // stopDirSync 停止同步协程并丢弃尚未处理的任务（关闭 / 重连时调用）。
@@ -701,37 +703,84 @@ func (s *Session) Info() models.SessionInfo {
 }
 
 func (s *Session) close(status models.SessionStatus, message string) {
+	// An explicit close also discards a disconnected session and cancels any
+	// pending redial, so it cannot be reused after the tab is closed.
+	s.mu.Lock()
+	if s.discarded {
+		done := s.closeDone
+		s.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		return
+	}
+	s.discarded = true
+	if s.cancelReconnect != nil {
+		s.cancelReconnect()
+	}
+	done := s.closeDone
+	s.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		if s.onClosed != nil {
+			s.onClosed(s.ID)
+		}
+		return
+	}
 	s.closeClient(nil, status, message)
+}
+
+func (s *Session) waitForShell(client *ssh.Client, shell *ssh.Session) {
+	var missing *ssh.ExitMissingError
+	if errors.As(shell.Wait(), &missing) {
+		s.closeClient(client, models.StatusDisconnected, i18n.T("SSH 连接意外中断"))
+		return
+	}
+	s.closeClient(client, models.StatusClosed, "")
 }
 
 func (s *Session) closeClient(expected *ssh.Client, status models.SessionStatus, message string) {
 	s.mu.Lock()
 	client := s.client
-	if s.closed || s.closing || (expected != nil && expected != client) {
+	if s.closed || s.closing || (expected != nil && (expected != client || s.discarded)) {
 		s.mu.Unlock()
 		return
 	}
 	s.closing = true
+	done := make(chan struct{})
+	s.closeDone = done
+	if status != models.StatusDisconnected {
+		s.discarded = true
+	}
 	s.mu.Unlock()
 
 	// 先关闭传输，解除等待 SSH 通道读写和回复的操作。
 	_ = client.Close()
 
+	// Stop directory jobs before allowing a replacement transport to start.
+	s.stopDirSync()
+
 	s.mu.Lock()
 	s.closed = true
-	s.closing = false
 	s.mu.Unlock()
-
-	// 停掉目录同步协程：连接已关，未处理的事件不再有参考价值。
-	s.stopDirSync()
 
 	logx.Infof("[sshx] SSH 会话已关闭: session=%s server=%s status=%s message=%q uptime=%s",
 		s.ID, s.server.Name, status, message, time.Since(time.UnixMilli(s.createdAt)).Round(time.Second))
-	if s.onStatus != nil {
-		s.onStatus(s.ID, status, message)
-	}
 	if s.onClosed != nil && status != models.StatusDisconnected {
 		s.onClosed(s.ID)
+	}
+	s.mu.Lock()
+	s.closing = false
+	s.closeDone = nil
+	close(done)
+	s.mu.Unlock()
+	if s.onStatus != nil {
+		s.onStatus(s.ID, status, message)
 	}
 }
 
@@ -1017,23 +1066,28 @@ func (s *Session) SetKeepAliveEnabled(enabled bool) {
 // keepAliveEnabled 用于更新心跳开关设置。
 func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	s.mu.Lock()
-	if !s.closed || s.closing || s.reconnecting {
+	if !s.closed || s.closing || s.reconnecting || s.discarded {
 		s.mu.Unlock()
 		logx.Debugf("[sshx] 会话仍在连接中，拒绝重连: session=%s closed=%v closing=%v reconnecting=%v",
 			s.ID, s.closed, s.closing, s.reconnecting)
 		return fmt.Errorf("%s", i18n.T("会话仍在连接中，无需重连"))
 	}
 	s.sudo = sudoAssistantState{}
+	s.sudoAccountMayHaveChanged = false
 	reconnectStart := time.Now()
 	logx.Debugf("[sshx] 开始重连会话: session=%s server=%s host=%s:%d", s.ID, s.server.Name, s.server.Host, s.server.Port)
 	server := s.server
 	onStatus := s.onStatus
 	onProgress := s.onProgress
 	s.reconnecting = true
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelReconnect = cancel
 	s.mu.Unlock()
 	defer func() {
+		cancel()
 		s.mu.Lock()
 		s.reconnecting = false
+		s.cancelReconnect = nil
 		s.mu.Unlock()
 	}()
 
@@ -1044,11 +1098,13 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	}
 	report(models.ConnectStepDNS, "running", i18n.T("正在重新连接…"), "")
 
-	client, err := dialNode(server, report)
+	client, err := dialNodeContext(ctx, server, report)
 	if err != nil {
 		logx.Debugf("[sshx] 重连 SSH 传输层失败: session=%s elapsed=%s err=%v", s.ID, time.Since(reconnectStart), err)
 		return err
 	}
+	stopCancel := context.AfterFunc(ctx, func() { client.Close() })
+	defer stopCancel()
 
 	report(models.ConnectStepPTY, "running", i18n.T("正在创建 SSH 会话通道…"), "")
 	shell, err := client.NewSession()
@@ -1105,6 +1161,11 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	report(models.ConnectStepReady, "done", i18n.T("Shell 已启动，会话就绪"), "")
 
 	s.mu.Lock()
+	if s.discarded || !stopCancel() {
+		s.mu.Unlock()
+		client.Close()
+		return context.Canceled
+	}
 	s.client = client
 	s.shell = shell
 	s.stdin = stdin
@@ -1120,15 +1181,11 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	go s.pump(stdout)
 	go s.pump(stderr)
 
-	go func() {
-		_ = shell.Wait()
-		s.closeClient(client, models.StatusClosed, "")
-	}()
-
 	logx.Infof("[sshx] 会话已重连: session=%s server=%s elapsed=%s", s.ID, s.server.Name, time.Since(reconnectStart))
 	if onStatus != nil {
 		onStatus(s.ID, models.StatusConnected, i18n.T("已重新连接"))
 	}
+	go s.waitForShell(client, shell)
 
 	return nil
 }

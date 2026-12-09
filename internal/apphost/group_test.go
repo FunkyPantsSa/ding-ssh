@@ -57,6 +57,29 @@ func TestAppGetGroupsImplicitAncestors(t *testing.T) {
 	assertAppGroups(t, app, []string{"a", "a/b", "a/b/c", "p", "p/q", "x", "x/y"})
 }
 
+func TestAddGroupsIsAtomic(t *testing.T) {
+	sqliteApp, _ := newGroupTestApp(t)
+	jsonGroups, err := store.NewJSONGroupStore(filepath.Join(t.TempDir(), "groups.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, app := range map[string]*App{"sqlite": sqliteApp, "json": {groups: jsonGroups}} {
+		t.Run(name, func(t *testing.T) {
+			if err := app.AddGroups([]string{"virtual/staging", "virtual/tools/logs", "virtual/staging"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.AddGroups([]string{"should-not-be-created", "virtual//invalid"}); err == nil {
+				t.Fatal("batch containing an invalid path succeeded")
+			}
+			got, err := app.groups.List()
+			want := []string{"virtual", "virtual/staging", "virtual/tools", "virtual/tools/logs"}
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("groups = %v, error = %v, want %v", got, err, want)
+			}
+		})
+	}
+}
+
 func TestAppGroupLifecycleSQLite(t *testing.T) {
 	app, _ := newGroupTestApp(t)
 	if err := app.AddGroup("proj/web/1"); err != nil {

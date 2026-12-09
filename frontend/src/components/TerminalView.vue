@@ -149,6 +149,7 @@ let debugEntry: DebugTerminalEntry | null = null
 let disposed = false
 // 语义着色器：只往输出里注入 SGR（颜色），不改可见字符；一个终端实例一个（alt-buffer 闸门是会话状态）
 const colorize = new Colorizer(settings.terminalColorMode)
+let outputFlushTimer: ReturnType<typeof setTimeout> | undefined
 let composing = false
 let inputLocked = false // Zmodem 进行中挂起键盘
 let autoReconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -791,10 +792,21 @@ function writeOutput(output: Uint8Array) {
   })
 }
 
-async function setupZmodem(sessionId: string) {
-  if (!term) return
+function flushPendingOutput() {
+  clearTimeout(outputFlushTimer)
+  outputFlushTimer = undefined
+  writeOutput(colorize.flush())
+}
+
+function resetTransfer() {
   zmodem?.dispose()
   zmodem = null
+  inputLocked = false
+}
+
+async function setupZmodem(sessionId: string) {
+  if (!term) return
+  resetTransfer()
   try {
     zmodem = await attachZmodem({
       writeInput: isWebMode() ? bytes => terminalStream?.send(bytes) : undefined,
@@ -836,6 +848,7 @@ async function setupZmodem(sessionId: string) {
 // 连接重入保护：并发的第二次 connect() 会在横幅已开始输出后执行 term.reset()，
 // 把已经写入终端的那几行擦掉（现象：横幅顶部缺行、且缓冲区里没有回滚内容可查）。
 let connectInFlight = false
+let reconnectInFlight = false
 
 /** 建立连接（带重入保护，见下）。 */
 async function connect(keepBuffer = false): Promise<boolean> {
@@ -850,19 +863,20 @@ async function connect(keepBuffer = false): Promise<boolean> {
 
 /**
  * 实际连接流程。
- * @param keepBuffer 自动/隐式重连时保留已有缓冲区（只追加一条分隔行）：避免 reset() 把已输出的
- *   登录横幅开头清掉，历史也仍留在回滚里可查。仅在用户显式重连/新会话时才清屏。
+ * @param keepBuffer 重连时保留已有缓冲区，并在新会话输出前追加分隔行。
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
   const attaching = !!props.tab.attached || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
   cancelAutoReconnect()
   sudo.reset()
+  resetTransfer()
   disposers.forEach((d) => d())
   disposers.length = 0
   sessions.setStatus(props.tab.clientId, 'connecting')
   resetSteps()
   resetInput()
   // 新会话：清掉上一个会话的挂起半行、alt-buffer 闸门与命令回显记录
+  flushPendingOutput()
   colorize.reset()
 
   const sid = attaching ? props.tab.sessionId : props.tab.clientId
@@ -894,7 +908,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       sessions.setStatus(props.tab.clientId, evt.status, evt.message)
       if (evt.status !== 'connected') sudo.reset()
       if (evt.status !== 'connected') hideSuggestions()
-      if (evt.status === 'disconnected' && settings.autoReconnect && !disposed && !props.tab.attached) {
+      if (evt.status === 'disconnected' && settings.autoReconnect && !reconnectInFlight && !props.tab.attached) {
         scheduleAutoReconnect()
       }
     }),
@@ -928,26 +942,34 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   const handleTerminalBytes = (bytes: Uint8Array) => {
     if (disposed || !term) return
     if (sudoSensitive.value && !zmodem?.active()) {
-      writeOutput(colorize.flush())
+      flushPendingOutput()
       writeOutput(bytes)
     }
     else if (zmodem) zmodem.consume(bytes)
     // 语义着色：只注入 SGR；off 档 / TUI（alt-buffer）内部直接原样返回输入字节
-    else writeOutput(colorize.feed(bytes))
+    else {
+      writeOutput(colorize.feed(bytes))
+      if (colorize.hasPendingOutput && outputFlushTimer === undefined) {
+        outputFlushTimer = setTimeout(flushPendingOutput, 60)
+      }
+    }
   }
 
-  terminalStream = openTerminalStream(sid, (bytes) => {
-    handleTerminalBytes(bytes)
-  }, (ready) => {
-    streamReady = ready
-    if (!ready && terminalStream?.wasTakenOver?.()) sessions.setStatus(props.tab.clientId, 'disconnected', t('会话已在另一页面接管，可手动重新连接'))
-  })
-  if (terminalStream) {
-    disposers.push(() => {
-      terminalStream?.close()
-      terminalStream = null
+  const openStream = (id: string) => {
+    terminalStream = openTerminalStream(id, handleTerminalBytes, (ready) => {
+      streamReady = ready
+      if (!ready && terminalStream?.wasTakenOver?.()) sessions.setStatus(props.tab.clientId, 'disconnected', t('会话已在另一页面接管，可手动重新连接'))
     })
+    if (terminalStream) {
+      disposers.push(() => {
+        terminalStream?.close()
+        terminalStream = null
+      })
+    }
   }
+  // Web retains login output and replays it on attach. Attach only after
+  // Connect has registered the session so the socket can accept input at once.
+  if (!isWebMode()) openStream(sid)
 
   disposers.push(
     onSudoPrompt(sid, (event) => {
@@ -971,7 +993,9 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       return false
     }
     sessions.bindSession(props.tab.clientId, result.sessionId, result.server)
-    sessions.setStatus(props.tab.clientId, 'connected')
+    if (isWebMode()) openStream(result.sessionId)
+    // Honor an SSH exit or transport loss delivered before Connect returned.
+    if (props.tab.status === 'connecting') sessions.setStatus(props.tab.clientId, 'connected', '')
     if (!isLocal && !attaching) recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()})
     if (!isLocal && !props.tab.attached) {
       await setupZmodem(result.sessionId)
@@ -1036,33 +1060,46 @@ function scheduleAutoReconnect() {
     if (disposed || !settings.autoReconnect) return
     if (props.tab.status !== 'disconnected') return
     term?.write(t("\r\n\u001b[33m[自动重连] 第 {0} 次尝试…\u001b[0m\r\n", [autoReconnectAttempt]))
-    const ok = await reconnectSession(false)
-    if (ok) {
-      autoReconnectAttempt = 0
-    } else if (props.tab.status === 'disconnected' && settings.autoReconnect && !disposed) {
+    await reconnectSession('auto')
+    if (props.tab.status === 'disconnected' && settings.autoReconnect && !disposed) {
       scheduleAutoReconnect()
     }
   }, delay)
 }
 
-async function reconnectSession(countLogin = true): Promise<boolean> {
+async function reconnectSession(mode: 'retry' | 'auto' | 'restart' = 'retry'): Promise<boolean> {
+  if (!term || disposed || connectInFlight || reconnectInFlight) return false
+  if (mode !== 'auto') cancelAutoReconnect()
+  reconnectInFlight = true
+  try {
+    return await doReconnect(mode)
+  } finally {
+    reconnectInFlight = false
+  }
+}
+
+async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean> {
   if (!term) return false
   if (props.tab.attached) return connect(true)
-  cancelAutoReconnect()
   const prevStatus = props.tab.status
   // Taking a browser stream back does not require a new SSH connection. A real
   // SSH disconnect must still use Reconnect, which restores the remote PTY.
   if (isWebMode() && prevStatus === 'disconnected' && terminalStream?.wasTakenOver?.()) return connect(true)
-  // 本机终端无 SSH Reconnect；closed/error 或本机会话一律走完整 connect
-  if (props.tab.kind !== 'local' && (prevStatus === 'disconnected' || (isWebMode() && prevStatus === 'connected')) && props.tab.sessionId) {
-    sessions.setStatus(props.tab.clientId, 'connecting')
+  const sessionId = props.tab.sessionId
+  if (mode !== 'restart' && props.tab.kind !== 'local' && prevStatus === 'disconnected' && sessionId) {
+    sessions.setStatus(props.tab.clientId, 'connecting', '')
     resetSteps()
+    resetInput()
+    resetTransfer()
+    flushPendingOutput()
+    colorize.reset()
     try {
-      await reconnect(props.tab.sessionId, term.cols, term.rows)
-      sessions.setStatus(props.tab.clientId, 'connected')
-      recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()}, countLogin)
+      await reconnect(sessionId, term.cols, term.rows)
+      if (disposed || props.tab.status === 'disconnected' || props.tab.status === 'closed') return false
+      sessions.setStatus(props.tab.clientId, 'connected', '')
+      recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()}, mode !== 'auto')
       autoReconnectAttempt = 0
-      await setupZmodem(props.tab.sessionId)
+      await setupZmodem(sessionId)
       fit()
       return true
     } catch (e) {
@@ -1070,17 +1107,17 @@ async function reconnectSession(countLogin = true): Promise<boolean> {
       return false
     }
   }
-  if (isWebMode() && props.tab.sessionId) {
+  if (sessionId && (isWebMode() || prevStatus === 'connected' || prevStatus === 'disconnected')) {
+    sessions.setStatus(props.tab.clientId, 'connecting', '')
     try {
-      await sshService.disconnect(props.tab.sessionId)
-      sessions.setStatus(props.tab.clientId, 'disconnected')
+      await sshService.disconnect(sessionId)
     } catch (e) {
       sessions.setStatus(props.tab.clientId, 'error', errorText(e))
       return false
     }
   }
   // 完整重连：保留已有缓冲区（只追加分隔行），避免清屏擦掉刚输出的横幅开头
-  return connect(true)
+  return disposed ? false : connect(true)
 }
 
 const CONNECT_STEPS: {key: string; label: string}[] = [
@@ -1148,7 +1185,8 @@ function writeRaw(data: string, commandHint?: string, fromUser = true, binary = 
   const pending = colorize.beginInput()
   if (pending.length) term?.write(pending)
   if (terminalStream && terminalStream.isOpen()) {
-    if (fromUser && command) {
+    const multilineInput = !binary && data.length > 1 && /[\r\n]/.test(data)
+    if (fromUser && (command || multilineInput)) {
       terminalStream.sendInteractive(data, command)
     } else {
       terminalStream.send(data)
@@ -1212,13 +1250,14 @@ onMounted(() => {
   }
   registerDebugTerminal(debugEntry)
 
-  const onReconnectActive = () => {
-    if (sessions.activeId === props.tab.clientId) {
-      void reconnectSession()
+  const onReconnectRequested = (event: Event) => {
+    const tabId = (event as CustomEvent<string>).detail || sessions.activeId
+    if (tabId === props.tab.clientId) {
+      void reconnectSession('restart')
     }
   }
-  window.addEventListener('terminal:reconnect-active', onReconnectActive)
-  terminalDisposers.push(() => window.removeEventListener('terminal:reconnect-active', onReconnectActive))
+  window.addEventListener('terminal:reconnect-active', onReconnectRequested)
+  terminalDisposers.push(() => window.removeEventListener('terminal:reconnect-active', onReconnectRequested))
   patchXtermZoomCoords(term, uiZoom)
   tryEnableWebGL()
   applyFontSize()
@@ -1418,6 +1457,7 @@ onBeforeUnmount(() => {
   debugEntry = null
   if (focusTimer) clearTimeout(focusTimer)
   cancelAutoReconnect()
+  clearTimeout(outputFlushTimer)
   disposeCompletion()
   terminalDisposers.forEach(dispose => dispose())
   disposers.forEach((d) => d())

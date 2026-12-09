@@ -410,6 +410,7 @@
   "SSH 鉴权成功（用户 %s）": "SSH authenticated (user %s)",
   "连接已断开（心跳请求失败）": "Disconnected (keepalive request failed)",
   "连接已断开（心跳超时）": "Disconnected (keepalive timed out)",
+  "SSH 连接意外中断": "SSH connection lost unexpectedly",
   "正在重新连接…": "Reconnecting…",
   "已重新连接": "Reconnected",
   "无法采集指标（远程无输出，可能非 Linux）": "Cannot collect metrics (no remote output; host may not be Linux)",

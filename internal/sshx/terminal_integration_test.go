@@ -115,3 +115,83 @@ func TestSSHImmediateShellExitDoesNotLeaveSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
+	t.Setenv(appdir.EnvDevConfigDir, t.TempDir())
+	conns := make(chan *ssh.ServerConn, 2)
+	server := startLocalSSHChannels(t, "terminal-password", false, func(in ssh.NewChannel) {
+		ch, reqs, err := in.Accept()
+		if err != nil {
+			return
+		}
+		defer ch.Close()
+		for req := range reqs {
+			_ = req.Reply(true, nil)
+			if req.Type == "shell" {
+				_, _ = io.WriteString(ch, "login-shell> ")
+			}
+		}
+	}, func(conn *ssh.ServerConn, reqs <-chan *ssh.Request) {
+		conns <- conn
+		ssh.DiscardRequests(reqs)
+	})
+	trustLocal(t, server)
+	node := localNode(t, server, "terminal-password")
+	node.JumpServerMode = true
+
+	output := make(chan string, 4)
+	status := make(chan models.SessionStatus, 4)
+	m := NewManager(func(_ string, payload interface{}) {
+		switch event := payload.(type) {
+		case models.OutputEvent:
+			data, _ := base64.StdEncoding.DecodeString(event.Data)
+			output <- string(data)
+		case models.StatusEvent:
+			status <- event.Status
+		}
+	})
+	t.Cleanup(m.CloseAll)
+	wantPrompt := func() {
+		t.Helper()
+		select {
+		case got := <-output:
+			if got != "login-shell> " {
+				t.Fatalf("output = %q", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("shell did not print a prompt without input")
+		}
+	}
+	dropTransport := func() {
+		t.Helper()
+		_ = (<-conns).Close()
+		select {
+		case got := <-status:
+			if got != models.StatusDisconnected {
+				t.Fatalf("transport loss status = %s, want disconnected", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("transport loss did not notify the client")
+		}
+	}
+
+	if err := m.Connect("terminal", node, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	wantPrompt()
+	dropTransport()
+	if err := m.Reconnect("terminal", 92, 28); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-status; got != models.StatusConnected {
+		t.Fatalf("reconnect status = %s, want connected", got)
+	}
+	wantPrompt()
+	if got := server.auth.Load(); got != 2 {
+		t.Fatalf("SSH authenticated %d times, want 2", got)
+	}
+	dropTransport()
+	if err := m.Disconnect("terminal"); err != nil || len(m.List()) != 0 {
+		t.Fatalf("could not remove disconnected session: %v", err)
+	}
+}

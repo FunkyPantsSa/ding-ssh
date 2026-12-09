@@ -71,6 +71,10 @@ func (s *SettingsService) AddGroup(path string) error {
 	return s.app.AddGroup(path)
 }
 
+func (s *SettingsService) AddGroups(paths []string) error {
+	return s.app.AddGroups(paths)
+}
+
 func (s *SettingsService) RemoveGroup(path string, keepChildren bool) error {
 	return s.app.RemoveGroup(path, keepChildren)
 }

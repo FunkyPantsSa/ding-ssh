@@ -32,6 +32,10 @@ export function AddGroup(path: string): $CancellablePromise<void> {
     return $Call.ByID(1276758158, path);
 }
 
+export function AddGroups(paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3382142535, paths);
+}
+
 export function ChangeMasterPassword(oldPassword: string, newPassword: string): $CancellablePromise<void> {
     return $Call.ByID(2474048391, oldPassword, newPassword);
 }

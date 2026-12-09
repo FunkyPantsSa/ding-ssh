@@ -83,6 +83,7 @@ function hostMethod<K extends keyof typeof Native>(name: K): typeof Native[K] {
 
 export const AddCommandHistory = hostMethod('AddCommandHistory')
 export const AddGroup = hostMethod('AddGroup')
+export const AddGroups = hostMethod('AddGroups')
 export const ApplyDebugPreset = hostMethod('ApplyDebugPreset')
 export const CancelSudoPrompt = hostMethod('CancelSudoPrompt')
 export const ChangeMasterPassword = hostMethod('ChangeMasterPassword')

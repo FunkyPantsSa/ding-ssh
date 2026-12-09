@@ -81,7 +81,7 @@ func TestSudoAssistantPromptUsesNormalizedSessionDelay(t *testing.T) {
 }
 
 func TestSudoAssistantRequiresSubmittedCommandAndEnabledServer(t *testing.T) {
-	for _, name := range []string{"not-armed", "disabled", "jump-server", "complex-command", "automation"} {
+	for _, name := range []string{"not-armed", "disabled", "jump-server", "complex-command", "multiline-paste", "automation"} {
 		t.Run(name, func(t *testing.T) {
 			s, _, events := sudoFixture()
 			switch name {
@@ -93,6 +93,9 @@ func TestSudoAssistantRequiresSubmittedCommandAndEnabledServer(t *testing.T) {
 				_ = s.writeInteractive([]byte("\r"), "sudo -i")
 			case "complex-command":
 				_ = s.writeInteractive([]byte("\r"), "echo hello; sudo -i")
+			case "multiline-paste":
+				_ = s.writeInteractive([]byte("su deploy\nsudo -i\n"), "")
+				_ = s.writeInteractive([]byte("\r"), "sudo -i")
 			case "automation":
 				_ = s.Write([]byte("sudo -i\r"))
 			}
@@ -105,7 +108,7 @@ func TestSudoAssistantRequiresSubmittedCommandAndEnabledServer(t *testing.T) {
 }
 
 func TestSudoAssistantMatchesSplitColoredAndChinesePrompts(t *testing.T) {
-	for _, prompt := range []string{"[sudo] password for operator: ", "\x1b[33m[sudo] password for operator:\x1b[0m ", "[sudo] operator 的密码："} {
+	for _, prompt := range []string{"[sudo] password for operator: ", "\x1b[33m[sudo] password for operator:\x1b[0m ", "[sudo] operator 的密码：", "[sudo: authenticate] Password: ", "[sudo: authenticate] 密码："} {
 		s, _, events := sudoFixture()
 		_ = s.writeInteractive([]byte("\r"), "sudo -s")
 		for _, b := range []byte("\r\n" + prompt) {
@@ -118,6 +121,51 @@ func TestSudoAssistantMatchesSplitColoredAndChinesePrompts(t *testing.T) {
 		// ANSI resets may be split immediately after an already complete prompt.
 		if s.sudo.requestID == "" {
 			t.Fatal("colored prompt lost its challenge")
+		}
+	}
+}
+
+func TestSudoRSPasswordPromptInLoginShell(t *testing.T) {
+	s, input, events := sudoFixture()
+	// A prior ordinary sudo command does not switch shells.
+	_ = s.writeInteractive([]byte("\r"), "sudo apt update")
+	if err := s.writeInteractive([]byte("\r"), "sudo  -i"); err != nil {
+		t.Fatal(err)
+	}
+	s.observeSudoOutput([]byte("\r\n[sudo: authenticate] Password: "))
+	prompt := (*events)[len(*events)-1]
+	if !prompt.HasSavedPassword {
+		t.Fatal("default sudo-rs password prompt did not offer saved credentials")
+	}
+	if err := s.submitSudoPassword(prompt.RequestID, "stored-secret", true); err != nil {
+		t.Fatal(err)
+	}
+	if input.text() != "\r\rstored-secret\r" {
+		t.Fatal("sudo-rs did not receive one password followed by Enter")
+	}
+	s.observeSudoOutput([]byte("\r\nsudo: Authentication failed, try again.\r\n[sudo: authenticate] Password: "))
+	retry := (*events)[len(*events)-1]
+	if retry.RequestID == prompt.RequestID || retry.HasSavedPassword || !retry.Retry {
+		t.Fatalf("expected manual retry, got %+v", retry)
+	}
+}
+
+func TestSudoRSRequiresManualPasswordAfterAccountSwitch(t *testing.T) {
+	for _, command := range []string{"su deploy", "sudo -iu deploy"} {
+		s, _, events := sudoFixture()
+		_ = s.writeInteractive([]byte("\r"), command)
+		_ = s.writeInteractive([]byte("\r"), "sudo -s")
+		s.observeSudoOutput([]byte("\r\n[sudo: authenticate] PIN: "))
+		if len(*events) != 0 {
+			t.Fatal("PIN prompt matched password autofill")
+		}
+		s.observeSudoOutput([]byte("\r\n[sudo: authenticate] Password: "))
+		prompt := (*events)[len(*events)-1]
+		if prompt.HasSavedPassword || prompt.User != "" || !prompt.Sensitive {
+			t.Fatalf("unidentified account was offered the login password: %+v", prompt)
+		}
+		if err := s.submitSudoPassword(prompt.RequestID, "stored-secret", true); err == nil {
+			t.Fatal("unidentified account accepted saved credentials")
 		}
 	}
 }

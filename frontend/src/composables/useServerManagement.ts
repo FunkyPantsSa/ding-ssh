@@ -17,7 +17,6 @@ import {
   isGroupInSubtree,
   normalizeGroupPath,
   retargetGroupPath,
-  validateGroupNameInput,
   type GroupNode,
 } from '../utils/groupTree'
 
@@ -636,20 +635,16 @@ export function useServerManagement() {
     groupEditor.value = null
   }
 
-  /** 新建分组（供侧栏弹窗与管理弹窗共用）；返回错误文案，成功返回空串。 */
-  async function createGroupAt(parentPath: string, name: string): Promise<string> {
-    const parent = normalizeGroupPath(parentPath)
-    const raw = name.trim()
-    if (!raw) return t('请输入分组名称')
-    const full = normalizeGroupPath([parent, raw].filter(Boolean).join('/'))
-    const validation = validateGroupNameInput(full, GROUP_FILTER_MAX_DEPTH)
-    if (validation) return validation
-    if (treeByPath.value.has(full)) return t('目标分组已存在')
+  async function createGroups(paths: string[]): Promise<string> {
+    const newPaths = paths.filter(path => !treeByPath.value.has(path))
+    if (!newPaths.length) return t('目标分组已存在')
     try {
-      await groups.add(full)
-      expandPaths(groupAncestors(full).concat(full))
-      selectGroup({kind: 'group', path: full})
-      toast.success(t('已创建分组「{0}」', [full]))
+      await groups.addMany(newPaths)
+      expandPaths(newPaths.flatMap(path => [...groupAncestors(path), path]))
+      selectGroup({kind: 'group', path: newPaths[0]!})
+      toast.success(newPaths.length === 1
+        ? t('已创建分组「{0}」', [newPaths[0]!])
+        : t('已创建 {0} 个分组', [newPaths.length]))
       return ''
     } catch (error) {
       return errorMessage(error)
@@ -687,14 +682,14 @@ export function useServerManagement() {
     }
   }
 
-  async function submitGroupEditor(value: string) {
+  async function submitGroupEditor(values: string[]) {
     const editor = groupEditor.value
     if (!editor || editor.submitting) return
     editor.submitting = true
     editor.error = ''
     const error = editor.mode === 'create'
-      ? await createGroupAt(editor.parentPath, value)
-      : await renameGroupAt(editor.path, value)
+      ? await createGroups(values)
+      : await renameGroupAt(editor.path, values[0] ?? '')
     editor.submitting = false
     if (error) {
       editor.error = error
@@ -852,7 +847,6 @@ export function useServerManagement() {
     openRenameGroup,
     closeGroupEditor,
     submitGroupEditor,
-    createGroupAt,
     renameGroupAt,
     requestRemoveGroup,
     deleteGroupAt,
