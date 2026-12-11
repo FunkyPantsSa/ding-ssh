@@ -64,6 +64,8 @@ export interface PerformanceSnapshot {
 }
 
 export interface DesktopSession {sessionId: string; serverName: string; host: string; user: string; createdAt: number; status: SessionStatus; kind: 'ssh' | 'local'; node: ServerNode}
+export const TerminalDirectory = (sessionId: string): Promise<string> =>
+  Call.ByName(`ding-ssh/internal/apphost.${isWebMode() ? 'WebFacade' : 'App'}.TerminalDirectory`, sessionId)
 export const GetDesktopSession = (id: string): Promise<DesktopSession> => Call.ByName('ding-ssh/internal/apphost.App.GetDesktopSession', id)
 export const AttachDesktopSession = (id: string): Promise<ConnectResult> => Call.ByName('ding-ssh/internal/apphost.App.AttachDesktopSession', id)
 export const ResizeDesktopSession = (id: string, cols: number, rows: number): Promise<void> => Call.ByName('ding-ssh/internal/apphost.App.ResizeDesktopSession', id, cols, rows)

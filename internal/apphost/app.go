@@ -539,7 +539,7 @@ func (a *App) GetSettings() models.Settings {
 	settings, err := a.settings.Get()
 	if err != nil {
 		logx.Errorf("[apphost] 读取设置失败: err=%v", err)
-		return models.Settings{}
+		return models.Settings{ConfirmTerminalUpload: true}
 	}
 	logx.Debugf("[apphost] 读取设置: consoleLog=%v fileLog=%v level=%s debugEnabled=%v",
 		settings.LogEnabled, settings.LogToFile, settings.LogLevel, settings.Debug.Enabled)
@@ -739,6 +739,13 @@ func (a *App) DeleteCredential(id string) error {
 }
 
 // ---- SFTP ----
+
+func (a *App) TerminalDirectory(sessionID string) (string, error) {
+	if err := a.ensureUnlocked(); err != nil {
+		return "", err
+	}
+	return a.manager.TerminalDirectory(sessionID)
+}
 
 // SftpList 列出指定会话的远程目录。
 func (a *App) SftpList(ctx context.Context, sessionID, path string) ([]models.SFTPEntry, error) {
@@ -1655,6 +1662,7 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
 	win := a.desktop.Window.NewWithOptions(opts)
+	setupFileDrop(win)
 	a.setupDetachedReturn(win, sessionID)
 	a.setupNativeAppearance(win)
 	win.Show()

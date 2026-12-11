@@ -4,6 +4,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import TerminalView from './TerminalView.vue'
 import {useSessionsStore} from '../stores/sessions'
 import {useSettingsStore} from '../stores/settings'
+import {useUIStore} from '../stores/ui'
 import {getDebugTerminal} from '../debug/registry'
 import {AttachWebSession, DetachWebSession, AttachDesktopSession} from '../services/backend'
 import {reconnect, sshService} from '../services/ssh'
@@ -32,7 +33,7 @@ vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, o
 }}))
 vi.mock('../services/zmodem', () => ({attachZmodem: () => ({consume: vi.fn(), dispose: vi.fn(), active: () => false})}))
 vi.mock('../services/recent', () => ({recordRecentServer: vi.fn()}))
-vi.mock('../services/desktop', () => ({ClipboardGetText: vi.fn()}))
+vi.mock('../services/desktop', () => ({ClipboardGetText: vi.fn(), EventsOn: () => () => {}}))
 vi.mock('../theme/terminal-fonts', () => ({loadTerminalFonts: () => Promise.resolve(), terminalFontReadyKeys: () => [], terminalFontFamilies: () => ['monospace']}))
 vi.mock('@xterm/xterm', () => ({Terminal: class {
   options: object
@@ -46,6 +47,7 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   reset() {}
   write(data: string | Uint8Array, parsed?: () => void) { mocks.write(data); parsed?.() }
   focus() {}
+  scrollToBottom() {this.buffer.active.viewportY = this.buffer.active.baseY}
   dispose() {}
   clearTextureAtlas() {}
   attachCustomKeyEventHandler() {}
@@ -86,12 +88,56 @@ async function setup(local = false) {
   opened.sessionId = 'saved'
   opened.status = 'connected'
   const tab = sessions.tabs[0]!
-  wrapper = mount(TerminalView, {props: {tab}, global: {stubs: {TerminalConnectionOverlay: true, TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
+  wrapper = mount(TerminalView, {attachTo: document.body, props: {tab}, global: {stubs: {TerminalConnectionOverlay: true, TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
   await flushPromises()
   expect(AttachWebSession).toHaveBeenCalledOnce()
   vi.mocked(AttachWebSession).mockClear()
   return {tab, retry: async () => {getDebugTerminal(tab.clientId)!.reconnect(); await flushPromises()}}
 }
+
+it('jumps to the command line on Enter after the terminal loses keyboard focus', async () => {
+  useUIStore().showWorkspace()
+  const {tab} = await setup()
+  const terminal = getDebugTerminal(tab.clientId)!.term
+  Object.assign(terminal.buffer.active, {baseY: 100, viewportY: 0})
+  const focus = vi.spyOn(terminal, 'focus')
+  const surface = wrapper!.get('[data-keyboard-native]').element as HTMLElement
+  surface.blur()
+  expect(document.activeElement).toBe(document.body)
+
+  const enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+  expect(document.body.dispatchEvent(enter)).toBe(false)
+  expect(terminal.buffer.active.viewportY).toBe(100)
+  expect(focus).toHaveBeenCalledOnce()
+
+  surface.focus()
+  const repeat = new KeyboardEvent('keydown', {key: 'Enter', repeat: true, bubbles: true, cancelable: true})
+  expect(surface.dispatchEvent(repeat)).toBe(false)
+  const terminalKeydown = vi.fn()
+  surface.addEventListener('keydown', terminalKeydown)
+  const nextEnter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+  expect(surface.dispatchEvent(nextEnter)).toBe(true)
+  expect(terminalKeydown).toHaveBeenCalledExactlyOnceWith(nextEnter)
+})
+
+it('leaves Enter to a focused input outside the terminal and to the IME', async () => {
+  useUIStore().showWorkspace()
+  const {tab} = await setup()
+  const {term} = getDebugTerminal(tab.clientId)!
+  Object.assign(term.buffer.active, {baseY: 100, viewportY: 0})
+  const input = document.createElement('input')
+  wrapper!.element.appendChild(input)
+  input.focus()
+  const enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+  expect(input.dispatchEvent(enter)).toBe(true)
+  expect(term.buffer.active.viewportY).toBe(0)
+
+  const surface = wrapper!.get('[data-keyboard-native]').element as HTMLElement
+  surface.focus()
+  const composition = new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true, cancelable: true})
+  expect(surface.dispatchEvent(composition)).toBe(true)
+  expect(term.buffer.active.viewportY).toBe(0)
+})
 
 it('reconnects SSH after a real disconnect instead of attaching to its dead PTY', async () => {
   const {tab, retry} = await setup()

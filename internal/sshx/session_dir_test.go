@@ -231,6 +231,11 @@ func TestDirSyncWorkerProcessesQueue(t *testing.T) {
 
 	s.enqueueDir(dirCandidate{value: "a", src: "cd"})
 	s.enqueueDir(dirCandidate{value: "b", src: "cd"}) // 应基于 a 解析成 /root/a/b
+	manager := NewManager(nil)
+	manager.sessions[s.ID] = s
+	if dir, err := manager.TerminalDirectory(s.ID); err != nil || dir != "/root/a/b" {
+		t.Fatalf("upload destination after queued cd = %q, err = %v", dir, err)
+	}
 	for _, want := range []string{"/root/a", "/root/a/b"} {
 		select {
 		case got := <-events:

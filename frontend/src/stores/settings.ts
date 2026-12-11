@@ -90,6 +90,7 @@ export const useSettingsStore = defineStore('settings', {
     fonts: defaultFonts() as Fonts,
     autoStart: false,
     trayIconEnabled: true,
+    confirmTerminalUpload: true,
     confirmCloseTab: true,
     confirmCloseApp: true,
     smoothAnimations: false,
@@ -171,6 +172,7 @@ export const useSettingsStore = defineStore('settings', {
       this.fonts = {...defaultFonts(), ...(settings.fonts ?? {})}
       this.autoStart = settings.autoStart ?? false
       this.trayIconEnabled = settings.trayIconEnabled ?? true
+      this.confirmTerminalUpload = settings.confirmTerminalUpload ?? true
       this.confirmCloseTab = settings.confirmCloseTab ?? true
       this.confirmCloseApp = settings.confirmCloseApp ?? true
       this.smoothAnimations = settings.smoothAnimations ?? false
@@ -322,7 +324,7 @@ export const useSettingsStore = defineStore('settings', {
       if (patch.logTraceTabs !== undefined) this.logTraceTabs = normalizeLogTraceTabs(patch.logTraceTabs)
       await this.save()
     },
-    async setBehavior(key: 'autoStart' | 'trayIconEnabled' | 'confirmCloseTab' | 'confirmCloseApp' | 'smoothAnimations', value: boolean) {
+    async setBehavior(key: 'autoStart' | 'trayIconEnabled' | 'confirmTerminalUpload' | 'confirmCloseTab' | 'confirmCloseApp' | 'smoothAnimations', value: boolean) {
       const previous = this[key]
       this[key] = value
       try { await this.save() } catch (error) { this[key] = previous; throw error }
@@ -344,6 +346,7 @@ export const useSettingsStore = defineStore('settings', {
         fonts: this.fonts,
         autoStart: this.autoStart,
         trayIconEnabled: this.trayIconEnabled,
+        confirmTerminalUpload: this.confirmTerminalUpload,
         confirmCloseTab: this.confirmCloseTab,
         confirmCloseApp: this.confirmCloseApp,
         smoothAnimations: this.smoothAnimations,

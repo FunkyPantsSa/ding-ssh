@@ -376,6 +376,10 @@ func (f *WebFacade) RemoveTunnel(id string) error { return f.app.RemoveTunnel(id
 
 func (f *WebFacade) ListLocalIPv4() ([]string, error) { return f.app.ListLocalIPv4() }
 
+func (f *WebFacade) TerminalDirectory(sessionID string) (string, error) {
+	return f.app.TerminalDirectory(sessionID)
+}
+
 func (f *WebFacade) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
 	return f.app.SftpList(context.Background(), sessionID, path)
 }

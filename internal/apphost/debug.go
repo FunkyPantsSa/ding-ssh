@@ -3050,15 +3050,16 @@ func (c *debugController) ctlTunnelInfo(id string) models.TunnelInfo {
 // 避免两处各写一套默认值后悄悄漂移。
 func ctlDefaultSettings() models.Settings {
 	return models.Settings{
-		WebGLEnabled:         true,
-		CompletionEnabled:    true,
-		CompletionNavHotkey:  "Alt+ArrowDown",
-		CompletionPanelLimit: 8,
-		SftpToTerminalSync:   true,
-		TerminalToSftpSync:   true,
-		UIScale:              100,
-		AutoReconnect:        true,
-		KeepAliveEnabled:     true,
+		ConfirmTerminalUpload: true,
+		WebGLEnabled:          true,
+		CompletionEnabled:     true,
+		CompletionNavHotkey:   "Alt+ArrowDown",
+		CompletionPanelLimit:  8,
+		SftpToTerminalSync:    true,
+		TerminalToSftpSync:    true,
+		UIScale:               100,
+		AutoReconnect:         true,
+		KeepAliveEnabled:      true,
 		// 登录后自动采集系统指标：默认开启（关闭后登录服务器不再向远端执行采集命令）
 		SysInfoCollectEnabled: true,
 		TabBarPlacement:       "side",

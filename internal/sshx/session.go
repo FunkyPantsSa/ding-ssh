@@ -54,7 +54,8 @@ type dirCandidate struct {
 // dirJob 交给串行同步协程处理的目录事件。gen 用于丢弃旧连接（含重连前）遗留的任务。
 type dirJob struct {
 	dirCandidate
-	gen uint64
+	gen      uint64
+	snapshot chan string
 }
 
 // Session 表示一条已建立的 SSH 终端会话。
@@ -402,6 +403,10 @@ func (s *Session) dirSyncLoop(jobs <-chan dirJob, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case job := <-jobs:
+			if job.snapshot != nil {
+				job.snapshot <- s.currentDir()
+				continue
+			}
 			s.processDirJob(job)
 		}
 	}
@@ -1170,6 +1175,7 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	s.shell = shell
 	s.stdin = stdin
 	s.sftpState = &sessionSFTP{}
+	s.lastDir = ""
 	s.closed = false
 	s.keepAliveEnabled = keepAliveEnabled
 	s.mu.Unlock()
@@ -1180,6 +1186,7 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	}
 	go s.pump(stdout)
 	go s.pump(stderr)
+	go s.prefetchHomeAndSync()
 
 	logx.Infof("[sshx] 会话已重连: session=%s server=%s elapsed=%s", s.ID, s.server.Name, time.Since(reconnectStart))
 	if onStatus != nil {

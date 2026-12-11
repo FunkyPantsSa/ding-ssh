@@ -421,6 +421,38 @@ func (m *Manager) invalidateSessionSftpCache(sessionID string) {
 	}
 }
 
+func (m *Manager) TerminalDirectory(sessionID string) (string, error) {
+	s, err := m.get(sessionID)
+	if err != nil {
+		return "", err
+	}
+	// Read after queued cd/prompt updates, including a cd still being verified over SFTP.
+	s.mu.Lock()
+	jobs, stop := s.dirJobs, s.dirStop
+	s.mu.Unlock()
+	if jobs == nil {
+		return "", nil
+	}
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	result := make(chan string, 1)
+	select {
+	case jobs <- dirJob{snapshot: result}:
+	case <-timeout.C:
+		return "", nil
+	case <-stop:
+		return "", nil
+	}
+	select {
+	case directory := <-result:
+		return directory, nil
+	case <-timeout.C:
+		return "", nil
+	case <-stop:
+		return "", nil
+	}
+}
+
 // SftpList 列出指定会话的远程目录条目。
 func (m *Manager) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
 	start := time.Now()

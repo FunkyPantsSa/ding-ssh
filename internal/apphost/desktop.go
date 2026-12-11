@@ -23,11 +23,24 @@ import (
 //go:embed tray_icon.png
 var trayIconPNG []byte
 
+func setupFileDrop(window *application.WebviewWindow) {
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		ctx := event.Context()
+		if target := ctx.DropTargetDetails(); target != nil && target.ElementID != "" {
+			window.EmitEvent("sftp:files-dropped", map[string]any{
+				"target": target.ElementID,
+				"paths":  ctx.DroppedFiles(),
+			})
+		}
+	})
+}
+
 func ConfigureDesktop(a *App, desktop *application.App, window *application.WebviewWindow, ns *notifications.NotificationService, ds *dock.DockService) {
 	a.desktop = desktop
 	a.window = window
 	a.notifications = ns
 	a.dock = ds
+	setupFileDrop(window)
 	a.setupNativeAppearance(window)
 	setupTerminalStream(a, desktop)
 	setupApplicationMenu(a, desktop)

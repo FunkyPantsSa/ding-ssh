@@ -45,6 +45,7 @@ import {
 } from '../utils/terminal-atlas'
 import {registerDebugTerminal, unregisterDebugTerminal, type DebugTerminalEntry} from '../debug/registry'
 import Icon from './Icon.vue'
+import TerminalFileDrop from './terminal/TerminalFileDrop.vue'
 import TerminalContextMenu from './terminal/TerminalContextMenu.vue'
 import TerminalPasteDialog from './terminal/TerminalPasteDialog.vue'
 import TerminalCompletionPanel from './terminal/TerminalCompletionPanel.vue'
@@ -706,6 +707,27 @@ function doSelectAll() {
   focusTerminal()
 }
 
+let jumpedOnEnter = false
+
+function onScrollbackEnter(e: KeyboardEvent) {
+  if (e.key !== 'Enter') return
+  if (!e.repeat) jumpedOnEnter = false
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
+    e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+  if (!term || !canSendInput() || sudoPrompt.value || !terminalFocusAllowed()) return
+
+  const {baseY, viewportY} = term.buffer.active
+  if (!jumpedOnEnter && viewportY >= baseY) return
+
+  e.preventDefault()
+  e.stopPropagation()
+  // 按住回车时，后续的重复按键也只用于跳转，避免提交正在编辑的命令。
+  if (jumpedOnEnter) return
+  jumpedOnEnter = true
+  term.scrollToBottom()
+  term.focus()
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (!terminalInteractionAllowed()) return
   if (e.isComposing || e.keyCode === 229) {
@@ -1218,7 +1240,7 @@ onMounted(() => {
     },
     scrollback: 5000,
     // 关闭「用户输入时强制滚到底部」：浏览历史时按普通键/粘贴不再跳转；
-    // 需要回到底部时按 Enter 即可（见 attachCustomKeyEventHandler）。
+    // 需要回到底部时按 Enter 即可（见 onScrollbackEnter）。
     scrollOnUserInput: false,
   })
   fitAddon = new FitAddon()
@@ -1271,19 +1293,7 @@ onMounted(() => {
       return true
     }
     composing = false
-    if (!handleCompletionKey(e)) return false
-    // 浏览历史（视口不在最底部）时按回车：滚动回输入处，方便查看执行结果
-    if (
-      e.key === 'Enter' &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey &&
-      term &&
-      term.buffer.active.baseY !== term.buffer.active.viewportY
-    ) {
-      term.scrollToBottom()
-    }
-    return true
+    return handleCompletionKey(e)
   })
 
   term.onData((data) => {
@@ -1326,6 +1336,9 @@ onMounted(() => {
   resizeObserver.observe(container.value!)
   applyTheme()
   applyFontSettings()
+  // 拖动滚动条后焦点可能离开 xterm 的输入框，在窗口捕获回车。
+  window.addEventListener('keydown', onScrollbackEnter, true)
+  terminalDisposers.push(() => window.removeEventListener('keydown', onScrollbackEnter, true))
   container.value?.addEventListener('keydown', onKeydown, true)
   container.value?.addEventListener('compositionstart', () => {
     composing = true
@@ -1497,32 +1510,34 @@ onBeforeUnmount(() => {
       :style="bgImageStyle"
     ></div>
 
-    <div
-      ref="container"
-      class="absolute inset-0"
-      :class="tab.status === 'connected' ? '' : 'frozen-surface'"
-      data-keyboard-native
-      tabindex="0"
-      @focus.self="focusActiveSurface()"
-    ></div>
+    <TerminalFileDrop :tab="tab">
+      <div
+        ref="container"
+        class="absolute inset-0"
+        :class="tab.status === 'connected' ? '' : 'frozen-surface'"
+        data-keyboard-native
+        tabindex="0"
+        @focus.self="focusActiveSurface()"
+      ></div>
 
-    <TerminalConnectionOverlay
-      ref="connectionOverlay"
-      :tab="tab"
-      :settings="settings"
-      :steps="steps"
-      :connect-steps="CONNECT_STEPS"
-      :active-step-label="activeStepLabel"
-      :any-step-error="anyStepError"
-      :auto-reconnect-countdown="autoReconnectCountdown"
-      :auto-reconnect-attempt="autoReconnectAttempt"
-      @close="closeTab"
-      @connect="connect"
-      @reconnect="reconnectSession"
-      @edit="ui.requestEditServer(tab.node.id)"
-      @cancel-auto-reconnect="cancelAutoReconnect"
-      @toggle-step="toggleStep"
-    />
+      <TerminalConnectionOverlay
+        ref="connectionOverlay"
+        :tab="tab"
+        :settings="settings"
+        :steps="steps"
+        :connect-steps="CONNECT_STEPS"
+        :active-step-label="activeStepLabel"
+        :any-step-error="anyStepError"
+        :auto-reconnect-countdown="autoReconnectCountdown"
+        :auto-reconnect-attempt="autoReconnectAttempt"
+        @close="closeTab"
+        @connect="connect"
+        @reconnect="reconnectSession"
+        @edit="ui.requestEditServer(tab.node.id)"
+        @cancel-auto-reconnect="cancelAutoReconnect"
+        @toggle-step="toggleStep"
+      />
+    </TerminalFileDrop>
 
     <TerminalTransferOverlay
       :webgl-fallback-toast="webglFallbackToast"

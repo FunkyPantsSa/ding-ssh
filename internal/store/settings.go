@@ -53,6 +53,7 @@ func (s *JSONSettingsStore) Get() (models.Settings, error) {
 		return models.Settings{
 			UISchema:              2,
 			TrayIconEnabled:       true,
+			ConfirmTerminalUpload: true,
 			ConfirmCloseTab:       true,
 			KeepAliveEnabled:      true,
 			AutoReconnect:         true,
@@ -66,19 +67,20 @@ func (s *JSONSettingsStore) Get() (models.Settings, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		logx.Debugf("[store] 设置文件不存在，返回默认设置: path=%q", s.path)
 		return models.Settings{
-			UISchema:             2,
-			TrayIconEnabled:      true,
-			ConfirmCloseTab:      true,
-			ConfirmCloseApp:      true,
-			WebGLEnabled:         true,
-			CompletionEnabled:    false,
-			CompletionNavHotkey:  "Alt+ArrowDown",
-			CompletionPanelLimit: 8,
-			SftpToTerminalSync:   true,
-			TerminalToSftpSync:   true,
-			UIScale:              100,
-			AutoReconnect:        true,
-			KeepAliveEnabled:     true,
+			UISchema:              2,
+			TrayIconEnabled:       true,
+			ConfirmTerminalUpload: true,
+			ConfirmCloseTab:       true,
+			ConfirmCloseApp:       true,
+			WebGLEnabled:          true,
+			CompletionEnabled:     false,
+			CompletionNavHotkey:   "Alt+ArrowDown",
+			CompletionPanelLimit:  8,
+			SftpToTerminalSync:    true,
+			TerminalToSftpSync:    true,
+			UIScale:               100,
+			AutoReconnect:         true,
+			KeepAliveEnabled:      true,
 			// 登录后自动采集系统指标：默认开启
 			SysInfoCollectEnabled: true,
 			TabBarPlacement:       "side",                         // 会话标签页默认放在左侧导航
@@ -101,7 +103,7 @@ func (s *JSONSettingsStore) Get() (models.Settings, error) {
 		logx.Errorf("[store] 读取设置文件失败: path=%q err=%v", s.path, err)
 		return models.Settings{}, err
 	}
-	var settings models.Settings
+	settings := models.Settings{ConfirmTerminalUpload: true}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		logx.Errorf("[store] 解析设置文件失败: path=%q bytes=%d err=%v", s.path, len(data), err)
 		return models.Settings{}, err

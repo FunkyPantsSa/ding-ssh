@@ -903,6 +903,10 @@ export function SyncSftpToTerminal(sessionID: string, path: string): $Cancellabl
     return $Call.ByID(1322563966, sessionID, path);
 }
 
+export function TerminalDirectory(sessionID: string): $CancellablePromise<string> {
+    return $Call.ByID(3583412884, sessionID);
+}
+
 /**
  * TestServer 测试单台服务器在线状态（TCP 延迟 + SSH 端口连通性）。
  */

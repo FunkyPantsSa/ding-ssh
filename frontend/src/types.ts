@@ -164,6 +164,7 @@ export interface Fonts {
 export interface Settings {
   autoStart?: boolean
   trayIconEnabled?: boolean
+  confirmTerminalUpload?: boolean
   confirmCloseTab?: boolean
   confirmCloseApp?: boolean
   smoothAnimations?: boolean

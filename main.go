@@ -16,7 +16,6 @@ import (
 	"ding-ssh/internal/updater"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -109,15 +108,6 @@ func main() {
 	}
 	window = desktop.Window.NewWithOptions(windowOptions)
 	apphost.ConfigureDesktop(host, desktop, window, notifyService, dockService)
-	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
-		ctx := event.Context()
-		if target := ctx.DropTargetDetails(); target != nil && target.ElementID != "" {
-			window.EmitEvent("sftp:files-dropped", map[string]any{
-				"target": target.ElementID,
-				"paths":  ctx.DroppedFiles(),
-			})
-		}
-	})
 
 	if len(os.Args) > 1 {
 		go func() {

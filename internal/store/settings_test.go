@@ -1091,10 +1091,11 @@ func TestBehaviorSettingsDefaultsAndRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if st.AutoStart || !st.ConfirmCloseTab || !st.ConfirmCloseApp || st.SmoothAnimations {
+			if st.AutoStart || !st.ConfirmTerminalUpload || !st.ConfirmCloseTab || !st.ConfirmCloseApp || st.SmoothAnimations {
 				t.Fatalf("incorrect defaults: %+v", st)
 			}
 			st.AutoStart = true
+			st.ConfirmTerminalUpload = false
 			st.ConfirmCloseTab = false
 			st.ConfirmCloseApp = false
 			st.SmoothAnimations = true
@@ -1105,7 +1106,7 @@ func TestBehaviorSettingsDefaultsAndRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !got.AutoStart || got.ConfirmCloseTab || got.ConfirmCloseApp || !got.SmoothAnimations {
+			if !got.AutoStart || got.ConfirmTerminalUpload || got.ConfirmCloseTab || got.ConfirmCloseApp || !got.SmoothAnimations {
 				t.Fatal("explicit preferences were not preserved")
 			}
 		})
