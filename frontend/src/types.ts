@@ -96,6 +96,7 @@ export interface SessionTab {
   message?: string
   createdAt: number
   sftpPath: string
+  sftpSyncPath?: string
   /** ssh=远程服务器；local=本机终端 */
   kind?: 'ssh' | 'local'
 }

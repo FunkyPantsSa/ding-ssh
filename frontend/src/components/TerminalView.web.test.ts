@@ -14,13 +14,18 @@ const mocks = vi.hoisted(() => ({
   webMode: true, takenOver: false, write: vi.fn(),
   status: undefined as undefined | ((event: {status: SessionStatus; message?: string}) => void),
   progress: undefined as undefined | ((event: {step: string; status: string}) => void),
+  sftpSync: undefined as undefined | ((path: string) => void),
   output: undefined as undefined | ((bytes: Uint8Array) => void),
   stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver},
 }))
 vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
 vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
-  onSessionOutput: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
+  onSessionOutput: () => () => {}, onSudoPrompt: () => () => {},
+  onSftpSyncPath: (_: string, handler: typeof mocks.sftpSync) => {
+    mocks.sftpSync = handler
+    return () => { mocks.sftpSync = undefined }
+  },
   onSessionProgress: (_: string, handler: typeof mocks.progress) => {
     mocks.progress = handler
     return () => { mocks.progress = undefined }
@@ -73,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.status = undefined
   mocks.progress = undefined
+  mocks.sftpSync = undefined
   mocks.output = undefined
   mocks.takenOver = false
   mocks.webMode = true
@@ -101,6 +107,15 @@ async function setup(local = false) {
   vi.mocked(AttachWebSession).mockClear()
   return {tab, retry: async () => {getDebugTerminal(tab.clientId)!.reconnect(); await flushPromises()}}
 }
+
+it('passes the shell directory to SFTP without changing the currently listed path', async () => {
+  const {tab} = await setup()
+  tab.sftpPath = '/home/user'
+
+  mocks.sftpSync!('/root')
+  expect(tab.sftpSyncPath).toBe('/root')
+  expect(tab.sftpPath).toBe('/home/user')
+})
 
 it('jumps to the command line on Enter after the terminal loses keyboard focus', async () => {
   useUIStore().showWorkspace()

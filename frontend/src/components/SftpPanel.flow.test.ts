@@ -136,6 +136,60 @@ it('recovers from a failed listing through the visible retry action', async () =
  wrapper.unmount()
 })
 
+it('keeps the last readable directory when a sudo shell moves to a private directory', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const session = {...tab, sftpPath: '/home'}
+  vi.mocked(sshService.sftpList).mockImplementation(async (_sid, dir) => {
+    if (dir === '/root') throw new Error('permission denied')
+    if (dir === '/home/logs') return [{name: 'app.log', path: '/home/logs/app.log', isDir: false, size: 1, modTime: 0}]
+    return [{name: 'logs', path: '/home/logs', isDir: true, size: 0, modTime: 0}]
+  })
+  const wrapper = mount(SftpPanel, {props: {tab: session}, global: {plugins: [pinia]}})
+  await flushPromises()
+
+  await wrapper.setProps({tab: {...session, sftpSyncPath: '/root'}})
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('permission denied')
+  expect(wrapper.find('[data-path="/home/logs"]').exists()).toBe(true)
+  expect(wrapper.props('tab').sftpPath).toBe('/home')
+
+  await wrapper.setProps({tab: {...session, sftpSyncPath: '/home'}})
+  await wrapper.setProps({tab: {...session, sftpSyncPath: '/root'}})
+  await flushPromises()
+  expect(vi.mocked(sshService.sftpList).mock.calls.filter(([, dir]) => dir === '/root')).toHaveLength(1)
+
+  await wrapper.setProps({tab: {...session, sftpSyncPath: '/home/logs'}})
+  await flushPromises()
+  expect(wrapper.props('tab').sftpPath).toBe('/home/logs')
+  expect(wrapper.find('[data-path="/home/logs/app.log"]').exists()).toBe(true)
+  expect(vi.mocked(sshService.sftpList).mock.calls.filter(([, dir]) => dir === '/home/logs')).toHaveLength(1)
+  expect(sshService.syncSftpToTerminal).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('keeps manual SFTP navigation when an older automatic listing finishes later', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const initialTab = {...tab, sftpPath: '/home'}
+  const wrapper = mount(SftpPanel, {props: {tab: initialTab}, global: {plugins: [pinia]}})
+  await flushPromises()
+
+  let completeAutomaticListing!: () => void
+  vi.mocked(sshService.sftpList).mockImplementationOnce(() => new Promise(resolve => {
+    completeAutomaticListing = () => resolve([{name: 'old.txt', path: '/tmp/old.txt', isDir: false, size: 1, modTime: 0}])
+  }))
+  await wrapper.setProps({tab: {...initialTab, sftpSyncPath: '/tmp'}})
+  await wrapper.get('[data-path="/home/logs"]').trigger('dblclick')
+  await flushPromises()
+  completeAutomaticListing()
+  await flushPromises()
+
+  expect(wrapper.props('tab').sftpPath).toBe('/home/logs')
+  expect(wrapper.find('[data-path="/tmp/old.txt"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
 it('does not sync directory navigation to the terminal when synchronization is disabled', async () => {
  const pinia=createPinia();setActivePinia(pinia)
  const settings=useSettingsStore();settings.loaded=true;settings.sftpToTerminalSync=false

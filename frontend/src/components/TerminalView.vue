@@ -899,6 +899,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   disposers.forEach((d) => d())
   disposers.length = 0
   sessions.setStatus(props.tab.clientId, 'connecting')
+  props.tab.sftpSyncPath = undefined
   resetSteps()
   resetInput()
   // 新会话：清掉上一个会话的挂起半行、alt-buffer 闸门与命令回显记录
@@ -932,6 +933,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   disposers.push(
     onSessionStatus(sid, (evt) => {
       sessions.setStatus(props.tab.clientId, evt.status, evt.message)
+      if (evt.status === 'disconnected' || evt.status === 'closed') props.tab.sftpSyncPath = undefined
       if (evt.status !== 'connected') sudo.reset()
       if (evt.status !== 'connected') hideSuggestions()
       if (evt.status === 'disconnected') scheduleAutoReconnect()
@@ -949,12 +951,8 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
         return
       }
       if (props.tab.node.jumpServerMode) return
-      if (newPath === props.tab.sftpPath) {
-        console.info(t("[sftp-sync] 已在该目录，忽略"), newPath)
-        return
-      }
-      console.info(t("[sftp-sync] 写入 sftpPath"), props.tab.sftpPath, '→', newPath)
-      sessions.setSftpPath(props.tab.clientId, newPath)
+      // SFTP 使用 SSH 登录账号，必须成功列出目录后才更新面板路径。
+      sessions.setSftpSyncPath(props.tab.clientId, newPath)
     }),
   )
 

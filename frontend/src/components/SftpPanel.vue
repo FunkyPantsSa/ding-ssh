@@ -159,6 +159,15 @@ function joinPath(base: string, name: string): string {
 }
 
 let loadSequence = 0
+let followSequence = 0
+let followedPath: string | undefined
+let failedFollow: {sessionId: string; path: string; retryAt: number} | undefined
+const FOLLOW_FAILURE_COOLDOWN_MS = 30_000
+
+function sortEntries(list: SFTPEntry[]) {
+  return list.sort((a, b) => a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1)
+}
+
 async function load(dir: string) {
   if (!props.tab.sessionId) return
   if (props.tab.sftpRoot && !withinRemoteRoot(dir, props.tab.sftpRoot)) { error.value = translate('独立 SFTP 仅允许操作 /tmp'); return }
@@ -168,9 +177,7 @@ async function load(dir: string) {
   try {
     const list = await sshService.sftpList(props.tab.sessionId, dir)
     if (sequence !== loadSequence || disposed) return
-    entries.value = list.sort((a, b) =>
-      a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
-    )
+    entries.value = sortEntries(list)
   } catch (e) {
     if (sequence !== loadSequence || disposed) return
     entries.value = []
@@ -198,10 +205,28 @@ function go(dir: string) {
   }
 }
 
-// 终端写入 tab.sftpPath 后，由 watch 加载目录；失败不打断用户
-async function loadFromSync(dir: string) {
-  if (!props.tab.sessionId || props.tab.status !== 'connected') return
-  await load(dir)
+// Read with the SSH login account before changing the visible directory.
+async function followTerminalPath(sessionId: string, dir: string, sequence: number) {
+  if (failedFollow?.sessionId === sessionId && failedFollow.path === dir && Date.now() < failedFollow.retryAt) return
+  const previousPath = path.value
+  const previousLoad = loadSequence
+  const stillCurrent = () => !disposed && sequence === followSequence && previousLoad === loadSequence &&
+    path.value === previousPath && props.tab.sftpSyncPath === dir && props.tab.sessionId === sessionId &&
+    props.tab.status === 'connected' && settings.terminalToSftpSync
+
+  try {
+    const list = await sshService.sftpList(sessionId, dir)
+    if (!stillCurrent()) return
+    loadSequence++
+    followedPath = dir
+    path.value = dir
+    entries.value = sortEntries(list)
+    error.value = ''
+    loading.value = false
+    restoreDirectoryFocus()
+  } catch {
+    if (stillCurrent()) failedFollow = {sessionId, path: dir, retryAt: Date.now() + FOLLOW_FAILURE_COOLDOWN_MS}
+  }
 }
 
 function up() {
@@ -657,9 +682,7 @@ function bindSessionEvents(sessionId: string) {
   disposers.push(onSftpTransfer(sessionId, onTransfer))
   disposers.push(onSftpDirUpdated(sessionId, (evt) => {
     if (evt.path === path.value || evt.path === path.value + '/') {
-      entries.value = evt.entries.sort((a: SFTPEntry, b: SFTPEntry) =>
-        a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
-      )
+      entries.value = sortEntries(evt.entries)
     }
   }))
 }
@@ -692,10 +715,22 @@ watch(
 )
 
 watch(
-  () => [path.value, props.tab.status, props.tab.sessionId] as const,
+  [path, () => props.tab.status, () => props.tab.sessionId] as const,
   ([dir, status, sid]) => {
-    if (!sid || status !== 'connected' || !dir) return
-    void loadFromSync(dir)
+    const alreadyLoaded = followedPath === dir
+    followedPath = undefined
+    if (!sid || status !== 'connected' || !dir || alreadyLoaded) return
+    void load(dir)
+  },
+  {immediate: true},
+)
+
+watch(
+  [() => props.tab.sftpSyncPath, () => props.tab.status, () => props.tab.sessionId, () => settings.terminalToSftpSync] as const,
+  ([dir, status, sid, enabled]) => {
+    const sequence = ++followSequence
+    if (!enabled || !sid || status !== 'connected' || !dir || dir === path.value || props.tab.sftpRoot) return
+    void followTerminalPath(sid, dir, sequence)
   },
   {immediate: true},
 )

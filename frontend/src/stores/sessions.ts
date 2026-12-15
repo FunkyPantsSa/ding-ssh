@@ -230,9 +230,9 @@ export const useSessionsStore = defineStore('sessions', {
         if (message !== undefined) tab.message = message
       }
     },
-    setSftpPath(clientId: string, dir: string) {
+    setSftpSyncPath(clientId: string, dir: string) {
       const tab = this.tabs.find((t) => t.clientId === clientId)
-      if (tab) tab.sftpPath = dir
+      if (tab) tab.sftpSyncPath = dir
     },
     /** 服务器配置保存后同步引用它的标签，重试连接才会使用新的主机 / 凭据。 */
     syncServerNode(node: ServerNode) {
