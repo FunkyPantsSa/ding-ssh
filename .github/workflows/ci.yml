@@ -295,6 +295,14 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
+      - name: Verify server excludes desktop serial
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go list -deps -tags server . > "$RUNNER_TEMP/server-deps.txt"
+          if grep -Eq '(^go\.bug\.st/serial($|/)|^ding-ssh/internal/serialterm$)' "$RUNNER_TEMP/server-deps.txt"; then
+            exit 1
+          fi
       - name: Test headless server
         env:
           CGO_ENABLED: "0"

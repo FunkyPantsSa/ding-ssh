@@ -1,10 +1,12 @@
+import {portKey} from '../utils/serial'
+import type {SerialOptions} from '../services/serial'
 import {confirmTabs, needsTabConfirmation} from '../services/closeConfirmation'
 import {t} from '../i18n'
 import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime'
 import {defineStore} from 'pinia'
 import {layoutPanes, minimumPaneSize, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, DIVIDER_PX} from '../panes/layout'
 import {withoutTab, insertBeside} from '../panes/operations'
-import type {PaneDirection, PaneNode, ServerNode, SessionTab, SplitDirection} from '../types'
+import type {PaneDirection, PaneNode, ServerNode, SessionTab, SerialSessionTab, ServerSessionTab, SplitDirection} from '../types'
 
 let seq = 0
 
@@ -128,8 +130,8 @@ export const useSessionsStore = defineStore('sessions', {
     },
   },
   actions: {
-    openTab(node: ServerNode, securityPrompts = true): SessionTab {
-      const tab: SessionTab = {
+    openTab(node: ServerNode, securityPrompts = true): ServerSessionTab {
+      const tab: ServerSessionTab = {
         securityPrompts,
         clientId: `tab-${Date.now()}-${seq++}`,
         sessionId: '',
@@ -146,7 +148,7 @@ export const useSessionsStore = defineStore('sessions', {
       this.activateTab(tab.clientId)
       return tab
     },
-    openLocalTab(shellLabel = ''): SessionTab {
+    openLocalTab(shellLabel = ''): ServerSessionTab {
       if (!serverTerminalEnabled()) throw new Error(t('服务端终端未启用'))
       shellLabel = shellLabel.trim() || t(localTerminalLabel())
       const node: ServerNode = {
@@ -161,7 +163,7 @@ export const useSessionsStore = defineStore('sessions', {
         blurAmount: 0,
         envVars: {},
       }
-      const tab: SessionTab = {
+      const tab: ServerSessionTab = {
         clientId: `tab-${Date.now()}-${seq++}`,
         sessionId: '',
         serverName: shellLabel,
@@ -172,6 +174,30 @@ export const useSessionsStore = defineStore('sessions', {
         createdAt: Date.now(),
         sftpPath: '/',
         kind: 'local',
+      }
+      this.tabs.push(tab)
+      this.activateTab(tab.clientId)
+      return tab
+    },
+    openSerialTab(name: string, options: SerialOptions, profileId?: string, group = ''): SerialSessionTab {
+      const existing = this.tabs.find((tab): tab is SerialSessionTab => tab.kind === 'serial' &&
+        portKey(tab.options.portName) === portKey(options.portName) &&
+        (tab.status === 'connecting' || tab.status === 'connected'))
+      if (existing) {
+        this.activateTab(existing.clientId)
+        return existing
+      }
+      const prior = profileId && this.tabs.find((tab): tab is SerialSessionTab =>
+        tab.kind === 'serial' && tab.profileId === profileId)
+      if (prior) {
+        this.activateTab(prior.clientId)
+        window.dispatchEvent(new CustomEvent('terminal:reconnect-active', {detail: prior.clientId}))
+        return prior
+      }
+      const tab: SerialSessionTab = {
+        kind: 'serial', clientId: `tab-${Date.now()}-${seq++}`, sessionId: '', profileId, group,
+        options: {...options, deviceHint: {...options.deviceHint}}, serverName: name.trim() || options.portName,
+        status: 'connecting', createdAt: Date.now(),
       }
       this.tabs.push(tab)
       this.activateTab(tab.clientId)
@@ -232,12 +258,12 @@ export const useSessionsStore = defineStore('sessions', {
     },
     setSftpSyncPath(clientId: string, dir: string) {
       const tab = this.tabs.find((t) => t.clientId === clientId)
-      if (tab) tab.sftpSyncPath = dir
+      if (tab && tab.kind !== 'serial') tab.sftpSyncPath = dir
     },
     /** 服务器配置保存后同步引用它的标签，重试连接才会使用新的主机 / 凭据。 */
     syncServerNode(node: ServerNode) {
       for (const tab of this.tabs) {
-        if (tab.node.id !== node.id) continue
+        if (tab.kind === 'serial' || tab.node.id !== node.id) continue
         tab.node = node
         tab.serverName = node.name || `${node.user}@${node.host}`
         tab.host = node.host

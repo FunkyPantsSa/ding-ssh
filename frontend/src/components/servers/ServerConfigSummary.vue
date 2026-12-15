@@ -116,7 +116,7 @@ async function refresh() {
   if (refreshing.value) return
   const sessions = useSessionsStore()
   const settings = useSettingsStore()
-  const tab = sessions.tabs.find(t => t.node.id === props.node.id && t.node.host === props.node.host && t.node.port === props.node.port && t.status === 'connected')
+  const tab = sessions.tabs.find(t => t.kind !== 'serial' && t.node.id === props.node.id && t.node.host === props.node.host && t.node.port === props.node.port && t.status === 'connected')
   if (!tab || !settings.sysInfoCollectEnabled) { refreshMessage.value = t("请先连接此服务器并开启自动采集"); return }
   refreshing.value = true
   refreshMessage.value = ''

@@ -11,6 +11,7 @@ defineProps<{
   total: number
   online: number
   testing: boolean
+  serialEnabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -31,7 +32,7 @@ const emit = defineEmits<{
         :model-value="modelValue"
         type="text"
         class="server-search-input"
-        :placeholder="$t('搜索名称 / 主机 / 分组…')"
+        :placeholder="$t(serialEnabled ? '搜索名称 / 主机 / 串口 / 分组…' : '搜索名称 / 主机 / 分组…')"
         :aria-label="$t('搜索服务器')"
         data-testid="server-search"
         @update:model-value="emit('update:modelValue', String($event))"
@@ -47,7 +48,7 @@ const emit = defineEmits<{
         data-testid="server-test-all"
         @click="emit('testAll')"
       >
-        <Icon name="activity" :size="14" :extra-class="testing ? 'animate-spin' : ''" />{{ $t('测试全部') }}</Button>
+        <Icon name="activity" :size="14" :extra-class="testing ? 'animate-spin' : ''" />{{ $t(serialEnabled ? '测试全部 SSH' : '测试全部') }}</Button>
       <Button variant="ghost" size="sm" :title="$t('刷新')" :aria-label="$t('刷新')" data-testid="server-refresh" @click="emit('refresh')"><Icon name="refresh" :size="14" />{{ $t('刷新') }}</Button>
       <Button variant="secondary" size="sm" data-testid="server-credentials" @click="emit('credentials')">
         <Icon name="key" :size="14" />{{ $t('保存的凭证') }}

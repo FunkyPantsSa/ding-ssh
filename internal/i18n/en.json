@@ -626,5 +626,10 @@
   "客户端可写路径": "Writable client paths",
   "已保存服务器": "Saved servers",
   "能力": "Capabilities",
-  "无": "None"
+  "无": "None",
+  "无法读取串口配置，分组操作已取消": "Couldn't read serial profiles. The group change was canceled.",
+  "无法备份配置，分组操作已取消": "Could not back up the configuration. The group change was canceled.",
+  "分组回滚未完成，恢复副本位于 %s": "Could not restore all group changes. Recovery copies are in %s.",
+  "无法更新串口配置分组": "Couldn't update the serial profile groups",
+  "分组回滚未完成，请检查配置目录的写入权限": "Couldn't restore all group changes. Check write permissions on the configuration directory."
 }

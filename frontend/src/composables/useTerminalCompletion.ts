@@ -11,7 +11,7 @@ import {DEFAULT_COMPLETION_NAV_HOTKEY, matchHotkey} from '../completion/hotkey'
 import {historyService} from '../services/history'
 import {currentZoom} from '../utils/dom'
 import type {Colorizer} from '../utils/output-color'
-import type {SessionTab} from '../types'
+import type {ServerSessionTab} from '../types'
 import type {useSettingsStore} from '../stores/settings'
 import {
   looksLikeCommandPollution,
@@ -25,7 +25,7 @@ type SettingsStore = ReturnType<typeof useSettingsStore>
 export interface TerminalCompletionOptions {
   term: () => Terminal | null
   container: () => HTMLElement | undefined
-  tab: SessionTab
+  tab: ServerSessionTab
   settings: SettingsStore
   isComposing: () => boolean
   write: (data: string) => void

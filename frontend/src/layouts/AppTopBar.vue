@@ -8,6 +8,7 @@ import {isWebMode, logoutWeb} from '../services/web-runtime'
 import {useMenuKeyboard} from '../composables/useMenuKeyboard'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
 import {getDisplayRect} from '../utils/dom'
+import {serialParameters} from '../utils/serial'
 import type {SessionTab} from '@/types'
 
 const props = withDefaults(defineProps<{
@@ -82,6 +83,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
 
 function sessionAddress(session: SessionTab): string {
   if (session.kind === 'local') return $t('本地终端')
+  if (session.kind === 'serial') return serialParameters(session.options)
   const host = session.host || session.node?.host || ''
   const user = session.user || session.node?.user || ''
   const port = session.node?.port
@@ -90,7 +92,7 @@ function sessionAddress(session: SessionTab): string {
 
 function sessionStatusText(session: SessionTab): string {
   switch (session.status) {
-    case 'connected': return $t('已连接')
+    case 'connected': return $t(session.kind === 'serial' ? '串口已打开' : '已连接')
     case 'connecting': return $t('连接中…')
     case 'error': return $t('连接异常')
     case 'closed': return $t('已关闭')
@@ -138,7 +140,11 @@ function activeSessionStatusClass(): string {
 
     <!-- 工作区有会话时：微型上下文状态 (标题 + 主机 + 状态指示) -->
     <div v-if="workspace && tab && showSessionContext" class="flex items-center gap-2 min-w-0">
-      <template v-if="tab.kind === 'local'">
+      <template v-if="tab.kind === 'serial'">
+        <span class="font-semibold text-[var(--foreground)] text-xs truncate max-w-[160px] md:max-w-[240px]">{{ tab.serverName }}</span>
+        <span class="text-[11px] text-mist font-mono truncate hidden sm:inline">{{ tab.options.portName }}</span>
+      </template>
+      <template v-else-if="tab.kind === 'local'">
         <span class="font-semibold text-[var(--foreground)] text-xs truncate max-w-[160px] md:max-w-[240px]">
           {{ tab.serverName || $t('本地终端') }}
         </span>
@@ -158,7 +164,7 @@ function activeSessionStatusClass(): string {
       </template>
       <span v-if="tab.status === 'connected'" class="px-1.5 py-0.5 rounded-[6px] text-[10px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 font-mono shrink-0 flex items-center gap-1">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-        {{ $t('已连接') }}
+        {{ $t(tab.kind === 'serial' ? '串口已打开' : '已连接') }}
       </span>
       <span v-else-if="tab.status === 'connecting'" class="px-1.5 py-0.5 rounded-[6px] text-[10px] bg-amber-500/15 text-amber-400 border border-amber-500/20 font-mono shrink-0">
         {{ $t('连接中…') }}
@@ -255,7 +261,7 @@ function activeSessionStatusClass(): string {
       </Teleport>
 
       <button
-        v-if="workspace"
+        v-if="workspace && tab?.kind !== 'serial'"
         class="topbar-chip-btn"
         :class="contextVisible && (!rightPanel || rightPanel === 'sftp') ? 'active' : ''"
         :aria-label="$t('侧栏工具（SFTP / 运行状态）')"
@@ -268,7 +274,7 @@ function activeSessionStatusClass(): string {
       </button>
 
       <button
-        v-if="workspace"
+        v-if="workspace && tab?.kind !== 'serial'"
         class="topbar-chip-btn"
         :class="contextVisible && rightPanel === 'sysinfo' ? 'active' : ''"
         :aria-pressed="contextVisible && rightPanel === 'sysinfo'"

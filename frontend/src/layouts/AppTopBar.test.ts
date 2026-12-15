@@ -1,18 +1,18 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {nextTick} from 'vue'
 import {mount} from '@vue/test-utils'
-import type {SessionTab} from '../types'
+import type {ServerSessionTab} from '../types'
 
 vi.mock('../services/web-runtime', () => ({isWebMode: () => false, logoutWeb: vi.fn()}))
 import AppTopBar from './AppTopBar.vue'
 
-const tab = (clientId: string, host: string, status: SessionTab['status'] = 'connected'): SessionTab => ({
+const tab = (clientId: string, host: string, status: ServerSessionTab['status'] = 'connected'): ServerSessionTab => ({
   clientId,
   sessionId: clientId,
   serverName: 'zsh',
   host,
   user: 'root',
-  node: {id: clientId, name: 'zsh', host, port: 22, user: 'root'} as SessionTab['node'],
+  node: {id: clientId, name: 'zsh', host, port: 22, user: 'root'} as ServerSessionTab['node'],
   status,
   createdAt: 0,
   sftpPath: '/',

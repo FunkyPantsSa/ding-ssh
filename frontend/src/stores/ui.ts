@@ -1,3 +1,4 @@
+import type {SerialSessionTab} from '../types'
 import {defineStore} from 'pinia'
 
 export type ViewName = 'home' | 'workspace' | 'servers' | 'tunnel' | 'settings'
@@ -13,6 +14,7 @@ export const useUIStore = defineStore('ui', {
     newServerTick: 0,
     // 从任意页面请求编辑某台服务器：ServerList 常驻，由其打开编辑弹窗
     editServerId: '',
+    serialDialog: null as {tab: SerialSessionTab; mode: 'modify' | 'duplicate'} | null,
     editServerTick: 0,
     duplicateServerId: '',
     duplicateServerTick: 0,
@@ -52,6 +54,9 @@ export const useUIStore = defineStore('ui', {
       if (!id) return
       this.editServerId = id
       this.editServerTick++
+    },
+    requestSerialParameters(tab: SerialSessionTab, mode: 'modify' | 'duplicate') {
+      this.serialDialog = {tab, mode}
     },
     requestDuplicateServer(id: string) {
       if (!id) return

@@ -1,3 +1,4 @@
+import {defaultSerialOptions} from '../utils/serial'
 import {createPinia, setActivePinia} from 'pinia'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {useSessionsStore} from '../stores/sessions'
@@ -29,6 +30,13 @@ async function call(op: string, args: Record<string, unknown>) {
   return JSON.parse(bridge.reply.mock.calls.at(-1)![1])
 }
 describe('workspace MCP bridge', () => {
+  it('blocks observation and general input for workspaces containing a serial tab', async () => {
+    const sessions = useSessionsStore()
+    sessions.openSerialTab('Console', {...defaultSerialOptions(), portName: 'COM10'})
+    for (const operation of ['ui.observe', 'ui.act', 'terminal.buffer', 'terminal.input', 'eval']) {
+      expect(JSON.stringify(await call(operation, {}))).toContain('SERIAL_PRIVACY')
+    }
+  })
   it('sends lightweight desktop heartbeats and replaces the previous interval', async () => {
     vi.useFakeTimers()
     try {

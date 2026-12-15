@@ -34,8 +34,19 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
+type serialLifecycle interface {
+	closeAll()
+	shutdown()
+}
+
 // App 是 Wails 绑定到前端的应用对象。
 type App struct {
+	serial             serialLifecycle
+	serialProfiles     store.SerialProfileStore
+	connectionGroupsMu sync.Mutex
+	serialPrivacyMu    sync.RWMutex
+	serialPrivacy      bool
+
 	web           *webRuntime
 	desktop       *application.App
 	window        *application.WebviewWindow
@@ -336,6 +347,9 @@ func (a *App) shutdown() {
 		a.web.close()
 	}
 	a.stopDebug()
+	if a.serial != nil {
+		a.serial.shutdown()
+	}
 	if a.local != nil {
 		a.local.CloseAll()
 		logx.Debugf("[apphost] 本机终端会话已全部关闭")
@@ -370,6 +384,8 @@ func (a *App) GetServers() []models.ServerNode {
 
 // SaveServer 新增或更新服务器节点，ID 为空时自动生成。
 func (a *App) SaveServer(node models.ServerNode) (models.ServerNode, error) {
+	a.connectionGroupsMu.Lock()
+	defer a.connectionGroupsMu.Unlock()
 	start := time.Now()
 	if err := a.ensureUnlocked(); err != nil {
 		logx.Warnf("[apphost] 保存服务器被拒（保险库未解锁）: name=%s err=%v", node.Name, err)
@@ -430,6 +446,8 @@ func (a *App) SelectImageFile() (string, error) {
 
 // DeleteServer 删除服务器节点。
 func (a *App) DeleteServer(id string) error {
+	a.connectionGroupsMu.Lock()
+	defer a.connectionGroupsMu.Unlock()
 	if err := a.ensureUnlocked(); err != nil {
 		return err
 	}
@@ -1152,6 +1170,13 @@ func (a *App) GetGroups() []string {
 			}
 		}
 	}
+	if a.serialProfiles != nil && a.ensureUnlocked() == nil {
+		if profiles, err := a.serialProfiles.List(); err == nil {
+			for _, profile := range profiles {
+				addPath(profile.Group)
+			}
+		}
+	}
 	groups := make([]string, 0, len(set))
 	for g := range set {
 		groups = append(groups, g)
@@ -1168,12 +1193,16 @@ func (a *App) AddGroup(path string) error {
 
 // AddGroups 保存整批分组路径及其缺失的祖先。
 func (a *App) AddGroups(paths []string) error {
+	a.connectionGroupsMu.Lock()
+	defer a.connectionGroupsMu.Unlock()
 	return a.groups.AddMany(paths)
 }
 
 // RenameGroup 只修改分组路径的最后一段，并级联更新子分组与服务器分组。
 // newLeaf 是新的叶子名称，不能包含 '/'。
 func (a *App) RenameGroup(path, newLeaf string) error {
+	a.connectionGroupsMu.Lock()
+	defer a.connectionGroupsMu.Unlock()
 	start := time.Now()
 	oldPath, targetPath, err := store.ResolveGroupRename(path, newLeaf)
 	if err != nil {
@@ -1188,8 +1217,12 @@ func (a *App) RenameGroup(path, newLeaf string) error {
 	cascade := groupStoreCascadesServers(a.groups)
 	// SQLite 事务实现会在存储层级联服务器；JSON 兜底需要在 app 层补更新（非事务）。
 	var nodes []models.ServerNode
+	var stored []string
+	backup := ""
+	defer removeGroupBackup(&backup)
 	if !cascade {
-		stored, lerr := a.groups.List()
+		var lerr error
+		stored, lerr = a.groups.List()
 		if lerr != nil {
 			logx.Errorf("[apphost] 重命名分组失败（读取分组列表）: old=%q err=%v", oldPath, lerr)
 			return fmt.Errorf(i18n.T("读取分组失败: %w"), lerr)
@@ -1199,13 +1232,21 @@ func (a *App) RenameGroup(path, newLeaf string) error {
 			logx.Errorf("[apphost] 重命名分组失败（读取服务器列表）: old=%q err=%v", oldPath, err)
 			return fmt.Errorf(i18n.T("读取服务器列表失败: %w"), err)
 		}
-		if groupPathInList(stored, targetPath) || groupPathInList(serverGroupPaths(nodes), targetPath) {
+		paths, err := a.connectionGroupPaths(nodes)
+		if err != nil {
+			return err
+		}
+		if groupPathInList(stored, targetPath) || groupPathInList(paths, targetPath) {
 			logx.Warnf("[apphost] 重命名分组被拒（目标已存在）: old=%q new=%q", oldPath, targetPath)
 			return errors.New(i18n.T("目标分组已存在"))
 		}
-		if !groupPathInList(stored, oldPath) && !groupPathInList(serverGroupPaths(nodes), oldPath) {
+		if !groupPathInList(stored, oldPath) && !groupPathInList(paths, oldPath) {
 			logx.Warnf("[apphost] 重命名分组被拒（分组不存在）: old=%q", oldPath)
 			return errors.New(i18n.T("分组不存在"))
+		}
+		backup, err = a.snapshotConnectionGroups()
+		if err != nil {
+			return err
 		}
 	}
 	if err := a.groups.Rename(oldPath, store.GroupBase(targetPath)); err != nil {
@@ -1217,8 +1258,16 @@ func (a *App) RenameGroup(path, newLeaf string) error {
 		return nil
 	}
 	moved, err := a.syncServersAfterGroupRename(nodes, oldPath, targetPath)
+	if err == nil {
+		err = a.changeSerialGroups(func(group string) string {
+			if group == oldPath || store.IsGroupDescendant(group, oldPath) {
+				return targetPath + group[len(oldPath):]
+			}
+			return group
+		})
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, a.restoreConnectionGroups(stored, nodes, &backup))
 	}
 	logx.Infof("[apphost] 重命名分组完成(JSON 兜底、非事务): old=%q new=%q servers=%d elapsed=%s",
 		oldPath, targetPath, moved, time.Since(start))
@@ -1226,9 +1275,7 @@ func (a *App) RenameGroup(path, newLeaf string) error {
 }
 
 // syncServersAfterGroupRename 把服务器分组路径的前缀从 oldPath 换成 targetPath。
-// JSON 兜底没有跨文件事务：中途失败会回滚已保存的服务器分组并返回错误。
 func (a *App) syncServersAfterGroupRename(nodes []models.ServerNode, oldPath, targetPath string) (int, error) {
-	saved := make([]models.ServerNode, 0, len(nodes))
 	moved := 0
 	for _, n := range nodes {
 		group, ok := canonicalServerGroup(n.Group)
@@ -1248,26 +1295,11 @@ func (a *App) syncServersAfterGroupRename(nodes []models.ServerNode, oldPath, ta
 		updated.Group = newGroup
 		if err := a.store.Save(updated); err != nil {
 			logx.Errorf("[apphost] 重命名分组失败（更新服务器分组）: id=%s err=%v", n.ID, err)
-			a.rollbackServerGroups(saved)
 			return moved, fmt.Errorf(i18n.T("同步服务器分组失败: %w"), err)
 		}
-		saved = append(saved, n)
 		moved++
 	}
 	return moved, nil
-}
-
-// rollbackServerGroups 尽力回滚已保存的服务器分组（JSON 兜底的非事务补偿）。
-func (a *App) rollbackServerGroups(nodes []models.ServerNode) {
-	if len(nodes) == 0 {
-		return
-	}
-	for _, n := range nodes {
-		if err := a.store.Save(n); err != nil {
-			logx.Errorf("[apphost] 回滚服务器分组失败: id=%s err=%v", n.ID, err)
-		}
-	}
-	logx.Warnf("[apphost] 已回滚服务器分组: count=%d", len(nodes))
 }
 
 // RemoveGroup 删除分组。
@@ -1275,6 +1307,8 @@ func (a *App) rollbackServerGroups(nodes []models.ServerNode) {
 //   - keepChildren=true：删除该组，直属服务器移到父级（根组置空），子孙分组整体上移一级；
 //     上移后与已有分组冲突时拒绝。
 func (a *App) RemoveGroup(path string, keepChildren bool) error {
+	a.connectionGroupsMu.Lock()
+	defer a.connectionGroupsMu.Unlock()
 	start := time.Now()
 	canonical, err := store.CanonicalGroupPath(path)
 	if err != nil {
@@ -1284,22 +1318,32 @@ func (a *App) RemoveGroup(path string, keepChildren bool) error {
 	logx.Debugf("[apphost] 删除分组: path=%q keepChildren=%v", canonical, keepChildren)
 	cascade := groupStoreCascadesServers(a.groups)
 	var nodes []models.ServerNode
+	var stored []string
+	backup := ""
+	defer removeGroupBackup(&backup)
 	if !cascade {
 		nodes, err = a.store.List()
 		if err != nil {
 			logx.Errorf("[apphost] 删除分组失败（读取服务器列表）: path=%q err=%v", canonical, err)
 			return fmt.Errorf(i18n.T("读取服务器列表失败: %w"), err)
 		}
+		stored, err = a.groups.List()
+		if err != nil {
+			return err
+		}
+		paths, err := a.connectionGroupPaths(nodes)
+		if err != nil {
+			return err
+		}
 		if keepChildren {
-			stored, lerr := a.groups.List()
-			if lerr != nil {
-				logx.Errorf("[apphost] 删除分组失败（读取分组列表）: path=%q err=%v", canonical, lerr)
-				return fmt.Errorf(i18n.T("读取分组失败: %w"), lerr)
-			}
-			if cerr := store.CheckGroupLiftConflict(stored, serverGroupPaths(nodes), canonical); cerr != nil {
+			if cerr := store.CheckGroupLiftConflict(stored, paths, canonical); cerr != nil {
 				logx.Warnf("[apphost] 删除分组被拒（子分组上移冲突）: path=%q err=%v", canonical, cerr)
 				return cerr
 			}
+		}
+		backup, err = a.snapshotConnectionGroups()
+		if err != nil {
+			return err
 		}
 	}
 	if err := a.groups.Remove(canonical, keepChildren); err != nil {
@@ -1311,8 +1355,19 @@ func (a *App) RemoveGroup(path string, keepChildren bool) error {
 		return nil
 	}
 	moved, cleared, err := a.syncServersAfterGroupRemove(nodes, canonical, keepChildren)
+	if err == nil {
+		err = a.changeSerialGroups(func(group string) string {
+			if group != canonical && !store.IsGroupDescendant(group, canonical) {
+				return group
+			}
+			if !keepChildren {
+				return ""
+			}
+			return store.JoinGroupPath(store.GroupParent(canonical), strings.TrimPrefix(strings.TrimPrefix(group, canonical), "/"))
+		})
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, a.restoreConnectionGroups(stored, nodes, &backup))
 	}
 	logx.Infof("[apphost] 删除分组完成(JSON 兜底、非事务): path=%q keepChildren=%v moved=%d cleared=%d elapsed=%s",
 		canonical, keepChildren, moved, cleared, time.Since(start))
@@ -1361,6 +1416,9 @@ func (a *App) syncServersAfterGroupRemove(nodes []models.ServerNode, path string
 // Connect 建立 SSH 终端会话。sessionID 由前端生成并提前订阅进度事件，
 // 为空时后端自动生成。
 func (a *App) Connect(sessionID string, node models.ServerNode, cols, rows int) (models.ConnectResult, error) {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return models.ConnectResult{}, errSerialSession
+	}
 	start := time.Now()
 	if strings.TrimSpace(sessionID) == "" {
 		sessionID = uuid.NewString()
@@ -1388,6 +1446,9 @@ func (a *App) Connect(sessionID string, node models.ServerNode, cols, rows int) 
 
 // ConnectLocal 打开本机终端会话（复用 ssh:output / ssh:status 事件通道）。
 func (a *App) ConnectLocal(sessionID string, cols, rows int) (models.ConnectResult, error) {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return models.ConnectResult{}, errSerialSession
+	}
 	start := time.Now()
 	if a.local == nil {
 		logx.Errorf("[apphost] 打开本机终端失败（管理器未初始化）")
@@ -1473,6 +1534,9 @@ func (a *App) GetLocalShellOptions() []localterm.ShellOption {
 
 // Disconnect 断开指定会话（SSH 或本机）。
 func (a *App) Disconnect(sessionID string) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	defer a.updateBadge()
 	if a.local != nil && a.local.Has(sessionID) {
 		logx.Debugf("[apphost] 断开本机终端: session=%s", sessionID)
@@ -1494,6 +1558,9 @@ func (a *App) Disconnect(sessionID string) error {
 
 // Reconnect 重新建立已断开的 SSH 会话，复用原会话配置与回调。
 func (a *App) Reconnect(sessionID string, cols, rows int) (models.ConnectResult, error) {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return models.ConnectResult{}, errSerialSession
+	}
 	defer a.updateBadge()
 	start := time.Now()
 	if a.local != nil && a.local.Has(sessionID) {
@@ -1517,6 +1584,9 @@ func (a *App) Reconnect(sessionID string, cols, rows int) (models.ConnectResult,
 // Write 向会话写入终端输入（data 为 base64 编码）。
 // 高频路径：只采样记录长度，绝不记录输入内容。
 func (a *App) Write(sessionID, data string) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	logx.DebugSampled(terminalWriteLog, "[apphost] 终端输入转发: session=%s base64Len=%d", sessionID, len(data))
 	if a.local != nil && a.local.Has(sessionID) {
 		if err := a.local.Write(sessionID, data); err != nil {
@@ -1534,6 +1604,9 @@ func (a *App) Write(sessionID, data string) error {
 
 // WriteRaw 向会话直接写入原始字节数据（Stream 通道使用）。
 func (a *App) WriteRaw(sessionID string, data []byte) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	if a.local != nil && a.local.Has(sessionID) {
 		return a.local.WriteRaw(sessionID, data)
 	}
@@ -1545,6 +1618,9 @@ func (a *App) WriteRaw(sessionID string, data []byte) error {
 
 // WriteRawInteractive 向会话直接写入原始字节并附带命令上下文（Stream 通道使用）。
 func (a *App) WriteRawInteractive(sessionID string, data []byte, command string) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	if a.local != nil && a.local.Has(sessionID) {
 		return a.local.WriteRaw(sessionID, data)
 	}
@@ -1558,6 +1634,9 @@ func (a *App) WriteRawInteractive(sessionID string, data []byte, command string)
 //
 //wails:ignore
 func (a *App) RegisterTerminalStream(sessionID string, fn func([]byte)) func() {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return func() {}
+	}
 	var unsubs []func()
 	if a.manager != nil {
 		unsubs = append(unsubs, a.manager.SubscribeRawOutput(sessionID, fn))
@@ -1605,6 +1684,9 @@ func (a *App) HandleExternalLaunch(args []string) {
 
 // DisconnectAll 断开所有活动 SSH 会话与正在运行的隧道。
 func (a *App) DisconnectAll() {
+	if a.serial != nil {
+		a.serial.closeAll()
+	}
 	defer a.updateBadge()
 	if a.manager != nil {
 		a.manager.CloseAll()
@@ -1616,6 +1698,9 @@ func (a *App) DisconnectAll() {
 
 // OpenTerminalWindow 打开独立的终端弹窗。
 func (a *App) OpenTerminalWindow(sessionID, title string) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	if a.desktop == nil {
 		return errors.New(i18n.T("桌面环境未就绪"))
 	}
@@ -1672,6 +1757,9 @@ func (a *App) OpenTerminalWindow(sessionID, title string) error {
 
 // OpenSFTPWindow 打开独立的 SFTP 弹窗。
 func (a *App) OpenSFTPWindow(sessionID, title string) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	if a.desktop == nil {
 		return errors.New(i18n.T("桌面环境未就绪"))
 	}
@@ -1770,6 +1858,9 @@ func (a *App) UnregisterGlobalShortcut(shortcut string) error {
 
 // Resize 调整会话终端尺寸（前端 resize 高频 RPC，采样记录）。
 func (a *App) Resize(sessionID string, cols, rows int) error {
+	if strings.HasPrefix(sessionID, "serial-") {
+		return errSerialSession
+	}
 	logx.DebugSampled(terminalResizeLog, "[apphost] 终端尺寸调整: session=%s cols=%d rows=%d", sessionID, cols, rows)
 	if a.local != nil && a.local.Has(sessionID) {
 		if err := a.local.Resize(sessionID, cols, rows); err != nil {
@@ -1921,6 +2012,7 @@ func (a *App) GetSecurityStatus() models.SecurityStatus {
 		MasterPasswordEnabled: st.MasterPasswordEnabled,
 		KeyringAvailable:      st.KeyringAvailable,
 		NeedsUnlock:           st.NeedsUnlock,
+		SerialEnabled:         a.serial != nil,
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"ding-ssh/internal/appdir"
 	"embed"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 	"time"
@@ -48,24 +49,29 @@ func main() {
 		uniqueID += fmt.Sprintf(".test-%x", sha256.Sum256([]byte(appdir.ConfigDir())))
 	}
 
+	services := []application.Service{
+		application.NewService(host),
+		application.NewService(notifyService),
+		application.NewService(dockService),
+		application.NewService(sessionSvc),
+		application.NewService(sftpSvc),
+		application.NewService(tunnelSvc),
+		application.NewService(settingsSvc),
+		application.NewService(debugSvc),
+		application.NewService(updateSvc),
+	}
+	if serial := apphost.NewSerialService(host); serial != nil {
+		services = append(services, application.NewService(serial))
+	}
 	desktop := application.New(application.Options{
-		Name:        "ding-ssh",
-		Description: "Local-first SSH workstation",
-		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
-		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
-		Windows:     apphost.DebugWindowsOptions(boot),
-		ShouldQuit:  func() bool { return apphost.ShouldQuit(host) },
-		Services: []application.Service{
-			application.NewService(host),
-			application.NewService(notifyService),
-			application.NewService(dockService),
-			application.NewService(sessionSvc),
-			application.NewService(sftpSvc),
-			application.NewService(tunnelSvc),
-			application.NewService(settingsSvc),
-			application.NewService(debugSvc),
-			application.NewService(updateSvc),
-		},
+		Name:             "ding-ssh",
+		Description:      "Local-first SSH workstation",
+		Assets:           application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Mac:              application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
+		Windows:          apphost.DebugWindowsOptions(boot),
+		ShouldQuit:       func() bool { return apphost.ShouldQuit(host) },
+		Services:         services,
+		LogLevel:         slog.LevelInfo,
 		FileAssociations: []string{".dingpack"},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: uniqueID,

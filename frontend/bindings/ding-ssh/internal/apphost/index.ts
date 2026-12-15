@@ -4,6 +4,7 @@
 import * as App from "./app.js";
 import * as DebugService from "./debugservice.js";
 import * as SFTPService from "./sftpservice.js";
+import * as SerialService from "./serialservice.js";
 import * as SessionService from "./sessionservice.js";
 import * as SettingsService from "./settingsservice.js";
 import * as TunnelService from "./tunnelservice.js";
@@ -12,6 +13,7 @@ export {
     App,
     DebugService,
     SFTPService,
+    SerialService,
     SessionService,
     SettingsService,
     TunnelService,

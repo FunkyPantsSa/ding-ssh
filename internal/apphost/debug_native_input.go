@@ -35,5 +35,10 @@ func (c *debugController) NativeInput(ctx context.Context, windowID string, inpu
 	if selected == nil {
 		return nil, fmt.Errorf("WINDOW_NOT_FOUND: no application window matches %q", windowID)
 	}
+	release, err := c.app.serialDebugGuard(selected.Name())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return desktopcapture.SendInput(ctx, selected.NativeWindow(), selected.Name(), input)
 }

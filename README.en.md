@@ -32,6 +32,7 @@
 
 | Area | Current capabilities |
 | --- | --- |
+| Serial connections | Local desktop serial ports, temporary sessions, saved profiles, quick connect, split terminals, and manual reopen |
 | SSH connections | Password, private key, SSH Agent, and automatic authentication; connection progress, keepalive, reconnect, host fingerprint confirmation; up to 5 saved jump hosts and JumpServer mode |
 | Server management | Nested groups, search, drag to group, duplicate configurations; OpenSSH Config import preview with skip, copy, overwrite, and field differences |
 | Terminal workspace | Tabs, horizontal/vertical splits, drag to split, terminal search, WebGL with fallback; completion, local command history, and a global command palette |
@@ -73,6 +74,14 @@ The Windows installer supports a custom directory and provides an uninstall entr
 5. Adjust themes, language, fonts, close confirmations, and the update channel in Settings. Changing language keeps existing terminal sessions open.
 
 The desktop app can preview and import `~/.ssh/config`. It saves a snapshot, does not rewrite the original, and does not execute shell directives such as `ProxyCommand` or `LocalCommand`. Use a strong passphrase and protect exported `.dingpack` files when moving configurations.
+
+### Serial consoles
+
+On desktop, choose **Server management → New server → Serial** and select a local port. The default is **115200 8N1, CR on Enter, and no flow control**. Use **Connect only** for a temporary session, or **Save and connect** to keep a profile in the selected group and find it later in Quick Connect. Enter credentials at the device prompt. Opening a port can change control line states and reset some devices.
+
+On Windows, use the device manufacturer's driver if needed. On Linux, check the device's group or ACL if access is denied. After reconnecting the adapter, verify the device and port in the same tab, then choose **Reopen** or **Edit serial parameters**. Ports stay closed when ding-ssh starts.
+
+Profiles store local port names, line settings, and optional USB identifiers. Encrypted `.dingpack` exports contain SSH configuration and explicitly created groups. Serial profiles stay on the original machine. Set `DING_SSH_DISABLE_SERIAL=1` to disable desktop serial. While serial is enabled, debug JavaScript evaluation is disabled and serial tabs restrict workspace observation and automation. The serial service is unavailable when the app starts with CDP enabled.
 
 ### Tunnels
 

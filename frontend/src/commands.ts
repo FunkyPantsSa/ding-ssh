@@ -19,6 +19,8 @@ import {localTerminalLabel, serverTerminalEnabled} from './services/web-runtime'
 
 import {useSessionsStore} from './stores/sessions'
 import {useServersStore} from './stores/servers'
+import type {useSerialProfilesStore} from './stores/serialProfiles'
+import {serialLine} from './utils/serial'
 import {useUIStore} from './stores/ui'
 
 /** 一条命令的影响范围判定。 */
@@ -50,6 +52,7 @@ export interface CommandContext {
   sessions: ReturnType<typeof useSessionsStore>
   servers: ReturnType<typeof useServersStore>
   ui: ReturnType<typeof useUIStore>
+  serialProfiles?: ReturnType<typeof useSerialProfilesStore>
 }
 
 const VIEW_EFFECT: CommandEffect = {cap: '', confirm: false, get note() { return t("切换视图（只读 / 可逆）") }}
@@ -136,7 +139,8 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
     },
   ]
   if (!serverTerminalEnabled()) items.splice(items.findIndex(item => item.id === 'local'), 1)
-  if (sessions.sftpVisible) {
+  const sshTools = sessions.activeTab?.kind !== 'serial'
+  if (sshTools && sessions.sftpVisible) {
     items.push({
       id: 'hide-tool', get title() { return t("收起侧栏工具") }, get section() { return t("工作区") }, ...commandEffect('hide-tool'),
       run: () => {
@@ -144,7 +148,7 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
         return {ok: true}
       },
     })
-  } else {
+  } else if (sshTools) {
     items.push({
       id: 'show-sftp', get title() { return t("打开 SFTP") }, get section() { return t("工作区") }, ...commandEffect('show-sftp'),
       run: () => {
@@ -179,6 +183,27 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
         return {ok: true, kind: 'ssh', serverId: s.id}
       },
     })
+  }
+  const profiles = ctx.serialProfiles
+  if (profiles?.enabled) {
+    for (const profile of profiles.profiles) {
+      items.push({
+        id: 'serial-connect-' + profile.id,
+        title: t('连接 ') + profile.name,
+        subtitle: `${t('串口')} · ${profile.options.portName} · ${serialLine(profile.options)}`,
+        section: t('工作区'),
+        cap: '',
+        confirm: false,
+        note: t('打开本机串口'),
+        run: () => {
+          const current = profiles.profiles.find(item => item.id === profile.id)
+          if (!current) return {ok: false}
+          ui.showWorkspace()
+          sessions.openSerialTab(current.name, current.options, current.id, current.group)
+          return {ok: true, kind: 'serial', profileId: current.id}
+        },
+      })
+    }
   }
   return items
 }

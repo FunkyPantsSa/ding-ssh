@@ -7,6 +7,8 @@ import {useServersStore} from '../../stores/servers'
 import {useSessionsStore} from '../../stores/sessions'
 import {useUIStore} from '../../stores/ui'
 import {useToast} from '../../composables/useToast'
+import {useSerialProfilesStore} from '../../stores/serialProfiles'
+import {serialService} from '../../services/serial'
 import type {ServerNode} from '../../types'
 
 vi.mock('../../services/ssh', () => ({
@@ -77,6 +79,48 @@ afterEach(() => {
 })
 
 describe('server business flow', () => {
+  it('keeps SSH drafts out of a saved serial profile and shows both protocols in one list', async () => {
+    const wrapper = await mountList()
+    const serial = useSerialProfilesStore()
+    serial.enabled = true
+    serial.available = true
+    const ports = vi.spyOn(serialService, 'ports').mockResolvedValue([])
+    const save = vi.spyOn(serialService, 'save').mockImplementation(async profile => ({...profile, id: node.id}))
+    const list = vi.spyOn(serialService, 'profiles').mockImplementation(async () => save.mock.results.length ? [await save.mock.results[0].value] : [])
+    const change = (query: string, value: string, event = 'input') => {
+      const input = document.querySelector<HTMLInputElement>(query)!
+      if (event === 'change') input.checked = true
+      else input.value = value
+      input.dispatchEvent(new Event(event, {bubbles: true}))
+    }
+    try {
+      await wrapper.get('[data-testid="server-create"]').trigger('click')
+      await flushPromises()
+      expect(document.querySelector<HTMLInputElement>('input[value="ssh"]')?.checked).toBe(true)
+      change('#server-name', 'Rack console')
+      change('#server-password', 'ssh-draft-only')
+      change('input[value="serial"]', '', 'change')
+      await flushPromises()
+      expect(ports).toHaveBeenCalledTimes(1)
+      expect(document.querySelector<HTMLInputElement>('#server-name')?.value).toBe('Rack console')
+      expect(document.querySelector('#server-password')).toBeNull()
+      change('#serial-port-name', 'COM10')
+      const button = Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === '保存并连接')!
+      button.click()
+      await flushPromises()
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(save.mock.calls[0])).not.toContain('ssh-draft-only')
+      expect(sshService.saveServer).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-testid="server-row-s1"]').text()).toContain('SSH')
+      expect(wrapper.get('[data-testid="server-row-serial-s1"]').text()).toContain('COM10')
+      expect(useSessionsStore().tabs[0]).toMatchObject({kind: 'serial', profileId: node.id})
+    } finally {
+      wrapper.unmount()
+      ports.mockRestore()
+      save.mockRestore()
+      list.mockRestore()
+    }
+  })
   it('opens the saved credentials settings from server management', async () => {
     const wrapper = await mountList()
     try {
@@ -160,7 +204,7 @@ describe('server business flow', () => {
     const sessions = useSessionsStore()
     const ui = useUIStore()
     expect(sessions.tabs).toHaveLength(1)
-    expect(sessions.tabs[0].node.id).toBe('s1')
+    expect(sessions.tabs[0].node?.id).toBe('s1')
     expect(ui.view).toBe('workspace')
     wrapper.unmount()
   })
@@ -202,7 +246,7 @@ describe('server business flow', () => {
     await flushPromises()
 
     expect(sshService.saveServer).toHaveBeenCalled()
-    expect(sessions.tabs[0].node.host).toBe('10.0.0.9')
+    expect(sessions.tabs[0].node?.host).toBe('10.0.0.9')
     wrapper.unmount()
   })
 

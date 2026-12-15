@@ -39,6 +39,11 @@ func (c *debugController) captureDebugWindow(ctx context.Context, windowID strin
 	if err := ctx.Err(); err != nil {
 		return debugsrv.CaptureFrame{}, err
 	}
+	release, err := c.app.serialDebugGuard(selected.Name())
+	if err != nil {
+		return debugsrv.CaptureFrame{}, err
+	}
+	defer release()
 	frame, err := desktopcapture.Capture(ctx, selected.NativeWindow(), selected.Name())
 	if err != nil {
 		return debugsrv.CaptureFrame{}, err

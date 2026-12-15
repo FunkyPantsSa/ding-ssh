@@ -7,11 +7,11 @@ import {computed, ref, useId, watchPostEffect} from 'vue'
 import {focusControl, focusableControls, navigateKeyboardFocus} from '../../utils/keyboard-navigation'
 import Icon from '../Icon.vue'
 import {Button} from '../ui'
-import type {SessionTab} from '../../types'
+import type {ServerSessionTab} from '../../types'
 
 type Step = { status: 'pending' | 'running' | 'done' | 'error'; logs: string[]; expanded: boolean; message: string }
 const props = defineProps<{
-  tab: SessionTab
+  tab: ServerSessionTab
   settings: { autoReconnect: boolean }
   steps: Record<string, Step>
   connectSteps: ReadonlyArray<{key: string; label: string}>

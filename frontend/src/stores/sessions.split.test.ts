@@ -1,6 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {createPinia, setActivePinia} from 'pinia'
 import {useSessionsStore} from './sessions'
+import {defaultSerialOptions} from '../utils/serial'
 import {layoutPanes} from '../panes/layout'
 import type {SessionTab} from '../types'
 
@@ -26,6 +27,27 @@ describe('split session invariants', () => {
     expect(store.panes).toBeNull()
   })
 
+  it('keeps serial, SSH and local session IDs stable while moving and closing panes', () => {
+    const store = useSessionsStore()
+    const ssh = store.openTab({id: 'remote', name:'Remote', group:'Rack', host:'localhost', port:22, user:'ops', authType:'agent', bgImage:'', blurAmount:0, envVars:{}})
+    const serial = store.openSerialTab('Console', {...defaultSerialOptions(), portName: 'COM10'})
+    const local = store.openLocalTab()
+    store.bindSession(ssh.clientId, 'ssh-session')
+    store.bindSession(serial.clientId, 'serial-session')
+    store.bindSession(local.clientId, 'local-session')
+    store.setStatus(ssh.clientId, 'connected')
+    store.setStatus(serial.clientId, 'connected')
+    store.setStatus(local.clientId, 'connected')
+    expect(store.mergeTabsForSplit(serial.clientId, ssh.clientId, 'right')).toBe(true)
+    expect(store.mergeTabsForSplit(local.clientId, serial.clientId, 'down')).toBe(true)
+    store.activateTab(ssh.clientId)
+    store.activateTab(serial.clientId)
+    expect(store.splitShown).toBe(true)
+    expect(ids(store)).toEqual([ssh.clientId, serial.clientId, local.clientId])
+    expect(store.tabs.map(tab => tab.sessionId)).toEqual(['ssh-session', 'serial-session', 'local-session'])
+    store.closeTab(serial.clientId)
+    expect(store.tabs.map(tab => tab.sessionId)).toEqual(['ssh-session', 'local-session'])
+  })
   it('uses the same panel visibility lifecycle for both split entry points', () => {
     const store = setup()
     store.splitPane('', 'right', 'b')

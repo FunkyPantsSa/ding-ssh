@@ -445,6 +445,7 @@ export class SFTPEntry {
  * SecurityStatus 敏感字段加密 / 主密码状态。
  */
 export class SecurityStatus {
+    "serialEnabled"?: boolean;
     "initializationError"?: string;
     "unlocked": boolean;
     "masterPasswordEnabled": boolean;
@@ -475,6 +476,355 @@ export class SecurityStatus {
     static createFrom($$source: any = {}): SecurityStatus {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new SecurityStatus($$parsedSource as Partial<SecurityStatus>);
+    }
+}
+
+export class SerialConnection {
+    "sessionId": string;
+    "options": SerialOptions;
+    "warning"?: string;
+
+    /** Creates a new SerialConnection instance. */
+    constructor($$source: Partial<SerialConnection> = {}) {
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("options" in $$source)) {
+            this["options"] = (new SerialOptions());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialConnection instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialConnection {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("options" in $$parsedSource) {
+            $$parsedSource["options"] = $$createField1_0($$parsedSource["options"]);
+        }
+        return new SerialConnection($$parsedSource as Partial<SerialConnection>);
+    }
+}
+
+export class SerialDeviceHint {
+    "vid"?: string;
+    "pid"?: string;
+    "serialNumber"?: string;
+
+    /** Creates a new SerialDeviceHint instance. */
+    constructor($$source: Partial<SerialDeviceHint> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialDeviceHint instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialDeviceHint {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SerialDeviceHint($$parsedSource as Partial<SerialDeviceHint>);
+    }
+}
+
+export class SerialError {
+    "code": string;
+    "field"?: string;
+    "retryable": boolean;
+    "written"?: number;
+    "ownerSessionId"?: string;
+
+    /** Creates a new SerialError instance. */
+    constructor($$source: Partial<SerialError> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = "";
+        }
+        if (!("retryable" in $$source)) {
+            this["retryable"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialError instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialError {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SerialError($$parsedSource as Partial<SerialError>);
+    }
+}
+
+export class SerialOpenRequest {
+    "sessionId": string;
+    "profileId"?: string;
+    "options": SerialOptions;
+
+    /** Creates a new SerialOpenRequest instance. */
+    constructor($$source: Partial<SerialOpenRequest> = {}) {
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("options" in $$source)) {
+            this["options"] = (new SerialOptions());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialOpenRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialOpenRequest {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("options" in $$parsedSource) {
+            $$parsedSource["options"] = $$createField2_0($$parsedSource["options"]);
+        }
+        return new SerialOpenRequest($$parsedSource as Partial<SerialOpenRequest>);
+    }
+}
+
+export class SerialOptions {
+    "portName": string;
+    "baudRate": number;
+    "dataBits": number;
+    "parity": string;
+    "stopBits": number;
+    "enterMode": string;
+    "deviceHint": SerialDeviceHint;
+
+    /** Creates a new SerialOptions instance. */
+    constructor($$source: Partial<SerialOptions> = {}) {
+        if (!("portName" in $$source)) {
+            this["portName"] = "";
+        }
+        if (!("baudRate" in $$source)) {
+            this["baudRate"] = 0;
+        }
+        if (!("dataBits" in $$source)) {
+            this["dataBits"] = 0;
+        }
+        if (!("parity" in $$source)) {
+            this["parity"] = "";
+        }
+        if (!("stopBits" in $$source)) {
+            this["stopBits"] = 0;
+        }
+        if (!("enterMode" in $$source)) {
+            this["enterMode"] = "";
+        }
+        if (!("deviceHint" in $$source)) {
+            this["deviceHint"] = (new SerialDeviceHint());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialOptions {
+        const $$createField6_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("deviceHint" in $$parsedSource) {
+            $$parsedSource["deviceHint"] = $$createField6_0($$parsedSource["deviceHint"]);
+        }
+        return new SerialOptions($$parsedSource as Partial<SerialOptions>);
+    }
+}
+
+export class SerialPage {
+    "pageId": string;
+    "enabled": boolean;
+    "profilesAvailable": boolean;
+
+    /** Creates a new SerialPage instance. */
+    constructor($$source: Partial<SerialPage> = {}) {
+        if (!("pageId" in $$source)) {
+            this["pageId"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("profilesAvailable" in $$source)) {
+            this["profilesAvailable"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialPage instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialPage {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SerialPage($$parsedSource as Partial<SerialPage>);
+    }
+}
+
+export class SerialPortInfo {
+    "portName": string;
+    "displayName": string;
+    "isUSB": boolean;
+    "deviceHint": SerialDeviceHint;
+    "busyInApp": boolean;
+
+    /** Creates a new SerialPortInfo instance. */
+    constructor($$source: Partial<SerialPortInfo> = {}) {
+        if (!("portName" in $$source)) {
+            this["portName"] = "";
+        }
+        if (!("displayName" in $$source)) {
+            this["displayName"] = "";
+        }
+        if (!("isUSB" in $$source)) {
+            this["isUSB"] = false;
+        }
+        if (!("deviceHint" in $$source)) {
+            this["deviceHint"] = (new SerialDeviceHint());
+        }
+        if (!("busyInApp" in $$source)) {
+            this["busyInApp"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialPortInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialPortInfo {
+        const $$createField3_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("deviceHint" in $$parsedSource) {
+            $$parsedSource["deviceHint"] = $$createField3_0($$parsedSource["deviceHint"]);
+        }
+        return new SerialPortInfo($$parsedSource as Partial<SerialPortInfo>);
+    }
+}
+
+export class SerialProfile {
+    "id": string;
+    "name": string;
+    "group": string;
+    "options": SerialOptions;
+    "createdAt": number;
+    "updatedAt": number;
+    "lastOpenedAt": number;
+
+    /** Creates a new SerialProfile instance. */
+    constructor($$source: Partial<SerialProfile> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("group" in $$source)) {
+            this["group"] = "";
+        }
+        if (!("options" in $$source)) {
+            this["options"] = (new SerialOptions());
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = 0;
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = 0;
+        }
+        if (!("lastOpenedAt" in $$source)) {
+            this["lastOpenedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialProfile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialProfile {
+        const $$createField3_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("options" in $$parsedSource) {
+            $$parsedSource["options"] = $$createField3_0($$parsedSource["options"]);
+        }
+        return new SerialProfile($$parsedSource as Partial<SerialProfile>);
+    }
+}
+
+export class SerialReadBatch {
+    "sessionId": string;
+    "offset": number;
+    "nextOffset": number;
+    "dataBase64": string;
+    "status": string;
+    "errorCode"?: string;
+
+    /** Creates a new SerialReadBatch instance. */
+    constructor($$source: Partial<SerialReadBatch> = {}) {
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("offset" in $$source)) {
+            this["offset"] = 0;
+        }
+        if (!("nextOffset" in $$source)) {
+            this["nextOffset"] = 0;
+        }
+        if (!("dataBase64" in $$source)) {
+            this["dataBase64"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SerialReadBatch instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SerialReadBatch {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SerialReadBatch($$parsedSource as Partial<SerialReadBatch>);
+    }
+}
+
+export class SerialResult<T> {
+    "ok": boolean;
+    "value"?: T;
+    "error"?: SerialError | null;
+
+    /** Creates a new SerialResult instance. */
+    constructor($$source: Partial<SerialResult<T>> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Given creation functions for each type parameter,
+     * returns a creation function for a concrete instance
+     * of the generic class SerialResult.
+     */
+    static createFrom<T = any>($$createParamT: (source: any) => T): ($$source?: any) => SerialResult<T> {
+        const $$createField1_0 = $$createParamT;
+        const $$createField2_0 = $$createType4;
+        return ($$source: any = {}) => {
+            let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+            if ("value" in $$parsedSource) {
+                $$parsedSource["value"] = $$createField1_0($$parsedSource["value"]);
+            }
+            if ("error" in $$parsedSource) {
+                $$parsedSource["error"] = $$createField2_0($$parsedSource["error"]);
+            }
+            return new SerialResult<T>($$parsedSource as Partial<SerialResult<T>>);
+        };
     }
 }
 
@@ -559,7 +909,7 @@ export class ServerNode {
         const $$createField3_0 = $$createType0;
         const $$createField6_0 = $$createType0;
         const $$createField8_0 = $$createType0;
-        const $$createField23_0 = $$createType1;
+        const $$createField23_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("identityFiles" in $$parsedSource) {
             $$parsedSource["identityFiles"] = $$createField3_0($$parsedSource["identityFiles"]);
@@ -964,11 +1314,11 @@ export class Settings {
      */
     static createFrom($$source: any = {}): Settings {
         const $$createField11_0 = $$createType0;
-        const $$createField21_0 = $$createType2;
-        const $$createField22_0 = $$createType3;
-        const $$createField23_0 = $$createType4;
+        const $$createField21_0 = $$createType6;
+        const $$createField22_0 = $$createType7;
+        const $$createField23_0 = $$createType8;
         const $$createField30_0 = $$createType0;
-        const $$createField35_0 = $$createType5;
+        const $$createField35_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("logTraceTabs" in $$parsedSource) {
             $$parsedSource["logTraceTabs"] = $$createField11_0($$parsedSource["logTraceTabs"]);
@@ -1344,8 +1694,12 @@ export class UIAppearance {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = $Create.Map($Create.Any, $Create.Any);
-const $$createType2 = Theme.createFrom;
-const $$createType3 = UIAppearance.createFrom;
-const $$createType4 = Fonts.createFrom;
-const $$createType5 = DebugSettings.createFrom;
+const $$createType1 = SerialOptions.createFrom;
+const $$createType2 = SerialDeviceHint.createFrom;
+const $$createType3 = SerialError.createFrom;
+const $$createType4 = $Create.Nullable($$createType3);
+const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+const $$createType6 = Theme.createFrom;
+const $$createType7 = UIAppearance.createFrom;
+const $$createType8 = Fonts.createFrom;
+const $$createType9 = DebugSettings.createFrom;

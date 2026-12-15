@@ -1,10 +1,10 @@
 import {enableAutoUnmount, mount} from '@vue/test-utils'
 import {afterEach, describe, expect, it} from 'vitest'
 import TerminalConnectionOverlay from './TerminalConnectionOverlay.vue'
-import type {SessionTab} from '../../types'
+import type {ServerSessionTab} from '../../types'
 import {nextTick} from 'vue'
 
-const tab: SessionTab = {
+const tab: ServerSessionTab = {
   clientId: 'tab-1',
   sessionId: '',
   serverName: '测试服务器',
@@ -57,7 +57,7 @@ describe('terminal connection overlay', () => {
   })
 })
 
-function overlay(session: Partial<SessionTab> = {}) {
+function overlay(session: Partial<ServerSessionTab> = {}) {
  return mount(TerminalConnectionOverlay,{attachTo:document.body,props:{tab:{...tab,...session},settings:{autoReconnect:true},steps,connectSteps:[{key:'dns',label:'DNS'}],activeStepLabel:'',anyStepError:false,autoReconnectCountdown:5,autoReconnectAttempt:2,reconnectMode:null,recentlyReconnected:false}})
 }
 it('focuses retry and moves between all recovery actions with arrow keys', async () => {

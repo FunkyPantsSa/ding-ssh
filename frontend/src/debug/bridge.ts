@@ -131,6 +131,9 @@ async function runAppCommand(id: string, extra: unknown): Promise<unknown> {
 }
 
 async function handle(req: DebugRequest): Promise<unknown> {
+  if (useSessionsStore().tabs.some(tab => tab.kind === 'serial')) {
+    throw new Error('SERIAL_PRIVACY: workspace observation and automation are disabled while serial tabs are present')
+  }
   const args = req.args ?? {}
 
   // ---- UI 观测 / 实验域（M5+M6）：op 形如 ui.*，实现见 debug/ui.ts ----
@@ -187,7 +190,7 @@ async function handle(req: DebugRequest): Promise<unknown> {
           status: t.status,
           kind: t.kind,
           sessionId: t.sessionId ?? '',
-          sftpPath: t.sftpPath ?? '',
+          sftpPath: t.kind === 'serial' ? '' : t.sftpPath ?? '',
         })),
         terminalIds: listDebugTerminals().map((e) => e.clientId),
         settings: {

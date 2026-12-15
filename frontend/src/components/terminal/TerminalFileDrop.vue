@@ -8,10 +8,10 @@ import {EventsOn} from '../../services/desktop'
 import {sshService} from '../../services/ssh'
 import {isWebMode} from '../../services/web-runtime'
 import {useSettingsStore} from '../../stores/settings'
-import type {SessionTab} from '../../types'
+import type {ServerSessionTab} from '../../types'
 import {Button, Dialog} from '../ui'
 
-const props = defineProps<{tab: SessionTab}>()
+const props = defineProps<{tab: ServerSessionTab}>()
 const settings = useSettingsStore()
 const toast = useToast()
 // Native drops are broadcast across windows. The detached view can share a session ID with the main view.

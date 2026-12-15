@@ -69,9 +69,9 @@ import {isWebMode} from '../services/web-runtime'
 import {effectiveBrand, isManagedTerminalBackground, monoFontStack, readableOn, rgba, resolveTerminalForeground, resolveTerminalSurface, terminalAccentColor, terminalForegroundColor, terminalSurfaceColor} from '../theme/engine'
 import {presetById, resolveActiveTerminalPalette} from '../theme/presets'
 import {recordRecentServer} from '../services/recent'
-import type {SessionTab} from '../types'
+import type {ServerSessionTab} from '../types'
 
-const props = defineProps<{tab: SessionTab; paneId?: string}>()
+const props = defineProps<{tab: ServerSessionTab; paneId?: string}>()
 const sessions = useSessionsStore()
 const settings = useSettingsStore()
 const ui = useUIStore()

@@ -129,6 +129,12 @@ func normalizeList(list []string) []string {
 	return out
 }
 
+func (s *JSONGroupStore) RestoreGroupPaths(paths []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.save(normalizeList(paths))
+}
+
 // List 返回全部分组路径（规范化、去重、已排序）。
 func (s *JSONGroupStore) List() ([]string, error) {
 	start := time.Now()

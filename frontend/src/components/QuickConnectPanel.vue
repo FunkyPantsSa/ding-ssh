@@ -10,7 +10,7 @@ import {useGroupsStore} from '../stores/groups'
 import {useServersStore} from '../stores/servers'
 import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
-import type {ServerNode} from '../types'
+import {connectionAddress, matchesConnection, tabMatchesItem, useConnectionCatalog, type ConnectionItem} from '../composables/useConnectionCatalog'
 import {buildGroupTree, type GroupNode} from '../utils/groupTree'
 import {Button, Input} from './ui'
 
@@ -18,6 +18,7 @@ const servers = useServersStore()
 const sessions = useSessionsStore()
 const groups = useGroupsStore()
 const ui = useUIStore()
+const {items, open: openItem, status: nodeStatus, serialProfiles} = useConnectionCatalog()
 
 const open = computed(() => ui.terminalSidebarOpen)
 const keyword = ref('')
@@ -70,14 +71,7 @@ onBeforeUnmount(() => { ++focusRevision; if (open.value) restoreFocus() })
 // 模糊搜索：名称 / 主机 / 分组
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  if (!kw) return servers.servers
-  return servers.servers.filter(
-    (s) =>
-      s.name.toLowerCase().includes(kw) ||
-      s.host.toLowerCase().includes(kw) ||
-      s.user.toLowerCase().includes(kw) ||
-      s.group.toLowerCase().includes(kw),
-  )
+  return kw ? items.value.filter(item => matchesConnection(item, kw)) : items.value
 })
 
 const searching = computed(() => !!keyword.value.trim())
@@ -87,7 +81,7 @@ const searching = computed(() => !!keyword.value.trim())
 const tree = computed(() => buildGroupTree(searching.value ? [] : groups.list, filtered.value))
 const ungroupedServers = computed(() => filtered.value.filter((node) => !node.group.trim()))
 const serversByPath = computed(() => {
-  const map = new Map<string, ServerNode[]>()
+  const map = new Map<string, ConnectionItem[]>()
   for (const node of filtered.value) {
     const key = node.group.trim()
     if (!key) continue
@@ -100,7 +94,7 @@ const serversByPath = computed(() => {
 type QuickRow =
   | {kind: 'ungrouped'; count: number}
   | {kind: 'group'; node: GroupNode; depth: number; open: boolean}
-  | {kind: 'server'; node: ServerNode; depth: number}
+  | {kind: 'server'; node: ConnectionItem; depth: number}
 
 const rows = computed<QuickRow[]>(() => {
   const out: QuickRow[] = []
@@ -136,7 +130,7 @@ function groupHasChildren(node: GroupNode): boolean {
 }
 
 function rowKey(row: QuickRow): string {
-  if (row.kind === 'server') return `server-${row.node.id}`
+  if (row.kind === 'server') return `server-${row.node.kind === 'serial' ? 'serial-' : ''}${row.node.id}`
   if (row.kind === 'group') return `group-${row.node.path}`
   return 'ungrouped'
 }
@@ -145,7 +139,7 @@ function isCollapsed(key: string): boolean {
   return !searching.value && !!collapsed[key]
 }
 
-function connect(node: ServerNode) {
+function connect(node: ConnectionItem) {
   // 已收起（连点防抖）：面板收起后按钮仍短暂存在于 DOM，避免同一次连点开出多个标签
   if (!open.value) return
   // 先收面板，下一帧再创建终端标签。
@@ -153,19 +147,11 @@ function connect(node: ServerNode) {
   // 若与关闭动画同一帧执行，关闭动画要先被冻结一下再滑动，看起来「卡顿」。
   // 关闭动画（transform/opacity）由合成器驱动，先启动后不受主线程阻塞影响。
   ui.closeTerminalSidebar()
-  requestAnimationFrame(() => sessions.openTab(node))
+  requestAnimationFrame(() => openItem(node))
 }
 
-function nodeStatus(node: ServerNode): 'on' | 'err' | 'connecting' | '' {
-  const tabs = sessions.tabs.filter((t) => t.node.id === node.id)
-  if (tabs.some((t) => t.status === 'connected')) return 'on'
-  if (tabs.some((t) => t.status === 'connecting')) return 'connecting'
-  if (tabs.some((t) => t.status === 'error')) return 'err'
-  return ''
-}
-
-function isActiveNode(node: ServerNode): boolean {
-  return sessions.activeTab?.node.id === node.id
+function isActiveNode(node: ConnectionItem): boolean {
+  return tabMatchesItem(sessions.activeTab, node)
 }
 
 function resultButtons(): HTMLElement[] {
@@ -244,7 +230,7 @@ function onPanelKeydown(event: KeyboardEvent) {
           <div class="flex items-center gap-2">
             <Icon name="server" :size="16" extra-class="text-signal" />
             <span class="text-[13px] font-semibold text-[var(--foreground)]">{{ $t('服务器') }}</span>
-            <span class="text-[12px] text-mist">{{ servers.servers.length }}</span>
+            <span class="text-[12px] text-mist">{{ items.length }}</span>
           </div>
           <Button variant="ghost" size="icon" :title="$t('收起')" :aria-label="$t('收起')" @click="ui.closeTerminalSidebar()">
             <Icon name="close" :size="14" />
@@ -260,24 +246,26 @@ function onPanelKeydown(event: KeyboardEvent) {
               @keydown="onSearchKeydown"
               type="text"
               class="qconn-search-input"
-              :placeholder="$t('搜索名称 / 主机 / 分组…')"
+              :placeholder="$t(serialProfiles.enabled ? '搜索名称 / 主机 / 串口 / 分组…' : '搜索名称 / 主机 / 分组…')"
               :aria-label="$t('搜索服务器')"
             />
           </div>
         </div>
 
         <div ref="resultList" class="flex-1 min-h-0 overflow-y-auto p-2.5 pt-0 flex flex-col gap-1.5">
-          <div v-if="servers.loading && !servers.servers.length" class="space-y-2">
+          <p v-if="serialProfiles.error" class="px-2 text-xs text-mist" role="alert">{{ serialProfiles.error }}</p>
+          <p v-if="servers.error" class="px-2 text-xs text-mist" role="alert">{{ servers.error }}</p>
+          <div v-if="servers.loading && !items.length" class="space-y-2">
             <div v-for="i in 4" :key="i" class="flex items-center gap-2 px-2.5 py-2">
               <div class="skel w-2 h-2 rounded-full"></div>
               <div class="skel h-3 flex-1"></div>
             </div>
           </div>
-          <div v-else-if="!servers.servers.length" class="px-3 py-8 text-center text-xs text-mist flex flex-col items-center gap-3">
+          <div v-else-if="!items.length && !serialProfiles.error && !servers.error" class="px-3 py-8 text-center text-xs text-mist flex flex-col items-center gap-3">
             <span>{{ $t('暂无服务器') }}</span>
             <Button variant="primary" size="sm" @click="ui.showServers()">{{ $t('去添加服务器') }}</Button>
           </div>
-          <div v-if="servers.servers.length && !rows.length" class="px-3 py-8 text-center text-xs text-mist">{{ $t('无匹配服务器') }}</div>
+          <div v-if="items.length && !rows.length" class="px-3 py-8 text-center text-xs text-mist">{{ $t('无匹配服务器') }}</div>
           <template v-for="row in rows" :key="rowKey(row)">
             <button
               v-if="row.kind === 'ungrouped'"
@@ -321,7 +309,7 @@ function onPanelKeydown(event: KeyboardEvent) {
               <span class="status" :class="nodeStatus(row.node)"></span>
               <span class="min-w-0 flex-1 text-left">
                 <span class="block text-[13px] font-medium text-[var(--foreground)] truncate">{{ row.node.name }}</span>
-                <span class="block font-mono text-[12px] text-mist truncate">{{ row.node.user }}@{{ row.node.host }}:{{ row.node.port }}</span>
+                <span class="block font-mono text-[12px] text-mist truncate">{{ row.node.kind === 'serial' ? t('串口') + ' · ' : '' }}{{ connectionAddress(row.node) }}</span>
               </span>
               <Icon name="arrow-right" :size="14" extra-class="text-mist opacity-0 group-hover:opacity-100 transition-opacity" />
             </button>

@@ -5,11 +5,15 @@ import (
 	"ding-ssh/internal/models"
 	"ding-ssh/internal/sshx"
 	"golang.org/x/crypto/ssh"
+	"strings"
 )
 
 // Password phrases are transient request inputs, excluded from ServerNode JSON,
 // SQLite, configuration bundles and source configuration snapshots.
 func (a *App) ConnectAuthenticated(id string, node models.ServerNode, cols, rows int, phrases map[string]string) (models.ConnectResult, error) {
+	if strings.HasPrefix(id, "serial-") {
+		return models.ConnectResult{}, errSerialSession
+	}
 	// 只记录口令条数，绝不含口令值本身。
 	logx.Debugf("[apphost] 带运行期口令建立 SSH 连接: session=%s server=%s phraseCount=%d",
 		id, node.Name, len(phrases))

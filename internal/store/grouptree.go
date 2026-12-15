@@ -146,6 +146,19 @@ func (s *SQLiteGroupTreeStore) Rename(path, newLeaf string) error {
 	}
 	defer tx.Rollback()
 
+	hasSerialTable, err := serialGroupTable(tx)
+	if err != nil {
+		return err
+	}
+	if hasSerialTable {
+		conflict, err := groupSubtreeExists(tx, serialGroupQuery(sqlServerSubtreeExists), targetPath)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			return errors.New(i18n.T("目标分组已存在"))
+		}
+	}
 	// 1) 冲突检查：目标路径（含目标子树）在 groups 或 servers 中已存在则拒绝。
 	groupConflict, err := groupSubtreeExists(tx, sqlGroupSubtreeExists, targetPath)
 	if err != nil {
@@ -174,6 +187,12 @@ func (s *SQLiteGroupTreeStore) Rename(path, newLeaf string) error {
 		logx.Errorf("[store] 重命名分组失败（检查源服务器）: old=%q err=%v", oldPath, err)
 		return fmt.Errorf(i18n.T("重命名分组失败: %w"), err)
 	}
+	if !sourceInServers && hasSerialTable {
+		sourceInServers, err = groupSubtreeExists(tx, serialGroupQuery(sqlServerSubtreeExists), oldPath)
+		if err != nil {
+			return err
+		}
+	}
 	if !sourceInGroups && !sourceInServers {
 		logx.Warnf("[store] 重命名分组被拒（分组不存在）: old=%q", oldPath)
 		return errors.New(i18n.T("分组不存在"))
@@ -189,6 +208,11 @@ func (s *SQLiteGroupTreeStore) Rename(path, newLeaf string) error {
 	if err != nil {
 		logx.Errorf("[store] 重命名分组失败（更新服务器分组）: old=%q new=%q err=%v", oldPath, targetPath, err)
 		return fmt.Errorf(i18n.T("重命名分组失败: %w"), err)
+	}
+	if hasSerialTable {
+		if _, err := tx.Exec(serialGroupQuery(sqlRenameServerPrefix), oldPath, targetPath); err != nil {
+			return err
+		}
 	}
 	groupsAffected, _ := groupsRes.RowsAffected()
 	serversAffected, _ := serversRes.RowsAffected()
@@ -230,6 +254,16 @@ func (s *SQLiteGroupTreeStore) Remove(path string, keepChildren bool) error {
 		logx.Errorf("[store] 删除分组失败（检查服务器）: path=%q err=%v", canonical, err)
 		return fmt.Errorf(i18n.T("删除分组失败: %w"), err)
 	}
+	hasSerialTable, err := serialGroupTable(tx)
+	if err != nil {
+		return err
+	}
+	if !hasServers && hasSerialTable {
+		hasServers, err = groupSubtreeExists(tx, serialGroupQuery(sqlServerSubtreeExists), canonical)
+		if err != nil {
+			return err
+		}
+	}
 	if !hasGroups && !hasServers {
 		logx.Warnf("[store] 删除分组(SQLite tree)未命中: path=%q", canonical)
 		return nil
@@ -238,9 +272,16 @@ func (s *SQLiteGroupTreeStore) Remove(path string, keepChildren bool) error {
 	var groupsAffected, serversAffected int64
 	if keepChildren {
 		parent := GroupParent(canonical)
-		if err := checkLiftConflict(tx, canonical); err != nil {
+		if err := checkLiftConflict(tx, canonical, hasSerialTable); err != nil {
 			logx.Warnf("[store] 删除分组被拒（子分组上移冲突）: path=%q parent=%q err=%v", canonical, parent, err)
 			return err
+		}
+		if hasSerialTable {
+			for _, query := range []string{sqlMoveDirectServersToParent, sqlLiftServerSubtree} {
+				if _, err := tx.Exec(serialGroupQuery(query), canonical, parent); err != nil {
+					return err
+				}
+			}
 		}
 		// 1) 直属服务器移到父级（根组时置为未分组）。
 		res, err := tx.Exec(sqlMoveDirectServersToParent, canonical, parent)
@@ -278,6 +319,11 @@ func (s *SQLiteGroupTreeStore) Remove(path string, keepChildren bool) error {
 		n, _ = res.RowsAffected()
 		serversAffected += n
 	} else {
+		if hasSerialTable {
+			if _, err := tx.Exec(serialGroupQuery(sqlClearServerSubtree), canonical); err != nil {
+				return err
+			}
+		}
 		// 1) 子树内服务器分组置空。
 		res, err := tx.Exec(sqlClearServerSubtree, canonical)
 		if err != nil {
@@ -304,9 +350,19 @@ func (s *SQLiteGroupTreeStore) Remove(path string, keepChildren bool) error {
 	return nil
 }
 
+func serialGroupQuery(query string) string {
+	return strings.Replace(query, "servers", "serial_profiles", 1)
+}
+
+func serialGroupTable(tx *sql.Tx) (bool, error) {
+	var present bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='serial_profiles')`).Scan(&present)
+	return present, err
+}
+
 // checkLiftConflict 预检查「保留子分组删除」上移后是否与已有分组重名。
 // 已有分组 = groups 表路径 ∪ servers.grp 去重；子树内（即将上移的）路径不参与比较。
-func checkLiftConflict(tx *sql.Tx, path string) error {
+func checkLiftConflict(tx *sql.Tx, path string, hasSerialTable bool) error {
 	groupNames, err := queryGroupStrings(tx, `SELECT name FROM groups`)
 	if err != nil {
 		return fmt.Errorf(i18n.T("删除分组失败: %w"), err)
@@ -314,6 +370,13 @@ func checkLiftConflict(tx *sql.Tx, path string) error {
 	serverGroups, err := queryGroupStrings(tx, `SELECT DISTINCT grp FROM servers WHERE grp <> ''`)
 	if err != nil {
 		return fmt.Errorf(i18n.T("删除分组失败: %w"), err)
+	}
+	if hasSerialTable {
+		serialGroups, err := queryGroupStrings(tx, `SELECT DISTINCT grp FROM serial_profiles WHERE grp <> ''`)
+		if err != nil {
+			return err
+		}
+		serverGroups = append(serverGroups, serialGroups...)
 	}
 	return CheckGroupLiftConflict(groupNames, serverGroups, path)
 }

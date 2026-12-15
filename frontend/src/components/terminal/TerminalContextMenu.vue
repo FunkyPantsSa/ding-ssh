@@ -8,7 +8,7 @@ import {onMounted} from 'vue'
 import {useMenuKeyboard} from '../../composables/useMenuKeyboard'
 import {useMenuPlacement} from '../../composables/useMenuPlacement'
 
-const props = defineProps<{ position: {x: number; y: number}; logTracking: boolean }>()
+const props = defineProps<{ position: {x: number; y: number}; logTracking: boolean; serial?: boolean }>()
 const emit = defineEmits<{ copy: []; paste: []; selectAll: []; clear: []; font: [delta: number]; fullscreen: []; logTrace: []; close: [] }>()
 // 打开后按真实高度定位，贴底/贴右时自动上移或翻转，避免被窗口裁掉
 const {menuEl, menuStyle, place} = useMenuPlacement()
@@ -38,8 +38,8 @@ onMounted(() => { void place(props.position.x, props.position.y) })
       <button role="menuitem" @click="emit('selectAll')">{{ $t('全选') }}</button><button role="menuitem" @click="emit('clear')">{{ $t('清除屏幕') }}</button>
       <div class="divider-h my-1" role="separator"></div>
       <button role="menuitem" @click="emit('font', 1)">{{ $t('放大') }} <span class="text-mist">Ctrl+=</span></button><button role="menuitem" @click="emit('font', -1)">{{ $t('缩小') }} <span class="text-mist">Ctrl+-</span></button><button role="menuitem" @click="emit('fullscreen')">{{ $t('全屏') }} <span class="text-mist">F11</span></button>
-      <div class="divider-h my-1" role="separator"></div>
-      <button v-if="!isWebMode()" role="menuitem" @click="emit('logTrace')">{{ logTracking ? t('停止跟踪此会话日志') : t('开始跟踪此会话日志') }}</button>
+      <div v-if="!serial" class="divider-h my-1" role="separator"></div>
+      <button v-if="!serial && !isWebMode()" role="menuitem" @click="emit('logTrace')">{{ logTracking ? t('停止跟踪此会话日志') : t('开始跟踪此会话日志') }}</button>
     </div>
   </Teleport>
 </template>

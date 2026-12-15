@@ -101,6 +101,7 @@ async function setup(local = false) {
   opened.sessionId = 'saved'
   opened.status = 'connected'
   const tab = sessions.tabs[0]!
+  if (tab.kind === 'serial') throw new Error('Expected an SSH or local tab')
   wrapper = mount(TerminalView, {attachTo: document.body, props: {tab}, global: {stubs: {TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
   await flushPromises()
   expect(AttachWebSession).toHaveBeenCalledOnce()

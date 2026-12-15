@@ -10,6 +10,7 @@ import {useUIStore} from '@/stores/ui'
 import Icon from '@/components/Icon.vue'
 import {Button} from '@/components/ui'
 import {useServersStore} from '@/stores/servers'
+import {connectionKey, useConnectionCatalog, type ConnectionItem} from '@/composables/useConnectionCatalog'
 import {useSessionsStore} from '@/stores/sessions'
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const emit = defineEmits<{
 const ui = useUIStore()
 const servers = useServersStore()
 const sessions = useSessionsStore()
+const {items, open, serialProfiles} = useConnectionCatalog()
 
 const knownServers = computed(() => new Map(servers.servers.map((server) => [server.id, server])))
 const usage = computed(() => serverUsage.value.flatMap((entry) => {
@@ -30,14 +32,17 @@ const featuredServers = computed(() => usage.value
   .filter((entry) => entry.count > 0)
   .sort((a, b) => b.count - a.count || b.connectedAt - a.connectedAt)
   .slice(0, 4))
-const recentServers = computed(() => [...usage.value]
+const recentServers = computed(() => [
+  ...usage.value,
+  ...items.value.flatMap(server => server.kind === 'serial' && server.lastOpenedAt ? [{server, connectedAt: server.lastOpenedAt}] : []),
+]
   .sort((a, b) => b.connectedAt - a.connectedAt)
   .slice(0, 4))
-const groupCount = computed(() => new Set(servers.servers.map((server) => server.group).filter(Boolean)).size)
+const groupCount = computed(() => new Set(items.value.map((server) => server.group).filter(Boolean)).size)
 const onlineTabs = computed(() => sessions.tabs.filter(t => t.status === 'connected'))
 const shortcuts = [
   {get label() { return t("命令面板") }, get description() { return t("搜索并执行应用命令") }, icon: 'command', open: () => ui.openCommandPalette()},
-  {get label() { return t("新建服务器") }, get description() { return t("保存新的 SSH 连接") }, icon: 'plus', open: () => ui.requestNewServer()},
+  {get label() { return t("新建服务器") }, get description() { return t(serialProfiles.enabled ? "保存新的连接配置" : "保存新的 SSH 连接") }, icon: 'plus', open: () => ui.requestNewServer()},
   {get label() { return t("SSH 隧道") }, get description() { return t("管理端口转发") }, icon: 'terminal', open: () => ui.showTunnel()},
   {get label() { return t("运行状态") }, get description() { return t("查看资源占用和渲染方式") }, icon: 'activity', open: () => ui.showSettings('about')},
   {get label() { return t("应用日志") }, get description() { return t("查看连接和诊断日志") }, icon: 'file', open: () => ui.showSettings('logs')},
@@ -48,9 +53,9 @@ onMounted(() => {
   if (!servers.loadedOnce && !servers.loading) void servers.load().catch(() => {})
 })
 
-function connect(server: (typeof servers.servers)[number]) {
+function connect(server: ConnectionItem) {
   ui.showWorkspace()
-  sessions.openTab(server)
+  open(server)
 }
 </script>
 
@@ -131,7 +136,7 @@ function connect(server: (typeof servers.servers)[number]) {
             <span class="home-kicker">{{ $t('概览') }}</span>
             <h3>{{ $t('首页概览') }}</h3>
             <div class="home-stats">
-              <div><strong>{{ servers.servers.length }}</strong><span>{{ $t('服务器') }}</span></div>
+              <div><strong>{{ items.length }}</strong><span>{{ $t('服务器') }}</span></div>
               <div><strong>{{ groupCount }}</strong><span>{{ $t('分组') }}</span></div>
               <div><strong>{{ sessions.tabs.length }}</strong><span>{{ $t('会话') }}</span></div>
             </div>
@@ -140,12 +145,12 @@ function connect(server: (typeof servers.servers)[number]) {
           <div class="home-panel home-activity">
           <section class="home-status">
             <h3>{{ $t('在线会话 ·') }} {{ onlineTabs.length }}</h3>
-            <button v-for="tab in onlineTabs" :key="tab.clientId" class="home-server-row" @click="ui.showWorkspace(); sessions.activateTab(tab.clientId)"><span class="home-session-name" :title="tab.node?.name || t('本机终端')">{{ tab.node?.name || t('本机终端') }}</span> <Icon name="arrow-right" :size="14" /></button>
+            <button v-for="tab in onlineTabs" :key="tab.clientId" class="home-server-row" @click="ui.showWorkspace(); sessions.activateTab(tab.clientId)"><span class="home-session-name" :title="tab.serverName || t('本机终端')">{{ tab.serverName || t('本机终端') }}</span> <Icon name="arrow-right" :size="14" /></button>
             <p v-if="!onlineTabs.length">{{ $t('暂无在线会话') }}</p>
           </section>
           <section class="home-status">
             <h3>{{ $t('最近连接') }}</h3>
-            <button v-for="{server} in recentServers" :key="server.id" class="home-server-row" @click="connect(server)"><span class="home-session-name" :title="server.name">{{ server.name }}</span> <Icon name="arrow-right" :size="14" /></button>
+            <button v-for="{server} in recentServers" :key="connectionKey(server)" class="home-server-row" @click="connect(server)"><span class="home-session-name" :title="server.name">{{ server.name }}</span> <Icon name="arrow-right" :size="14" /></button>
             <p v-if="!recentServers.length">{{ $t('连接服务器后将在这里显示') }}</p>
           </section>
           </div>

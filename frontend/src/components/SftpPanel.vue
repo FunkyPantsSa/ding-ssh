@@ -17,12 +17,12 @@ import {focusControl, navigateKeyboardFocus} from '../utils/keyboard-navigation'
 import {useSettingsStore} from '../stores/settings'
 import {useTransfersStore} from '../stores/transfers'
 import {EventsOn} from '../services/desktop'
-import type {SFTPEntry, SessionTab, TransferRecord} from '../types'
+import type {SFTPEntry, ServerSessionTab, TransferRecord} from '../types'
 import {Button, Input} from './ui'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles, downloadBrowserFile, uploadBrowserFile} from '../services/browser-files'
 
-const props = defineProps<{tab: SessionTab}>()
+const props = defineProps<{tab: ServerSessionTab}>()
 const sessions = useSessionsStore()
 const settings = useSettingsStore()
 const transfersStore = useTransfersStore()

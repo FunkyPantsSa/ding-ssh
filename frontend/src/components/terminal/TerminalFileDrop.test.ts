@@ -4,7 +4,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {reactive} from 'vue'
 import {useSettingsStore} from '../../stores/settings'
 import {useToast} from '../../composables/useToast'
-import type {SessionTab} from '../../types'
+import type {ServerSessionTab} from '../../types'
 import TerminalFileDrop from './TerminalFileDrop.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -24,12 +24,12 @@ const settings = () => useSettingsStore()
 const toast = useToast()
 const file = new File(['contents'], 'notes 1.txt')
 let wrapper: ReturnType<typeof mount>
-let tab: SessionTab
+let tab: ServerSessionTab
 beforeEach(() => {
   setActivePinia(createPinia())
   mocks.web = true
   mocks.directory.mockResolvedValue('/work/project')
-  tab = reactive({clientId: 'pane', sessionId: 'ssh', status: 'connected', sftpPath: '/other'} as SessionTab)
+  tab = reactive({clientId: 'pane', sessionId: 'ssh', status: 'connected', sftpPath: '/other'} as ServerSessionTab)
   settings().terminalToSftpSync = false
 })
 afterEach(() => {

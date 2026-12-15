@@ -2,6 +2,7 @@ package apphost
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -204,5 +205,45 @@ func TestAppGroupJSONFallback(t *testing.T) {
 		if n.ID == "s1" && n.Group != "" {
 			t.Fatalf("递归删除后服务器分组 = %q", n.Group)
 		}
+	}
+}
+
+func TestSharedJSONGroupRollbackRetainsRecoveryFiles(t *testing.T) {
+	dir := t.TempDir()
+	groups, err := store.NewJSONGroupStore(filepath.Join(dir, "groups.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, err := store.NewJSONStore(filepath.Join(dir, "servers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := store.NewJSONSerialProfiles(filepath.Join(dir, "serial_profiles.json"))
+	p, err := profiles.Save(models.SerialProfile{Name: "Console", Group: "Lab/Rack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{dataDir: dir, groups: groups, store: servers, serialProfiles: profiles}
+	if err := app.AddGroup("Lab"); err != nil {
+		t.Fatal(err)
+	}
+	saveAppTestServer(t, app, "ssh-1", "Lab")
+	if err := os.Mkdir(filepath.Join(dir, "servers.json.tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RenameGroup("Lab", "East"); err == nil {
+		t.Fatal("expected an interrupted update")
+	}
+	paths, err := groups.List()
+	if err != nil || !slices.Equal(paths, []string{"Lab"}) {
+		t.Fatalf("explicit group was not restored: %v %v", paths, err)
+	}
+	serial, err := profiles.Get(p.ID)
+	if err != nil || serial.Group != "Lab/Rack" {
+		t.Fatalf("serial profile was changed: %+v %v", serial, err)
+	}
+	found, err := filepath.Glob(filepath.Join(dir, ".group-recovery-*", "serial_profiles.json"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("recovery copy was not retained: %v %v", found, err)
 	}
 }

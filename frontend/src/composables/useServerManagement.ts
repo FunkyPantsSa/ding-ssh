@@ -20,7 +20,9 @@ import {
   type GroupNode,
 } from '../utils/groupTree'
 
-import type {GroupSelection, ServerNode} from '../types'
+import type {GroupSelection} from '../types'
+import {connectionKey, matchesConnection, tabMatchesItem, useConnectionCatalog, type ConnectionItem} from './useConnectionCatalog'
+import {portKey} from '../utils/serial'
 
 const EXPANDED_KEY = 'ding-ssh:group-expanded'
 const GROUP_FILTER_MAX_DEPTH = 6
@@ -67,6 +69,7 @@ export function useServerManagement() {
   const groups = useGroupsStore()
   const ui = useUIStore()
   const toast = useToast()
+  const {items, open, status: nodeStatus, serialProfiles} = useConnectionCatalog()
 
   watch(
     () => ui.newServerTick,
@@ -109,8 +112,8 @@ export function useServerManagement() {
   const groupFilter = ref('')
   const showDialog = ref(false)
   const showSSHImport = ref(false)
-  const editing = ref<ServerNode | null>(null)
-  const confirmNode = ref<ServerNode | null>(null)
+  const editing = ref<ConnectionItem | null>(null)
+  const confirmNode = ref<ConnectionItem | null>(null)
   const serverDialogGroup = ref('')
 
   // 分组管理弹窗
@@ -125,7 +128,7 @@ export function useServerManagement() {
 
   const expandedSet = computed(() => new Set(expandedPaths.value))
 
-  const groupTree = computed(() => buildGroupTree(groups.list, servers.servers))
+  const groupTree = computed(() => buildGroupTree(groups.list, items.value))
 
   const treeByPath = computed(() => {
     const map = new Map<string, GroupNode>()
@@ -158,8 +161,8 @@ export function useServerManagement() {
     selection.value.kind === 'group' ? treeByPath.value.get(selection.value.path) : undefined,
   )
 
-  const allCount = computed(() => servers.servers.length)
-  const ungroupedCount = computed(() => servers.servers.filter((s) => !s.group.trim()).length)
+  const allCount = computed(() => items.value.length)
+  const ungroupedCount = computed(() => items.value.filter((s) => !s.group.trim()).length)
 
   const selectedTotal = computed(() => {
     if (selection.value.kind === 'all') return allCount.value
@@ -282,19 +285,9 @@ export function useServerManagement() {
 
   const filtered = computed(() => {
     const kw = keyword.value.trim().toLowerCase()
-    let list = servers.servers
-    if (selection.value.kind !== 'all') {
-      list = list.filter((s) => matchesSelection(s.group, selection.value))
-    }
-    if (kw) {
-      list = list.filter(
-        (s) =>
-          s.name.toLowerCase().includes(kw) ||
-          s.host.toLowerCase().includes(kw) ||
-          s.user.toLowerCase().includes(kw) ||
-          s.group.toLowerCase().includes(kw),
-      )
-    }
+    let list = items.value
+    if (selection.value.kind !== 'all') list = list.filter(item => matchesSelection(item.group, selection.value))
+    if (kw) list = list.filter(item => matchesConnection(item, kw))
     return list
   })
 
@@ -325,7 +318,7 @@ export function useServerManagement() {
     showDialog.value = true
   }
 
-  function openEdit(node: ServerNode) {
+  function openEdit(node: ConnectionItem) {
     ensureGroupsLoaded()
     editing.value = node
     serverDialogGroup.value = node.group.trim()
@@ -351,15 +344,16 @@ export function useServerManagement() {
     }
   }
 
-  async function copyHost(node: ServerNode) {
-    await copyText(node.host.trim(), node.id, t('主机地址'))
+  async function copyHost(node: ConnectionItem) {
+    const serial = node.kind === 'serial'
+    await copyText(serial ? node.options.portName : node.host.trim(), connectionKey(node), t(serial ? '串口' : '主机地址'))
   }
 
   // ---- 服务器右键菜单 ----
-  const serverMenu = ref<{x: number; y: number; node: ServerNode} | null>(null)
+  const serverMenu = ref<{x: number; y: number; node: ConnectionItem} | null>(null)
   const cloning = ref(false)
 
-  function openRowMenu(e: MouseEvent, node: ServerNode) {
+  function openRowMenu(e: MouseEvent, node: ConnectionItem) {
     e.preventDefault()
     // 原始点击坐标交给 ServerContextMenu：渲染后按真实尺寸贴边/上移
     serverMenu.value = {x: e.clientX, y: e.clientY, node}
@@ -385,7 +379,7 @@ export function useServerManagement() {
   function menuTest() {
     const node = serverMenu.value?.node
     closeRowMenu()
-    if (node) void servers.testOne(node)
+    if (node && node.kind !== 'serial') void servers.testOne(node)
   }
 
   /** 复制配置：新增一条「原名.new」并直接打开编辑弹窗，方便改 IP / 端口。 */
@@ -395,11 +389,19 @@ export function useServerManagement() {
     if (node) await duplicateAndEdit(node)
   }
 
-  async function duplicateAndEdit(node: ServerNode) {
+  async function duplicateAndEdit(node: ConnectionItem) {
     if (cloning.value) return
     cloning.value = true
     try {
-      const clone = await servers.duplicate(node)
+      let clone: ConnectionItem
+      if (node.kind === 'serial') {
+        const used = new Set(items.value.map(item => item.name))
+        const base = [...node.name].slice(0, 70).join('') + '.new'
+        let name = base
+        for (let i = 2; used.has(name); i++) name = base + i
+        const {kind, ...profile} = node
+        clone = {...await serialProfiles.save({...profile, name, id: '', createdAt: 0, updatedAt: 0, lastOpenedAt: 0}), kind}
+      } else clone = await servers.duplicate(node)
       if (clone.group) {
         selectPath(clone.group)
         expandPaths(ancestorsToExpand(clone.group))
@@ -444,13 +446,13 @@ export function useServerManagement() {
     return raw || draggingServerId.value
   }
 
-  function onRowDragStart(e: DragEvent, node: ServerNode) {
+  function onRowDragStart(e: DragEvent, node: ConnectionItem) {
     closeRowMenu()
     closeGroupMenu()
-    draggingServerId.value = node.id
+    draggingServerId.value = connectionKey(node)
     // text/plain 兜底：某些环境下自定义类型读不到
-    e.dataTransfer?.setData('text/ding-ssh-server', node.id)
-    e.dataTransfer?.setData('text/plain', node.id)
+    e.dataTransfer?.setData('text/ding-ssh-server', connectionKey(node))
+    e.dataTransfer?.setData('text/plain', connectionKey(node))
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
   }
 
@@ -460,7 +462,7 @@ export function useServerManagement() {
   }
 
   /** 拖拽目标是否接受当前服务器：目标不能是全部/未分组之外的同一分组。 */
-  function canDropInto(node: ServerNode | undefined, target: GroupSelection): boolean {
+  function canDropInto(node: ConnectionItem | undefined, target: GroupSelection): boolean {
     if (!node || target.kind === 'all') return false
     const targetPath = target.kind === 'ungrouped' ? '' : target.path
     return normalizeGroupPath(node.group) !== normalizeGroupPath(targetPath)
@@ -468,7 +470,7 @@ export function useServerManagement() {
 
   function onGroupDragOver(e: DragEvent, target: GroupSelection) {
     const id = dragServerId(e)
-    if (!id || !canDropInto(servers.servers.find((s) => s.id === id), target)) return
+    if (!id || !canDropInto(items.value.find(item => connectionKey(item) === id), target)) return
     e.preventDefault() // 只有 preventDefault 才允许 drop
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
     groupDragOver.value = selectionKey(target)
@@ -500,18 +502,23 @@ export function useServerManagement() {
     const id = dragServerId(e)
     clearDragOver()
     draggingServerId.value = ''
-    const node = servers.servers.find((s) => s.id === id)
+    const node = items.value.find(item => connectionKey(item) === id)
     if (!node || !canDropInto(node, target)) return
     if (target.kind === 'ungrouped') await moveToGroup(node, '')
     else if (target.kind === 'group') await moveToGroup(node, target.path)
   }
 
   /** 把服务器保存到目标分组（空串 = 移出分组，变未分组）。 */
-  async function moveToGroup(node: ServerNode, target: string) {
+  async function moveToGroup(node: ConnectionItem, target: string) {
     const group = normalizeGroupPath(target)
-    const next: ServerNode = {...node, group}
     try {
-      await servers.save(next)
+      if (node.kind === 'serial') {
+        const {kind, ...profile} = node
+        await serialProfiles.save({...profile, group})
+        sessions.tabs.forEach(tab => {
+          if (tab.kind === 'serial' && tab.profileId === node.id) tab.group = group
+        })
+      } else await servers.save({...node, group})
       if (group) expandPaths(groupAncestors(group))
       toast.success(group ? t('已移动到「{0}」', [group]) : t('已移出分组'))
     } catch (err) {
@@ -520,21 +527,27 @@ export function useServerManagement() {
     }
   }
 
-  function connect(node: ServerNode) {
+  function connect(node: ConnectionItem) {
+    if (!items.value.some(item => connectionKey(item) === connectionKey(node))) return
     ui.showWorkspace()
-    sessions.openTab(node)
+    open(node)
   }
 
-  function nodeStatus(node: ServerNode): 'on' | 'err' | 'connecting' | '' {
-    const tabs = sessions.tabs.filter((t) => t.node.id === node.id)
-    if (tabs.some((t) => t.status === 'connected')) return 'on'
-    if (tabs.some((t) => t.status === 'connecting')) return 'connecting'
-    if (tabs.some((t) => t.status === 'error')) return 'err'
-    return ''
+  function serialBadge(node: ConnectionItem): string {
+    if (node.kind !== 'serial') return ''
+    if (nodeStatus(node) === 'on') return t('串口已打开')
+    if (sessions.tabs.some(tab => tab.kind === 'serial' && portKey(tab.options.portName) === portKey(node.options.portName) && tab.status === 'connected')) {
+      return t('本应用占用')
+    }
+    if (serialProfiles.portStatus === 'error') return t('枚举失败')
+    if (serialProfiles.portStatus !== 'ready') return t('未检查')
+    const match = serialProfiles.ports.find(port => portKey(port.portName) === portKey(node.options.portName))
+    return match?.busyInApp ? t('本应用占用') : match ? t('已检测到') : t('未找到')
   }
 
   // ---- 在线状态测试 ----
-  function testBadge(node: ServerNode): {dot: string; text: string; textClass: string; tip?: string} | null {
+  function testBadge(node: ConnectionItem): {dot: string; text: string; textClass: string; tip?: string} | null {
+    if (node.kind === 'serial') return null
     if (servers.isTesting(node)) {
       return {dot: 'bg-[var(--warning)] animate-pulse', get text() { return t('测试中') }, textClass: 'text-mist'}
     }
@@ -546,15 +559,20 @@ export function useServerManagement() {
     return {dot: 'bg-[var(--destructive)]', get text() { return t('不通') }, textClass: 'text-[var(--destructive)]', tip: r.error || t('SSH 端口不通')}
   }
 
-  function isActiveNode(node: ServerNode): boolean {
-    return sessions.activeTab?.node.id === node.id
+  function isActiveNode(node: ConnectionItem): boolean {
+    return tabMatchesItem(sessions.activeTab, node)
   }
 
   async function remove() {
     if (!confirmNode.value) return
     const node = confirmNode.value
     confirmNode.value = null
-    await servers.remove(node.id)
+    try {
+      if (node.kind === 'serial') await serialProfiles.remove(node.id)
+      else await servers.remove(node.id)
+    } catch (error) {
+      toast.error(t('操作失败，请重试'), errorMessage(error))
+    }
   }
 
   // ---- 分组右键菜单 ----
@@ -668,7 +686,7 @@ export function useServerManagement() {
     try {
       await groups.rename(target, leaf)
       // 后端会级联更新服务器分组，重新拉取以保持一致。
-      await Promise.all([servers.load(), groups.load()])
+      await Promise.all([servers.load(), groups.load(), reloadSerialGroups()])
       expandedPaths.value = [...new Set(expandedPaths.value.map((item) => retargetGroupPath(item, target, newPath)))]
       saveExpanded()
       if (selection.value.kind === 'group') {
@@ -720,7 +738,7 @@ export function useServerManagement() {
     const parent = groupParent(target)
     try {
       await groups.remove(target, keepChildren)
-      await Promise.all([servers.load(), groups.load()])
+      await Promise.all([servers.load(), groups.load(), reloadSerialGroups()])
       expandedPaths.value = expandedPaths.value.filter((item) => !isGroupInSubtree(item, target))
       saveExpanded()
       if (selection.value.kind === 'group' && isGroupInSubtree(selection.value.path, target)) {
@@ -761,9 +779,35 @@ export function useServerManagement() {
     closeGroupMenu()
   }
 
+  async function reloadSerialGroups() {
+    await serialProfiles.load()
+    for (const tab of sessions.tabs) {
+      if (tab.kind !== 'serial' || !tab.profileId) continue
+      const profile = serialProfiles.profiles.find(profile => profile.id === tab.profileId)
+      if (profile) tab.group = profile.group
+    }
+  }
+
+  async function refresh() {
+    await Promise.allSettled([servers.load(), groups.load(), reloadSerialGroups()])
+    if (serialProfiles.profiles.length) await serialProfiles.refreshPorts()
+  }
+
+  watch(() => ui.serialDialog, (intent) => {
+    if (!intent) return
+    editing.value = null
+    serverDialogGroup.value = intent.tab.group
+    showDialog.value = true
+  })
+  watch(showDialog, open => { if (!open) ui.serialDialog = null })
+  watch(() => ui.view, view => {
+    if (view === 'servers' && serialProfiles.profiles.length && serialProfiles.portStatus === 'unchecked') {
+      void serialProfiles.refreshPorts()
+    }
+  })
   onMounted(() => {
-    void servers.load()
-    void groups.load()
+    void servers.load().catch(() => {})
+    void groups.load().catch(() => {})
     window.addEventListener('click', closeMenus)
   })
 
@@ -775,6 +819,7 @@ export function useServerManagement() {
   })
 
   return {
+    items, serialProfiles, serialBadge, refresh,
     servers,
     groups,
     keyword,

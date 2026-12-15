@@ -1,13 +1,13 @@
 import {DOMWrapper, flushPromises, mount} from '@vue/test-utils'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {nextTick, reactive} from 'vue'
-import type {SessionTab} from '../types'
+import type {ServerSessionTab} from '../types'
 
 const sessions = reactive({
   draggingTabId: '', draggingSplitGroup: false, paneZoomed: false, paneViewport: {width: 1200, height: 800},
   planSplit: vi.fn(() => ({})),
   leafByTabId: vi.fn(), detachTabFromSplit: vi.fn(), moveTabToEnd: vi.fn(), reorientSplit: vi.fn(), equalizeSplit: vi.fn(), togglePaneFocus: vi.fn(),
-  tabs: [] as SessionTab[], activeId: 'one', panes: null as unknown, splitShown: false,
+  tabs: [] as ServerSessionTab[], activeId: 'one', panes: null as unknown, splitShown: false,
   collectLeaves: vi.fn(() => [{paneActiveId: 'one'}, {paneActiveId: 'two'}]),
   activateTab: vi.fn(), closeTab: vi.fn(), showSplit: vi.fn(), closeSplitGroup: vi.fn(), cancelSplit: vi.fn(),
 })
@@ -35,7 +35,7 @@ beforeEach(() => {
   sessions.tabs = [
     {clientId: 'one', serverName: '第一台', status: 'connected', node: {host: 'one'}},
     {clientId: 'two', serverName: '第二台', status: 'connected', node: {host: 'two', id: 'saved-two'}},
-  ] as SessionTab[]
+  ] as ServerSessionTab[]
   sessions.panes = null
   sessions.splitShown = false
   vi.clearAllMocks()

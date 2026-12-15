@@ -559,6 +559,9 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 	case debugsrv.OpTabClose:
 		return c.callFrontend(ctx, "tab.close", map[string]any{"id": in.ID})
 	case debugsrv.OpEval:
+		if c.app.serial != nil {
+			return nil, fmt.Errorf("%w: SERIAL_PRIVACY: JavaScript evaluation requires starting with serial disabled", debugsrv.ErrForbidden)
+		}
 		if !c.boot.AllowEval && !debugsrv.IsTrustedLocal(ctx) {
 			return nil, fmt.Errorf(i18n.T("%w: eval 未开启（设置 → 调试模式 → 允许执行 JS）"), debugsrv.ErrForbidden)
 		}

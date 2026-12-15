@@ -263,6 +263,7 @@ function duplicateTab(clientId: string) {
     return
   }
   if (tab.kind === 'local') sessions.openLocalTab()
+  else if (tab.kind === 'serial') ui.requestSerialParameters(tab, 'duplicate')
   else sessions.openTab(tab.node)
   closeTabMenu()
 }
@@ -271,10 +272,16 @@ function duplicateTab(clientId: string) {
 const copiedTabId = ref('')
 let copiedTimer: number | undefined
 
+function tabAddress(tab?: SessionTab): string {
+  if (!tab) return ''
+  if (tab.kind === 'serial') return tab.options.portName
+  return tab.host || tab.node.host
+}
+
 /** 复制当前标签对应服务器的主机地址/IP（纯 IP，不含端口）。 */
 async function copyTabHost(clientId: string) {
   const tab = sessions.tabs.find((t) => t.clientId === clientId)
-  const host = (tab?.host || tab?.node.host || '').trim()
+  const host = tabAddress(tab).trim()
   if (!host) {
     closeTabMenu()
     return
@@ -337,18 +344,18 @@ const memberActions: Array<{key: MemberAction; label: string; icon: string}> = [
 ]
 function memberLabel(tab: SessionTab, index: number): string {
   const name = tab.serverName
-  const host = tab.host || tab.node.host
+  const host = tabAddress(tab)
   const duplicate = splitGroupTabs.value.filter(item => item.serverName === name).length > 1
   const suffix = submenu.value === 'host' || duplicate ? (tab.kind === 'local' ? t('本机') : host) : ''
-  const same = splitGroupTabs.value.filter(item => item.serverName === name && (item.host || item.node.host) === host).length > 1
+  const same = splitGroupTabs.value.filter(item => item.serverName === name && tabAddress(item) === host).length > 1
   return name + (suffix ? ` · ${suffix}` : '') + (duplicate && (same || !suffix) ? ` · ${index + 1}` : '')
 }
 function memberDisabled(tab: SessionTab): boolean {
-  if (submenu.value === 'host') return tab.kind === 'local' || !(tab.host || tab.node.host)
-  if (submenu.value === 'sftp') return tab.kind === 'local' || !tab.sessionId || tab.status !== 'connected'
+  if (submenu.value === 'host') return tab.kind === 'local' || tab.kind === 'serial' || !tabAddress(tab)
+  if (submenu.value === 'sftp') return tab.kind === 'local' || tab.kind === 'serial' || !tab.sessionId || tab.status !== 'connected'
   if (submenu.value === 'edit') return !canEditServer(tab)
   if (submenu.value === 'reconnect') return tab.status === 'connecting'
-  return submenu.value === 'terminal' && (!tab.sessionId || tab.status !== 'connected')
+  return submenu.value === 'terminal' && (tab.kind === 'serial' || !tab.sessionId || tab.status !== 'connected')
 }
 function runMemberAction(tab: SessionTab) {
   if (memberDisabled(tab)) return
@@ -362,14 +369,17 @@ function runMemberAction(tab: SessionTab) {
 }
 
 function canEditServer(tab?: SessionTab) {
-  return !!tab && tab.kind !== 'local' && servers.servers.some(server => server.id === tab.node.id)
+  return !!tab && (tab.kind === 'serial' || tab.kind !== 'local' && servers.servers.some(server => server.id === tab.node.id))
 }
 
 function editServer(tab?: SessionTab) {
   if (!tab || !canEditServer(tab)) return
   closeTabMenu()
-  ui.showServers()
-  ui.requestEditServer(tab.node.id)
+  if (tab.kind === 'serial') ui.requestSerialParameters(tab, 'modify')
+  else {
+    ui.showServers()
+    ui.requestEditServer(tab.node.id)
+  }
 }
 
 function restartTab(tab?: SessionTab) {
@@ -401,14 +411,14 @@ function equalize() {
 }
 
 function openDetachedTerminal(tab?: SessionTab) {
-  if (!tab?.sessionId || tab.status !== 'connected') return
+  if (!tab?.sessionId || tab.kind === 'serial' || tab.status !== 'connected') return
   closeTabMenu()
   void OpenTerminalWindow(tab.sessionId, tab.serverName || tab.node?.name || 'Terminal')
     .catch(error => toast.error(errorText(error)))
 }
 
 function openDetachedSFTP(tab?: SessionTab) {
-  if (!tab?.sessionId || tab.kind === 'local' || tab.status !== 'connected') return
+  if (!tab?.sessionId || tab.kind === 'serial' || tab.kind === 'local' || tab.status !== 'connected') return
   closeTabMenu()
   void OpenSFTPWindow(tab.sessionId, (tab.serverName || tab.node?.name || 'SFTP') + ' - SFTP')
     .catch(error => toast.error(errorText(error)))
@@ -687,17 +697,17 @@ onBeforeUnmount(() => {
       </template>
       <template v-else>
         <button class="!flex items-center gap-1.5" @click="duplicateTab(tabMenu.clientId)">
-          <Icon name="copy" :size="13" />{{ $t('复制终端') }}</button>
+          <Icon name="copy" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '复制连接参数' : '复制终端') }}</button>
         <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local'"
-          :title="tabMenuTab?.kind === 'local' ? t('本机终端没有远程 IP') : t('复制 IP {0}', [tabMenuTab?.host || tabMenuTab?.node.host || ''])"
+          :title="tabMenuTab?.kind === 'local' ? t('本机终端没有远程 IP') : tabMenuTab?.kind === 'serial' ? t('复制端口名') : t('复制 IP {0}', [tabAddress(tabMenuTab)])"
           @click="copyTabHost(tabMenu.clientId)">
-          <Icon name="clipboard-copy" :size="13" />{{ $t('复制IP') }}
+          <Icon name="clipboard-copy" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '复制端口名' : '复制IP') }}
         </button>
         <button class="!flex items-center gap-1.5" @click="copyTabName(tabMenu.clientId)">
           <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}</button>
         <div class="divider-h my-1"></div>
         <button v-if="canEditServer(tabMenuTab)" class="!flex items-center gap-1.5" @click="editServer(tabMenuTab)">
-          <Icon name="pencil" :size="13" />{{ $t('编辑服务器配置') }}</button>
+          <Icon name="pencil" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '修改参数' : '编辑服务器配置') }}</button>
         <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.status === 'connecting'" @click="restartTab(tabMenuTab)">
           <Icon name="refresh" :size="13" />{{ $t('重新连接') }}</button>
         <div class="divider-h my-1"></div>
@@ -709,9 +719,9 @@ onBeforeUnmount(() => {
           <Icon name="chevron-right" :size="12" />
         </button>
         <div class="divider-h my-1"></div>
-        <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" :disabled="tabMenuTab.status !== 'connected'" @click="openDetachedTerminal(tabMenuTab)">
+        <button v-if="!isWebMode() && tabMenuTab?.sessionId && tabMenuTab.kind !== 'serial'" class="!flex items-center gap-1.5" :disabled="tabMenuTab.status !== 'connected'" @click="openDetachedTerminal(tabMenuTab)">
           <Icon name="terminal" :size="13" />{{ $t('独立窗口终端') }}</button>
-        <button v-if="!isWebMode() && tabMenuTab?.sessionId" class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local' || tabMenuTab?.status !== 'connected'" @click="openDetachedSFTP(tabMenuTab)">
+        <button v-if="!isWebMode() && tabMenuTab?.sessionId && tabMenuTab.kind !== 'serial'" class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local' || tabMenuTab?.status !== 'connected'" @click="openDetachedSFTP(tabMenuTab)">
           <Icon name="folder" :size="13" />{{ $t('独立窗口 SFTP') }}</button>
         <div class="divider-h my-1"></div>
         <button @click="activate(tabMenu.clientId); closeTabMenu()">{{ $t('切换到此标签') }}</button>

@@ -13,6 +13,11 @@ import Icon from './Icon.vue'
 import {sshService} from '../services/ssh'
 import {useCredentialsStore} from '../stores/credentials'
 import {useServersStore} from '../stores/servers'
+import SerialFields from './servers/SerialFields.vue'
+import {useSerialProfilesStore} from '../stores/serialProfiles'
+import {useConnectionCatalog, type ConnectionItem} from '../composables/useConnectionCatalog'
+import {serialErrorText, type SerialProfile} from '../services/serial'
+import {defaultSerialOptions} from '../utils/serial'
 import {useGroupsStore} from '../stores/groups'
 import {normalizeGroupPath, validateGroupNameInput} from '../utils/groupTree'
 import {MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, normalizeSudoAutoSubmitDelaySeconds} from '../utils/sudo'
@@ -26,7 +31,7 @@ import {Button, Dialog, Field, Input, Switch, Textarea} from './ui'
  * editing：编辑对象（null = 新建）。
  * defaultGroup：新建时的默认分组（来自服务器管理左栏当前选中的分组）。
  */
-const props = defineProps<{editing: ServerNode | null; defaultGroup?: string}>()
+const props = defineProps<{editing: ConnectionItem | null; defaultGroup?: string}>()
 const show = defineModel<boolean>({required: true})
 
 const servers = useServersStore()
@@ -34,6 +39,12 @@ const groupStore = useGroupsStore()
 const credentials = useCredentialsStore()
 const sessions = useSessionsStore()
 const ui = useUIStore()
+const serial = useSerialProfilesStore()
+const {items} = useConnectionCatalog()
+const protocol = ref<'ssh' | 'serial'>('ssh')
+const serialOptions = ref(defaultSerialOptions())
+const serialIntent = computed(() => ui.serialDialog)
+let testRevision = 0
 const saving = ref(false)
 const testing = ref(false)
 const errorMsg = ref('')
@@ -55,7 +66,7 @@ const groupOptions = computed(() => {
     const path = normalizeGroupPath(group)
     if (path) set.add(path)
   }
-  for (const server of servers.servers) {
+  for (const server of items.value) {
     const path = normalizeGroupPath(server.group)
     if (path) set.add(path)
   }
@@ -147,23 +158,37 @@ watch(newGroupName, () => {
 })
 
 watch(
-  () => [show.value, props.editing] as const,
-  ([open, editing]) => {
-    if (!open) return
+  () => [show.value, props.editing, serialIntent.value] as const,
+  ([open, item, intent]) => {
+    if (!open) {
+      form.password = ''
+      form.keyContent = ''
+      serialOptions.value = defaultSerialOptions()
+      return
+    }
+    const editing = item?.kind === 'serial' ? null : item
+    const serialItem = item?.kind === 'serial' ? item : undefined
+    protocol.value = serialItem || intent ? 'serial' : 'ssh'
+    const snapshot = serialItem?.options ?? intent?.tab.options
+    serialOptions.value = snapshot
+      ? {...snapshot, deviceHint: {...snapshot.deviceHint}}
+      : defaultSerialOptions()
+    if (intent?.mode === 'duplicate') {
+      serialOptions.value.portName = ''
+      serialOptions.value.deviceHint = {}
+    }
     errorMsg.value = ''
     testMsg.value = ''
     testOk.value = false
     keySource.value = editing?.keyContent ? 'content' : 'file'
     selectedCred.value = ''
     credentialsUsed.value = ''
-    // 新建时默认沿用调用方（服务器管理左栏）当前选中的分组；
-    // 'all' 表示「全部服务器」，不是具体分组，回落为未分组。
-    const preset = editing ? '' : (props.defaultGroup ?? '').trim()
+    const preset = (props.defaultGroup ?? '').trim()
     const presetGroup = preset === 'all' ? '' : preset
     Object.assign(form, {
       id: editing?.id ?? '',
-      name: editing?.name ?? '',
-      group: editing?.group ?? presetGroup,
+      name: item?.name ?? intent?.tab.serverName ?? '',
+      group: item?.group ?? intent?.tab.group ?? presetGroup,
       host: editing?.host ?? '',
       port: editing?.port ?? 22,
       user: editing?.user ?? 'root',
@@ -186,7 +211,7 @@ watch(
       blurAmount: editing?.blurAmount ?? 12,
       envVars: {},
     })
-    syncGroupFromForm(editing?.group ?? presetGroup)
+    syncGroupFromForm(form.group)
     advancedOpen.value = configuredAdvanced.value
   },
 )
@@ -286,26 +311,72 @@ function buildPayload(requireName: boolean): ServerNode | null {
   return node
 }
 
-async function save() {
-  applyGroupToForm()
-  const payload = buildPayload(true)
-  if (!payload) return
+function switchProtocol(kind: 'ssh' | 'serial') {
+  if (protocol.value === kind) return
+  protocol.value = kind
+  testRevision++
+  testing.value = false
+  errorMsg.value = ''
+  testMsg.value = ''
+  testOk.value = false
+}
+
+async function submitSerial(mode: 'save' | 'connect' | 'both') {
+  if (saving.value) return
+  const name = form.name.trim()
+  if ((mode !== 'connect' && !name) || [...name].length > 80 || /\p{Cc}/u.test(form.name)) {
+    errorMsg.value = t('名称须为 1 到 80 个字符，且不能包含控制字符')
+    return
+  }
+  const group = normalizeGroupPath(form.group)
+  const groupError = group ? validateGroupNameInput(group, groupMode.value === 'create' ? 6 : 8) : ''
+  if (groupError) {
+    errorMsg.value = groupError
+    return
+  }
+  const options = {...serialOptions.value, portName: serialOptions.value.portName.trim(), deviceHint: {...serialOptions.value.deviceHint}}
+  if (!options.portName || !Number.isInteger(options.baudRate) || options.baudRate < 300 || options.baudRate > 4000000) {
+    errorMsg.value = t('请选择端口，并填写 300 到 4,000,000 之间的整数波特率')
+    return
+  }
+  const intent = serialIntent.value
+  if (mode === 'connect') {
+    if (intent?.mode === 'modify') {
+      const tab = sessions.tabs.find(tab => tab.clientId === intent.tab.clientId)
+      if (tab?.kind === 'serial') {
+        tab.options = options
+        sessions.activateTab(tab.clientId)
+        window.dispatchEvent(new CustomEvent('terminal:reconnect-active', {detail: {clientId: tab.clientId, temporary: true}}))
+      }
+    } else sessions.openSerialTab(name, options, undefined, group)
+    show.value = false
+    ui.showWorkspace()
+    return
+  }
+  const draft: SerialProfile = {
+    id: props.editing?.kind === 'serial' ? props.editing.id : '',
+    name, group, options, createdAt: 0, updatedAt: 0, lastOpenedAt: 0,
+  }
   saving.value = true
   errorMsg.value = ''
   try {
-    const saved = await servers.save({...payload, group: payload.group.trim()})
-    sessions.syncServerNode(saved)
+    const saved = await serial.save(draft)
     show.value = false
+    if (mode === 'both') {
+      ui.showWorkspace()
+      sessions.openSerialTab(saved.name, saved.options, saved.id, saved.group)
+    }
   } catch (e) {
-    errorMsg.value = errorText(e)
+    errorMsg.value = serialErrorText(e)
   } finally {
     saving.value = false
   }
 }
 
-/** 保存并连接：保存成功后回到终端页，并新开一个标签连接刚保存的服务器。 */
-async function saveAndConnect() {
+async function submit(connect: boolean) {
+  if (saving.value || testing.value) return
   applyGroupToForm()
+  if (protocol.value === 'serial') return submitSerial(connect ? 'both' : 'save')
   const payload = buildPayload(true)
   if (!payload) return
   saving.value = true
@@ -314,8 +385,10 @@ async function saveAndConnect() {
     const saved = await servers.save({...payload, group: payload.group.trim()})
     sessions.syncServerNode(saved)
     show.value = false
-    ui.showWorkspace()
-    sessions.openTab(saved)
+    if (connect) {
+      ui.showWorkspace()
+      sessions.openTab(saved)
+    }
   } catch (e) {
     errorMsg.value = errorText(e)
   } finally {
@@ -325,6 +398,10 @@ async function saveAndConnect() {
 
 /** 测试连接：用当前表单的凭据实际完成一次 SSH 登录，不写入服务器列表。 */
 async function testConnection() {
+  if (testing.value || saving.value) return
+  applyGroupToForm()
+  if (protocol.value === 'serial') return submitSerial('connect')
+  const current = ++testRevision
   const payload = buildPayload(false)
   if (!payload) return
   testing.value = true
@@ -333,6 +410,7 @@ async function testConnection() {
   testOk.value = false
   try {
     const res = await sshService.testServerLogin(payload)
+    if (current !== testRevision) return
     if (res.reachable) {
       testOk.value = true
       testMsg.value = t("登录成功，耗时 {0}ms", [res.latencyMs])
@@ -341,10 +419,11 @@ async function testConnection() {
       testMsg.value = t("登录失败：{0}", [res.error || t('未知错误')])
     }
   } catch (e) {
+    if (current !== testRevision) return
     testOk.value = false
     testMsg.value = t("登录失败：{0}", [errorText(e)])
   } finally {
-    testing.value = false
+    if (current === testRevision) testing.value = false
   }
 }
 
@@ -416,17 +495,72 @@ onMounted(() => {
 </script>
 
 <template>
-  <Dialog v-model="show" :title="editing ? t('编辑服务器') : t('新建服务器')" :width="560" :close-disabled="saving || testing">
+  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑服务器') : t('新建服务器')" :width="560" :close-disabled="saving || testing">
     <div class="flex flex-col gap-4">
+      <fieldset v-if="serial.enabled && !serialIntent">
+        <legend class="field-label">{{ t('连接类型') }}</legend>
+        <div class="flex flex-wrap gap-4 mt-1.5">
+          <label class="inline-flex items-center gap-2 text-sm">
+            <input name="connection-protocol" type="radio" value="ssh" :checked="protocol === 'ssh'" :disabled="!!editing || saving" @change="switchProtocol('ssh')" />
+            SSH
+          </label>
+          <label class="inline-flex items-center gap-2 text-sm">
+            <input name="connection-protocol" type="radio" value="serial" :checked="protocol === 'serial'" :disabled="!!editing || saving" @change="switchProtocol('serial')" />
+            {{ t('串口') }}
+          </label>
+        </div>
+      </fieldset>
       <section class="space-y-3" aria-labelledby="server-connection-title">
         <div class="flex items-baseline justify-between gap-2">
           <h3 id="server-connection-title" class="section-heading">{{ t('连接信息') }}</h3>
           <span class="text-xs text-mist">{{ t('带 * 的项目为保存时必填') }}</span>
         </div>
         <Field :label="t('名称')" html-for="server-name" required>
-          <Input id="server-name" v-model="form.name" required :placeholder="t('例如：生产服务器')" autocomplete="off" />
+          <Input id="server-name" v-model="form.name" required :placeholder="t(protocol === 'serial' ? '例如：设备控制台' : '例如：生产服务器')" autocomplete="off" />
         </Field>
-        <div class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="field-label">{{ $t('分组（可选）') }}</span>
+              <div class="flex gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  :variant="groupMode === 'select' ? 'secondary' : 'ghost'"
+                  :aria-pressed="groupMode === 'select'"
+                  @click="groupMode = 'select'"
+                >{{ $t('选择已有') }}</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  :variant="groupMode === 'create' ? 'secondary' : 'ghost'"
+                  :aria-pressed="groupMode === 'create'"
+                  @click="groupMode = 'create'"
+                >{{ $t('新建分组') }}</Button>
+              </div>
+            </div>
+            <SearchSelect
+              v-if="groupMode === 'select'"
+              v-model="selectedGroup"
+              class="mt-1"
+              :aria-label="$t('服务器分组')"
+              :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
+            />
+            <Input
+              v-else
+              v-model="newGroupName"
+              type="text"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              name="ding-ssh-new-group"
+              class="mt-1"
+              :aria-label="$t('新分组名称')"
+              :placeholder="$t('输入新分组名称')"
+            />
+          </div>
+        <SerialFields v-if="protocol === 'serial'" v-model="serialOptions" />
+        <div v-else class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
           <Field :label="t('主机 / IP')" html-for="server-host" required>
             <Input id="server-host" v-model="form.host" required placeholder="example.com" autocomplete="off" />
           </Field>
@@ -436,6 +570,7 @@ onMounted(() => {
         </div>
       </section>
 
+      <template v-if="protocol === 'ssh'">
       <section class="space-y-3 border-t border-[var(--line)] pt-3" aria-labelledby="server-login-title">
         <h3 id="server-login-title" class="section-heading">{{ t('登录认证') }}</h3>
         <div class="login-fields grid gap-3">
@@ -554,51 +689,10 @@ onMounted(() => {
         <button type="button" class="server-advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
           <Icon name="chevron-down" :size="14" extra-class="advanced-chevron" />
           <span>{{ $t('高级设置') }}</span>
-          <span class="server-advanced-hint">{{ form.group || $t('分组 · 跳板机 · 主机密钥') }}</span>
+          <span class="server-advanced-hint">{{ $t('跳板机 · 主机密钥') }}</span>
           <span v-if="!advancedOpen && configuredAdvanced" class="server-advanced-badge">{{ $t('已配置') }}</span>
         </button>
         <div v-show="advancedOpen" class="server-advanced-body space-y-3">
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="field-label">{{ $t('分组（可选）') }}</span>
-              <div class="flex gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="groupMode === 'select' ? 'secondary' : 'ghost'"
-                  :aria-pressed="groupMode === 'select'"
-                  @click="groupMode = 'select'"
-                >{{ $t('选择已有') }}</Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="groupMode === 'create' ? 'secondary' : 'ghost'"
-                  :aria-pressed="groupMode === 'create'"
-                  @click="groupMode = 'create'"
-                >{{ $t('新建分组') }}</Button>
-              </div>
-            </div>
-            <SearchSelect
-              v-if="groupMode === 'select'"
-              v-model="selectedGroup"
-              class="mt-1"
-              :aria-label="$t('服务器分组')"
-              :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
-            />
-            <Input
-              v-else
-              v-model="newGroupName"
-              type="text"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="off"
-              spellcheck="false"
-              name="ding-ssh-new-group"
-              class="mt-1"
-              :aria-label="$t('新分组名称')"
-              :placeholder="$t('输入新分组名称')"
-            />
-          </div>
           <label class="flex items-center gap-2 text-sm"><input v-model="form.jumpServerMode" type="checkbox" data-testid="jumpserver-mode" />{{ $t('JumpServer 模式') }}</label>
           <p class="text-xs text-mist">{{ $t('连接 JumpServer 堡垒机时开启：终端与 SFTP 目录独立，请在 SFTP 中选择资产和账号后上传。与 SSH 跳板机配置独立，保存后重新连接生效。') }}</p>
           <Field :label="$t('跳板机连接路径（最多 5 级）')">
@@ -621,6 +715,8 @@ onMounted(() => {
         </div>
       </div>
 
+      </template>
+
       <p v-if="errorMsg" class="text-xs text-rose-400 break-all" role="alert">{{ errorMsg }}</p>
       <p v-else-if="testMsg" class="text-xs break-all" :class="testOk ? 'text-[var(--success)]' : 'text-rose-400'" role="status">
         <Icon :name="testOk ? 'check' : 'alert'" :size="13" />
@@ -631,13 +727,13 @@ onMounted(() => {
     <template #footer>
       <Button variant="ghost" :disabled="saving || testing" @click="close">{{ $t('取消') }}</Button>
       <Button variant="ghost" :loading="testing" :disabled="testing || saving" @click="testConnection">
-        <Icon v-if="!testing" name="activity" :size="14" />
-        {{ testing ? t('测试中…') : t('测试连接') }}
+        <Icon v-if="!testing && protocol === 'ssh'" name="activity" :size="14" />
+        {{ protocol === 'serial' ? t(serialIntent?.mode === 'modify' ? '应用并重新打开' : '仅连接') : testing ? t('测试中…') : t('测试连接') }}
       </Button>
-      <Button variant="ghost" :loading="saving" :disabled="saving || testing" @click="save">
+      <Button v-if="!serialIntent" variant="ghost" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(false)">
         {{ saving ? t('保存中…') : t('保存') }}
       </Button>
-      <Button variant="primary" :loading="saving" :disabled="saving || testing" @click="saveAndConnect">
+      <Button v-if="!serialIntent" variant="primary" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(true)">
         <Icon v-if="!saving" name="check" :size="14" />{{ $t('保存并连接') }}</Button>
     </template>
   </Dialog>

@@ -23,6 +23,9 @@ import TransferHistoryPanel from './components/TransferHistoryPanel.vue'
 import ServerStatusBar from './components/ServerStatusBar.vue'
 import TabBar from './components/TabBar.vue'
 import TerminalView from './components/TerminalView.vue'
+import SerialTerminalView from './components/terminal/SerialTerminalView.vue'
+import {useSerialProfilesStore} from './stores/serialProfiles'
+import {serialParameters} from './utils/serial'
 import SplitView from './components/SplitView.vue'
 import WidthResizer from './components/WidthResizer.vue'
 import {layoutPanes} from './panes/layout'
@@ -259,14 +262,15 @@ watch(() => sessions.activeId, id => { if (id) ui.showWorkspace() })
 
 const {pageTitle, pageSub} = usePageMeta(() => ui.view)
 
-const onlineCount = computed(() => sessions.tabs.filter((t) => t.status === 'connected').length)
+const onlineCount = computed(() => sessions.tabs.filter(tab => tab.status === 'connected').length)
+const onlineNodeCount = computed(() => sessions.tabs.filter(tab => tab.kind !== 'serial' && tab.status === 'connected').length)
 
 // 标签页位置：side 时并入左侧导航，顶栏标签栏隐藏
 const sideTabs = computed(() => settings.tabBarPlacement === 'side' && sessions.tabs.length > 0)
 
 const activeConnected = computed(() => {
   const tab = sessions.activeTab
-  if (!tab || tab.status !== 'connected' || tab.kind === 'local') return undefined
+  if (!tab || tab.status !== 'connected' || tab.kind === 'local' || tab.kind === 'serial') return undefined
   return tab
 })
 
@@ -471,7 +475,7 @@ function onTerminalDrop(e: DragEvent) {
 onMounted(() => window.addEventListener('dragend', clearTerminalDrag))
 onBeforeUnmount(() => window.removeEventListener('dragend', clearTerminalDrag))
 
-const commands = computed(() => buildCommands({sessions, servers, ui}))
+const commands = computed(() => buildCommands({sessions, servers, ui, serialProfiles: useSerialProfilesStore()}))
 
 function openCmd() {
   ui.openCommandPalette()
@@ -618,16 +622,20 @@ function markRestorePromptSettled() {
   }
 }
 
+async function loadUnlockedWorkspace(serialEnabled?: boolean) {
+  await settings.load()
+  const loading = [servers.load()]
+  if (serialEnabled && !detachedMode.value && !isWebMode()) loading.push(useSerialProfilesStore().init())
+  await Promise.allSettled(loading)
+  if (detachedMode.value) await initializeDetached()
+  else await maybeRestoreLastServers()
+}
+
 onMounted(async () => {
   const st = await getStartupSecurityStatus()
   initializationError.value = st.initializationError ?? ''
   needsUnlock.value = !st.unlocked || st.needsUnlock || !!initializationError.value
-  if (!needsUnlock.value) {
-    await settings.load()
-    await servers.load()
-    if (detachedMode.value) await initializeDetached()
-    else await maybeRestoreLastServers()
-  }
+  if (!needsUnlock.value) await loadUnlockedWorkspace(st.serialEnabled)
   window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', onSchemeChange)
 })
 
@@ -639,10 +647,8 @@ async function doUnlock() {
     await securityService.unlock(unlockPassword.value)
     needsUnlock.value = false
     unlockPassword.value = ''
-    await settings.load()
-    await servers.load()
-    if (detachedMode.value) await initializeDetached()
-    else await maybeRestoreLastServers()
+    const st = await getStartupSecurityStatus()
+    await loadUnlockedWorkspace(st.serialEnabled)
   } catch (e) {
     unlockError.value = errorText(e)
   } finally {
@@ -675,20 +681,20 @@ onBeforeUnmount(() => {
 <template>
   <UpdatePanel v-if="!isWebMode()" />
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
-    <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineCount" />
+    <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 
     <AppUnlock v-if="needsUnlock" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
     <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->
     <div v-else-if="detachedMode === 'detached-terminal'" class="detached-workspace detached-terminal">
       <div v-for="tab in sessions.tabs" :key="tab.clientId" class="flex-1 w-full h-full min-h-0">
-        <TerminalView v-if="tab.clientId === detachedSession || tab.sessionId === detachedSession" :tab="tab" />
+        <TerminalView v-if="tab.kind !== 'serial' && (tab.clientId === detachedSession || tab.sessionId === detachedSession)" :tab="tab" />
       </div>
     </div>
 
     <!-- 独立 SFTP 窗口模式 -->
     <div v-else-if="detachedMode === 'detached-sftp'" class="detached-workspace detached-sftp">
-      <SftpPanel v-if="sessions.activeTab" :tab="sessions.activeTab" class="flex-1 w-full h-full min-h-0" />
+      <SftpPanel v-if="sessions.activeTab && sessions.activeTab.kind !== 'serial'" :tab="sessions.activeTab" class="flex-1 w-full h-full min-h-0" />
     </div>
 
     <!-- 主壳 -->
@@ -775,7 +781,8 @@ onBeforeUnmount(() => {
                       :style="slotStyle(tab.clientId)"
                       @mousedown="onPaneMousedown(tab.clientId)"
                     >
-                      <TerminalView :tab="tab" :pane-id="paneIdForTab(tab.clientId)" />
+                      <SerialTerminalView v-if="tab.kind === 'serial'" :tab="tab" :pane-id="paneIdForTab(tab.clientId)" />
+                      <TerminalView v-else :tab="tab" :pane-id="paneIdForTab(tab.clientId)" />
                     </div>
                   </template>
 
@@ -826,7 +833,12 @@ onBeforeUnmount(() => {
       </div>
 
       <template #statusbar>
-        <ServerStatusBar :tab="sessions.activeTab" />
+        <footer v-if="sessions.activeTab?.kind === 'serial'" class="status-bar flex items-center gap-2 px-3" data-ui="statusbar">
+          <Icon name="terminal" :size="13" />
+          <span>{{ $t(sessions.activeTab.status === 'connected' ? '串口已打开' : sessions.activeTab.status === 'connecting' ? '正在打开串口' : '串口已断开') }}</span>
+          <span class="font-mono truncate">{{ serialParameters(sessions.activeTab.options) }}</span>
+        </footer>
+        <ServerStatusBar v-else :tab="sessions.activeTab" />
       </template>
     </AppLayout>
 

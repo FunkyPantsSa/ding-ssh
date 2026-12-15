@@ -1,6 +1,9 @@
+import type {SerialOptions} from './services/serial'
+
 // 与 Go 端 models 包对应的类型定义。
 
 export interface ServerNode {
+  kind?: never
   sudoAutoFill?: boolean
   sudoAutoSubmitDelaySeconds?: number
   jumpServerMode?: boolean
@@ -81,25 +84,35 @@ export interface SudoPromptEvent {
 }
 
 // 前端会话标签（连接建立前尚无后端 sessionId）。
-export interface SessionTab {
+interface SessionTabBase {
+  clientId: string
+  sessionId: string
+  serverName: string
+  status: SessionStatus
+  message?: string
+  createdAt: number
+}
+
+export type ServerSessionTab = SessionTabBase & {
+  kind?: 'ssh' | 'local'
+  node: ServerNode
+  host: string
+  user: string
   securityPrompts?: boolean
   /** A detached desktop view owns no connection lifecycle. */
   attached?: boolean
   sftpRoot?: '/tmp'
-  clientId: string
-  sessionId: string
-  serverName: string
-  host: string
-  user: string
-  node: ServerNode
-  status: SessionStatus
-  message?: string
-  createdAt: number
   sftpPath: string
   sftpSyncPath?: string
-  /** ssh=远程服务器；local=本机终端 */
-  kind?: 'ssh' | 'local'
 }
+export type SerialSessionTab = SessionTabBase & {
+  kind: 'serial'
+  node?: never
+  profileId?: string
+  group: string
+  options: Readonly<SerialOptions>
+}
+export type SessionTab = ServerSessionTab | SerialSessionTab
 
 // 终端主题设置（对应 Go 端 models.Theme）。
 export interface Theme {
@@ -451,6 +464,7 @@ export interface SysInfoSnapshot {
 
 // 安全状态。
 export interface SecurityStatus {
+  serialEnabled?: boolean
   initializationError?: string
   unlocked: boolean
   masterPasswordEnabled: boolean

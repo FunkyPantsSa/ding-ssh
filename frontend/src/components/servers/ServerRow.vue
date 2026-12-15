@@ -6,9 +6,9 @@ import {t} from '../../i18n'
 import ServerConfigSummary from './ServerConfigSummary.vue'
 import Icon from '../Icon.vue'
 import {getDisplayRect} from '../../utils/dom'
-import type {ServerNode} from '../../types'
+import {connectionAddress, type ConnectionItem} from '../../composables/useConnectionCatalog'
 type Badge = {dot: string; text: string; textClass: string; tip?: string} | null
-defineProps<{node: ServerNode; status: string; active: boolean; dragging: boolean; badge: Badge; copied: boolean; groupLabel?: string}>()
+defineProps<{node: ConnectionItem; serialBadge?: string; showProtocol?: boolean; status: string; active: boolean; dragging: boolean; badge: Badge; copied: boolean; groupLabel?: string}>()
 const emit = defineEmits<{connect: []; copy: []; test: []; edit: []; remove: []; menu: [event: MouseEvent]; dragstart: [event: DragEvent]; dragend: []}>()
 
 /** 键盘打开右键菜单（Shift+F10 / ContextMenu），坐标取整行的中心。 */
@@ -29,7 +29,7 @@ function onMainKeydown(event: KeyboardEvent) {
 <template>
   <div
     class="server-row group"
-    :data-testid="`server-row-${node.id}`"
+    :data-testid="`server-row-${node.kind === 'serial' ? 'serial-' : ''}${node.id}`"
     :data-state="status"
     :class="[active ? 'active' : '', dragging ? 'dragging' : '']"
     draggable="true"
@@ -41,14 +41,19 @@ function onMainKeydown(event: KeyboardEvent) {
       type="button"
       class="server-row-main"
       :title="t('连接 {0}（右键更多操作，可拖到左侧分组改分组）', [node.name])"
-      :aria-label="t('连接 {0}，{1}@{2}:{3}', [node.name, node.user, node.host, node.port])"
+      :aria-label="node.kind === 'serial' ? t('连接 {0}，{1}', [node.name, connectionAddress(node)]) : t('连接 {0}，{1}@{2}:{3}', [node.name, node.user, node.host, node.port])"
       @click="emit('connect')"
       @keydown="onMainKeydown"
     >
       <span class="status shrink-0" :class="status" aria-hidden="true"></span>
       <span class="min-w-0 flex-1">
-        <span class="server-name">{{ node.name }}</span>
-        <span class="server-host font-mono">{{ node.user }}@{{ node.host }}:{{ node.port }}</span>
+        <span class="server-name">
+          <span v-if="showProtocol" class="inline-flex items-center gap-1 mr-1 text-[11px] text-mist">
+            <Icon :name="node.kind === 'serial' ? 'terminal' : 'server'" :size="12" />{{ node.kind === 'serial' ? t('串口') : 'SSH' }}
+          </span>
+          {{ node.name }}
+        </span>
+        <span class="server-host font-mono">{{ connectionAddress(node) }}</span>
       </span>
     </button>
     <div class="server-row-meta">
@@ -56,7 +61,7 @@ function onMainKeydown(event: KeyboardEvent) {
         <Icon name="folder" :size="11" />
         <span class="row-group-label">{{ groupLabel }}</span>
       </span>
-      <ServerConfigSummary :node="node" :status="status" />
+      <ServerConfigSummary v-if="node.kind !== 'serial'" :node="node" :status="status" />
     </div>
     <div class="server-row-operations" data-keyboard-nav="horizontal">
     <button
@@ -70,13 +75,13 @@ function onMainKeydown(event: KeyboardEvent) {
       <span class="w-1.5 h-1.5 rounded-full" :class="badge.dot" aria-hidden="true"></span>
       <span class="text-[12px] leading-none" :class="badge.textClass">{{ badge.text }}</span>
     </button>
-    <span v-else class="latency shrink-0 text-mist">{{ $t('未测试') }}</span>
+    <span v-else class="latency shrink-0 text-mist">{{ node.kind === 'serial' ? serialBadge : t('未测试') }}</span>
     <div class="row-actions shrink-0">
-      <button class="row-act" type="button" :title="$t('连接')" :aria-label="$t('连接')" :data-testid="`server-connect-${node.id}`" @click="emit('connect')"><Icon name="terminal" :size="14" /><span>{{ $t('连接') }}</span></button>
-      <button class="row-act" type="button" :class="copied ? 'text-[var(--success)]' : ''" :title="copied ? t('已复制主机地址') : t('复制主机地址 {0}', [node.host])" :aria-label="$t('复制主机地址')" @click="emit('copy')"><Icon :name="copied ? 'check' : 'copy'" :size="14" /><span>{{ copied ? t('已复制') : t('复制') }}</span></button>
-      <button class="row-act" type="button" :title="$t('测试在线状态')" :aria-label="$t('测试在线状态')" @click="emit('test')"><Icon name="activity" :size="14" /><span>{{ $t('测试') }}</span></button>
+      <button class="row-act" type="button" :title="$t('连接')" :aria-label="$t('连接')" :data-testid="`server-connect-${node.kind === 'serial' ? 'serial-' : ''}${node.id}`" @click="emit('connect')"><Icon name="terminal" :size="14" /><span>{{ $t('连接') }}</span></button>
+      <button class="row-act" type="button" :class="copied ? 'text-[var(--success)]' : ''" :title="copied ? t('已复制') : node.kind === 'serial' ? t('复制端口名') : t('复制主机地址 {0}', [node.host])" :aria-label="t(node.kind === 'serial' ? '复制端口名' : '复制主机地址')" @click="emit('copy')"><Icon :name="copied ? 'check' : 'copy'" :size="14" /><span>{{ copied ? t('已复制') : t('复制') }}</span></button>
+      <button v-if="node.kind !== 'serial'" class="row-act" type="button" :title="$t('测试在线状态')" :aria-label="$t('测试在线状态')" @click="emit('test')"><Icon name="activity" :size="14" /><span>{{ $t('测试') }}</span></button>
       <button class="row-act" type="button" :title="$t('编辑')" :aria-label="$t('编辑')" @click="emit('edit')"><Icon name="pencil" :size="14" /><span>{{ $t('编辑') }}</span></button>
-      <button class="row-act row-act-danger" type="button" :title="$t('删除')" :aria-label="$t('删除')" :data-testid="`server-delete-${node.id}`" @click="emit('remove')"><Icon name="trash" :size="14" /><span>{{ $t('删除') }}</span></button>
+      <button class="row-act row-act-danger" type="button" :title="$t('删除')" :aria-label="$t('删除')" :data-testid="`server-delete-${node.kind === 'serial' ? 'serial-' : ''}${node.id}`" @click="emit('remove')"><Icon name="trash" :size="14" /><span>{{ $t('删除') }}</span></button>
     </div>
     </div>
   </div>
