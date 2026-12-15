@@ -40,9 +40,13 @@ fi
 
 APPDIR="$ROOT/build/AppDir"
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" \
+  "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/metainfo"
+APP_ID=io.github.funkypantssa.ding_ssh
+# appimagetool finds metainfo by the basename of the top-level desktop file.
+cp "$ROOT/build/linux/$APP_ID.appdata.xml" "$APPDIR/usr/share/metainfo/"
 cp "$BIN" "$APPDIR/usr/bin/ding-ssh"
-cp "$ROOT/build/linux/ding-ssh.desktop" "$APPDIR/ding-ssh.desktop"
+cp "$ROOT/build/linux/ding-ssh.desktop" "$APPDIR/$APP_ID.desktop"
 cp "$ROOT/build/linux/ding-ssh.desktop" "$APPDIR/usr/share/applications/ding-ssh.desktop"
 cp "$ROOT/build/appicon.png" "$APPDIR/ding-ssh.png"
 cp "$ROOT/build/appicon.png" "$APPDIR/.DirIcon"

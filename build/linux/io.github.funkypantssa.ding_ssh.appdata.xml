@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.funkypantssa.ding_ssh</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ding-ssh</name>
+  <summary>Manage SSH sessions, file transfers and tunnels</summary>
+  <description>
+    <p>Connect to remote hosts in terminal tabs, transfer files over SFTP and monitor remote system resources. Server profiles are stored locally.</p>
+  </description>
+  <developer id="io.github.funkypantssa"><name>FunkyPantsSa</name></developer>
+  <launchable type="desktop-id">ding-ssh.desktop</launchable>
+  <url type="homepage">https://github.com/FunkyPantsSa/ding-ssh</url>
+  <url type="bugtracker">https://github.com/FunkyPantsSa/ding-ssh/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>
