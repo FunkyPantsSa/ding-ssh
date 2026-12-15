@@ -60,6 +60,38 @@ afterEach(() => {
 })
 
 describe('server dialog', () => {
+  it('suggests sudo autofill for a non-root login and allows saving with it off', async () => {
+    await mountDialog({...node, password: 'secret'})
+    const user = document.querySelector<HTMLInputElement>('#server-user')!
+    const suggestion = () => document.getElementById('server-sudo-suggestion')
+    expect(suggestion()).toBeNull()
+    user.focus()
+    user.value = 'operator'
+    user.dispatchEvent(new Event('input', {bubbles: true}))
+    await flushPromises()
+    expect(suggestion()?.textContent).toContain('operator')
+    expect(document.activeElement).toBe(user)
+    const toggle = document.getElementById('server-sudo-autofill')!
+    toggle.click()
+    await flushPromises()
+    expect(suggestion()).toBeNull()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    toggle.click()
+    await flushPromises()
+    Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === '保存')!.click()
+    await flushPromises()
+    expect(sshService.saveServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({user: 'operator', sudoAutoFill: false}))
+  })
+
+  it('shows required fields for the selected authentication method', async () => {
+    await mountDialog()
+    const requiredIds = () => Array.from(document.querySelectorAll('input[required], textarea[required], [aria-required=true]'), el => el.id)
+    expect(requiredIds()).toEqual(['server-name', 'server-host', 'server-user', 'server-password'])
+    Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === '私钥')!.click()
+    await flushPromises()
+    expect(requiredIds()).toEqual(['server-name', 'server-host', 'server-user', 'server-key-path'])
+  })
+
   it('keeps sudo autofill opt-in per server and restores the saved setting', async () => {
     await mountDialog()
     expect(document.querySelector('[aria-label="sudo 自动填写密码"]')?.getAttribute('aria-checked')).toBe('false')
@@ -129,6 +161,8 @@ describe('server dialog', () => {
   it('never offers the "all" sentinel as a group option', async () => {
     await mountDialog(null, 'all')
 
+    document.querySelector<HTMLButtonElement>('.server-advanced-toggle')!.click()
+    await flushPromises()
     const groupInput = document.querySelector<HTMLInputElement>('input[aria-label="服务器分组"]')!
     groupInput.click()
     await flushPromises()

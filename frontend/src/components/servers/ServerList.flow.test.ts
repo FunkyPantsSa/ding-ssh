@@ -77,6 +77,22 @@ afterEach(() => {
 })
 
 describe('server business flow', () => {
+  it('opens the saved credentials settings from server management', async () => {
+    const wrapper = await mountList()
+    try {
+      const ui = useUIStore()
+      ui.showServers()
+      const credentials = wrapper.get('[data-testid="server-toolbar"] [data-testid="server-credentials"]')
+      expect(credentials.element.previousElementSibling?.getAttribute('data-testid')).toBe('server-refresh')
+      expect(credentials.element.nextElementSibling?.textContent).toContain('导入 SSH Config')
+      await credentials.trigger('click')
+      expect(ui.view).toBe('settings')
+      expect(ui.settingsSection).toBe('credentials')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('saves a requested .new duplicate once before opening the saved copy in the editor', async () => {
     const wrapper = await mountList()
     const ui = useUIStore()

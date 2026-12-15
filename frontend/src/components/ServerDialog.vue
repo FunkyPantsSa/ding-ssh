@@ -15,7 +15,7 @@ import {useCredentialsStore} from '../stores/credentials'
 import {useServersStore} from '../stores/servers'
 import {useGroupsStore} from '../stores/groups'
 import {normalizeGroupPath, validateGroupNameInput} from '../utils/groupTree'
-import {DEFAULT_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, normalizeSudoAutoSubmitDelaySeconds} from '../utils/sudo'
+import {MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, normalizeSudoAutoSubmitDelaySeconds} from '../utils/sudo'
 import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
 import type {Credential, ServerNode} from '../types'
@@ -88,6 +88,11 @@ const form = reactive<ServerNode>({
   bgImage: '',
   blurAmount: 12,
   envVars: {},
+})
+
+const suggestSudo = computed(() => {
+  const user = form.user.trim()
+  return !!user && user !== 'root' && !form.sudoAutoFill && !form.jumpServerMode
 })
 
 const configuredAdvanced = computed(() => !!(
@@ -413,104 +418,187 @@ onMounted(() => {
 <template>
   <Dialog v-model="show" :title="editing ? t('编辑服务器') : t('新建服务器')" :width="560" :close-disabled="saving || testing">
     <div class="flex flex-col gap-4">
-      <p class="text-[12px] text-mist">{{ $t('配置主机、认证方式与分组。私钥内容本地加密存储。') }}</p>
-
-      <div class="grid grid-cols-2 gap-3">
-        <Field :label="$t('名称 *')" html-for="server-name">
-          <Input id="server-name" v-model="form.name" :placeholder="$t('例如：生产服务器')" autocomplete="off" />
+      <section class="space-y-3" aria-labelledby="server-connection-title">
+        <div class="flex items-baseline justify-between gap-2">
+          <h3 id="server-connection-title" class="section-heading">{{ t('连接信息') }}</h3>
+          <span class="text-xs text-mist">{{ t('带 * 的项目为保存时必填') }}</span>
+        </div>
+        <Field :label="t('名称')" html-for="server-name" required>
+          <Input id="server-name" v-model="form.name" required :placeholder="t('例如：生产服务器')" autocomplete="off" />
         </Field>
-        <Field :label="$t('端口')" html-for="server-port">
-          <Input
-            id="server-port"
-            :model-value="form.port"
-            type="number"
-            min="1"
-            max="65535"
-            @update:model-value="form.port = Number($event)"
-          />
-        </Field>
-      </div>
+        <div class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+          <Field :label="t('主机 / IP')" html-for="server-host" required>
+            <Input id="server-host" v-model="form.host" required placeholder="example.com" autocomplete="off" />
+          </Field>
+          <Field :label="t('端口')" html-for="server-port">
+            <Input id="server-port" :model-value="form.port" type="number" min="1" max="65535" @update:model-value="form.port = Number($event)" />
+          </Field>
+        </div>
+      </section>
 
-      <div>
-        <div class="flex items-center justify-between gap-2">
-          <span class="field-label">{{ $t('分组（可选）') }}</span>
-          <div class="flex gap-1">
-            <Button
-              type="button"
-              size="sm"
-              :variant="groupMode === 'select' ? 'secondary' : 'ghost'"
-              :aria-pressed="groupMode === 'select'"
-              @click="groupMode = 'select'"
-            >{{ $t('选择已有') }}</Button>
-            <Button
-              type="button"
-              size="sm"
-              :variant="groupMode === 'create' ? 'secondary' : 'ghost'"
-              :aria-pressed="groupMode === 'create'"
-              @click="groupMode = 'create'"
-            >{{ $t('新建分组') }}</Button>
+      <section class="space-y-3 border-t border-[var(--line)] pt-3" aria-labelledby="server-login-title">
+        <h3 id="server-login-title" class="section-heading">{{ t('登录认证') }}</h3>
+        <div class="login-fields grid gap-3">
+          <Field :label="t('用户名')" html-for="server-user" required>
+            <Input id="server-user" v-model="form.user" required placeholder="root" autocomplete="off" />
+          </Field>
+          <Field v-if="credentials.list.length" :label="$t('使用已保存凭证（可选）')" html-for="server-credential">
+            <SearchSelect
+              id="server-credential"
+              v-model="selectedCred"
+              :options="[{value: '', label: t('— 不使用 —')}, ...credentials.list.map(c => ({value: c.id, label: credentialLabel(c)}))]"
+              @update:model-value="applyCredential"
+            />
+          </Field>
+        </div>
+
+        <div>
+          <span class="field-label">{{ $t('认证方式') }}</span>
+          <div class="seg mt-1">
+            <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">{{ $t('密码') }}</button>
+            <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="form.authType = 'privateKey'">{{ $t('私钥') }}</button>
+            <button v-if="!isWebMode()" type="button" :class="form.authType === 'agent' ? 'active' : ''" @click="form.authType = 'agent'">SSH Agent</button>
+            <button v-if="!isWebMode()" type="button" :class="form.authType === 'auto' ? 'active' : ''" @click="form.authType = 'auto'">{{ $t('自动选择') }}</button>
           </div>
         </div>
-        <SearchSelect
-          v-if="groupMode === 'select'"
-          v-model="selectedGroup"
-          class="mt-1"
-          :aria-label="$t('服务器分组')"
-          :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
-        />
-        <Input
-          v-else
-          v-model="newGroupName"
-          type="text"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-          spellcheck="false"
-          name="ding-ssh-new-group"
-          class="mt-1"
-          :aria-label="$t('新分组名称')"
-          :placeholder="$t('输入新分组名称')"
-        />
-        <p class="mt-1 text-[12px] text-slate-500">
-          {{ groupMode === 'select' ? t('从已有分组中选择；无合适项可切换到「新建分组」。') : t('输入新名称保存后即出现在分组列表中。') }}
-        </p>
-      </div>
 
-      <div class="grid grid-cols-2 gap-3">
-        <Field :label="$t('主机 / IP *')" html-for="server-host">
-          <Input id="server-host" v-model="form.host" placeholder="example.com" autocomplete="off" />
-        </Field>
-        <Field :label="$t('用户名 *')" html-for="server-user">
-          <Input id="server-user" v-model="form.user" placeholder="root" autocomplete="off" />
-        </Field>
-      </div>
-
-      <div>
-        <span class="field-label">{{ $t('认证方式') }}</span>
-        <div class="seg mt-1">
-          <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">{{ $t('密码') }}</button>
-          <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="form.authType = 'privateKey'">{{ $t('私钥') }}</button>
-          <button v-if="!isWebMode()" type="button" :class="form.authType === 'agent' ? 'active' : ''" @click="form.authType = 'agent'">SSH Agent</button>
-          <button v-if="!isWebMode()" type="button" :class="form.authType === 'auto' ? 'active' : ''" @click="form.authType = 'auto'">{{ $t('自动选择') }}</button>
+        <div v-if="!isWebMode() && (form.authType === 'agent' || form.authType === 'auto')" class="space-y-3">
+          <Field :label="$t('Agent 地址（留空使用系统默认）')"><Input v-model="form.identityAgent" placeholder="SSH_AUTH_SOCK / Windows OpenSSH Agent" /></Field>
+          <Field :label="$t('身份文件（每行一个路径）')"><Textarea :model-value="(form.identityFiles ?? []).join('\n')" @update:model-value="value => form.identityFiles = String(value).split('\n').filter(Boolean)" /></Field>
+          <Button size="sm" @click="inspectAgent">{{ $t('查看 Agent 公钥') }}</Button>
+          <p v-for="identity in agentIdentities" :key="identity.fingerprint" class="text-xs break-all select-text">{{ identity.keyType }} · {{ identity.fingerprint }}</p>
+          <label class="flex items-center gap-2 text-sm"><input v-model="form.identitiesOnly" type="checkbox" />{{ $t('仅使用指定身份（IdentitiesOnly）') }}</label>
         </div>
-      </div>
 
-      <div v-if="!isWebMode() && (form.authType === 'agent' || form.authType === 'auto')" class="space-y-3">
-        <Field :label="$t('Agent 地址（留空使用系统默认）')"><Input v-model="form.identityAgent" placeholder="SSH_AUTH_SOCK / Windows OpenSSH Agent" /></Field>
-        <Field :label="$t('身份文件（每行一个路径）')"><Textarea :model-value="(form.identityFiles ?? []).join('\n')" @update:model-value="value => form.identityFiles = String(value).split('\n').filter(Boolean)" /></Field>
-        <Button size="sm" @click="inspectAgent">{{ $t('查看 Agent 公钥') }}</Button>
-        <p v-for="identity in agentIdentities" :key="identity.fingerprint" class="text-xs break-all select-text">{{ identity.keyType }} · {{ identity.fingerprint }}</p>
-        <label class="flex items-center gap-2 text-sm"><input v-model="form.identitiesOnly" type="checkbox" />{{ $t('仅使用指定身份（IdentitiesOnly）') }}</label>
+        <Field v-if="form.authType === 'password'" :label="$t('密码')" html-for="server-password" required>
+          <Input id="server-password" required v-model="form.password" type="password" :placeholder="$t('登录密码')" autocomplete="current-password" />
+        </Field>
+
+        <div v-else-if="form.authType === 'privateKey'" class="space-y-3">
+          <div>
+            <span class="field-label">{{ $t('私钥来源') }}</span>
+            <div class="mt-1 flex gap-2">
+              <Button
+                class="flex-1"
+                :variant="keySource === 'file' ? 'secondary' : 'ghost'"
+                :aria-pressed="keySource === 'file'"
+                @click="setKeySource('file')"
+              >{{ $t('密钥文件') }}</Button>
+              <Button
+                class="flex-1"
+                :variant="keySource === 'content' ? 'secondary' : 'ghost'"
+                :aria-pressed="keySource === 'content'"
+                @click="setKeySource('content')"
+              >{{ $t('粘贴内容') }}</Button>
+            </div>
+          </div>
+
+          <Field v-if="keySource === 'file'" :label="$t('私钥文件')" html-for="server-key-path" required>
+            <div class="flex gap-2">
+              <Input id="server-key-path" aria-required="true" v-model="form.keyPath" readonly class="flex-1" placeholder="~/.ssh/id_rsa" />
+              <Button variant="secondary" size="sm" @click="pickKeyFile">{{ $t('选择…') }}</Button>
+            </div>
+          </Field>
+
+          <Field v-else :label="t('私钥内容')" :html-for="usingStoredKeyContent ? undefined : 'server-key-content'" required>
+            <div
+              v-if="usingStoredKeyContent"
+              class="mt-1 rounded-md border border-[var(--field-border)] bg-[var(--hover)] px-3 py-3 text-[12px] leading-relaxed text-slate-400"
+            >
+              <div class="flex items-center gap-2 text-[var(--foreground)]">
+                <Icon name="lock" :size="13" />{{ $t('已使用保存的私钥') }}</div>
+              <p class="mt-1">{{ $t('私钥内容保存在凭据库中，出于安全考虑不在界面上回显；保存后会自动写入该服务器。\n              需要换成别的私钥时，切换上方「密钥文件」，或重新选择 / 粘贴内容。') }}</p>
+            </div>
+            <Textarea
+              v-else
+              id="server-key-content"
+              required
+              v-model="form.keyContent"
+              rows="7"
+              spellcheck="false"
+              autocomplete="off"
+              class="mt-1 font-mono"
+              :aria-label="$t('私钥内容')"
+              placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
+              @input="clearCredentialRef"
+            />
+          </Field>
+
+          <Field :label="$t('私钥口令（可选）')" html-for="server-key-passphrase">
+            <Input id="server-key-passphrase" v-model="form.password" type="password" :placeholder="$t('加密私钥的 passphrase')" autocomplete="current-password" />
+          </Field>
+        </div>
+      </section>
+
+      <div class="sudo-setting space-y-2" :class="{'sudo-suggestion': suggestSudo}">
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <label for="server-sudo-autofill" class="section-heading">{{ t('sudo 自动填写密码') }}</label>
+            <p v-if="suggestSudo" id="server-sudo-suggestion" class="text-xs">
+              {{ t('使用 {0} 登录。要为 sudo -i 开启密码助手吗？', [form.user.trim()]) }}
+            </p>
+            <p v-else-if="form.sudoAutoFill && !form.jumpServerMode" class="text-xs text-mist">
+              {{ form.authType === 'password' ? t('下次连接后，sudo 向当前用户询问密码时可自动填入登录密码。') : t('下次连接后，可在 sudo 提示框中手动输入密码。') }}
+            </p>
+          </div>
+          <Switch id="server-sudo-autofill" v-model="form.sudoAutoFill" :label="t('sudo 自动填写密码')" :aria-describedby="suggestSudo ? 'server-sudo-suggestion' : undefined" :disabled="form.jumpServerMode" />
+        </div>
+        <div v-if="form.sudoAutoFill" class="flex flex-wrap items-center gap-2">
+          <label class="text-xs text-mist" for="server-sudo-delay">{{ t('自动提交等待时间（秒）') }}</label>
+          <Input id="server-sudo-delay" v-model.number="form.sudoAutoSubmitDelaySeconds" type="number" :min="MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :max="MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :step="1" :disabled="form.jumpServerMode" aria-describedby="server-sudo-delay-hint" class="max-w-16" />
+          <span id="server-sudo-delay-hint" class="text-xs text-mist">{{ t('{0}–{1} 秒', [MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS]) }}</span>
+        </div>
       </div>
 
       <div class="server-advanced">
         <button type="button" class="server-advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
           <Icon name="chevron-down" :size="14" extra-class="advanced-chevron" />
           <span>{{ $t('高级设置') }}</span>
-          <span class="server-advanced-hint">{{ $t('跳板机 · 主机密钥别名 · known_hosts') }}</span>
+          <span class="server-advanced-hint">{{ form.group || $t('分组 · 跳板机 · 主机密钥') }}</span>
           <span v-if="!advancedOpen && configuredAdvanced" class="server-advanced-badge">{{ $t('已配置') }}</span>
         </button>
         <div v-show="advancedOpen" class="server-advanced-body space-y-3">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="field-label">{{ $t('分组（可选）') }}</span>
+              <div class="flex gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  :variant="groupMode === 'select' ? 'secondary' : 'ghost'"
+                  :aria-pressed="groupMode === 'select'"
+                  @click="groupMode = 'select'"
+                >{{ $t('选择已有') }}</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  :variant="groupMode === 'create' ? 'secondary' : 'ghost'"
+                  :aria-pressed="groupMode === 'create'"
+                  @click="groupMode = 'create'"
+                >{{ $t('新建分组') }}</Button>
+              </div>
+            </div>
+            <SearchSelect
+              v-if="groupMode === 'select'"
+              v-model="selectedGroup"
+              class="mt-1"
+              :aria-label="$t('服务器分组')"
+              :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
+            />
+            <Input
+              v-else
+              v-model="newGroupName"
+              type="text"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              name="ding-ssh-new-group"
+              class="mt-1"
+              :aria-label="$t('新分组名称')"
+              :placeholder="$t('输入新分组名称')"
+            />
+          </div>
           <label class="flex items-center gap-2 text-sm"><input v-model="form.jumpServerMode" type="checkbox" data-testid="jumpserver-mode" />{{ $t('JumpServer 模式') }}</label>
           <p class="text-xs text-mist">{{ $t('连接 JumpServer 堡垒机时开启：终端与 SFTP 目录独立，请在 SFTP 中选择资产和账号后上传。与 SSH 跳板机配置独立，保存后重新连接生效。') }}</p>
           <Field :label="$t('跳板机连接路径（最多 5 级）')">
@@ -531,98 +619,6 @@ onMounted(() => {
           <Field :label="$t('主机密钥别名（可选）')"><Input v-model="form.hostKeyAlias" /></Field>
           <Field v-if="!isWebMode()" :label="$t('额外 known_hosts 文件（每行一个，只读）')"><Textarea :model-value="(form.knownHostsSources ?? []).join('\n')" @update:model-value="value => form.knownHostsSources = String(value).split('\n').filter(Boolean)" /></Field>
         </div>
-      </div>
-
-      <div v-if="form.authType === 'password'" class="space-y-3">
-        <Field :label="$t('密码 *')" html-for="server-password">
-          <Input id="server-password" v-model="form.password" type="password" :placeholder="$t('登录密码')" autocomplete="current-password" />
-        </Field>
-        <Field v-if="credentials.list.length" :label="$t('使用已保存凭证（可选）')" html-for="server-credential">
-          <SearchSelect
-            id="server-credential"
-            v-model="selectedCred"
-            :options="[{value: '', label: t('— 不使用 —')}, ...credentials.list.map(c => ({value: c.id, label: credentialLabel(c)}))]"
-            @update:model-value="applyCredential"
-          />
-          <p class="text-[12px] text-slate-500">{{ $t('私钥类凭证同样可选：会带出用户名与认证方式，私钥内容不会显示在界面上。') }}</p>
-        </Field>
-      </div>
-
-      <div v-else-if="form.authType === 'privateKey'" class="space-y-3">
-        <div>
-          <span class="field-label">{{ $t('私钥来源') }}</span>
-          <div class="mt-1 flex gap-2">
-            <Button
-              class="flex-1"
-              :variant="keySource === 'file' ? 'secondary' : 'ghost'"
-              :aria-pressed="keySource === 'file'"
-              @click="setKeySource('file')"
-            >{{ $t('密钥文件') }}</Button>
-            <Button
-              class="flex-1"
-              :variant="keySource === 'content' ? 'secondary' : 'ghost'"
-              :aria-pressed="keySource === 'content'"
-              @click="setKeySource('content')"
-            >{{ $t('粘贴内容') }}</Button>
-          </div>
-        </div>
-
-        <Field v-if="keySource === 'file'" :label="$t('私钥文件 *')" html-for="server-key-path">
-          <div class="flex gap-2">
-            <Input id="server-key-path" v-model="form.keyPath" readonly class="flex-1" placeholder="~/.ssh/id_rsa" />
-            <Button variant="secondary" size="sm" @click="pickKeyFile">{{ $t('选择…') }}</Button>
-          </div>
-        </Field>
-
-        <div v-else>
-          <span class="field-label">{{ $t('私钥内容 *') }}</span>
-          <div
-            v-if="usingStoredKeyContent"
-            class="mt-1 rounded-md border border-[var(--field-border)] bg-[var(--hover)] px-3 py-3 text-[12px] leading-relaxed text-slate-400"
-          >
-            <div class="flex items-center gap-2 text-[var(--foreground)]">
-              <Icon name="lock" :size="13" />{{ $t('已使用保存的私钥') }}</div>
-            <p class="mt-1">{{ $t('私钥内容保存在凭据库中，出于安全考虑不在界面上回显；保存后会自动写入该服务器。\n              需要换成别的私钥时，切换上方「密钥文件」，或重新选择 / 粘贴内容。') }}</p>
-          </div>
-          <Textarea
-            v-else
-            v-model="form.keyContent"
-            rows="7"
-            spellcheck="false"
-            autocomplete="off"
-            class="mt-1 font-mono"
-            :aria-label="$t('私钥内容')"
-            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
-            @input="clearCredentialRef"
-          />
-        </div>
-
-        <Field v-if="credentials.list.length" :label="$t('使用已保存凭证（可选）')" html-for="server-key-credential">
-          <SearchSelect
-            id="server-key-credential"
-            v-model="selectedCred"
-            :options="[{value: '', label: t('— 不使用 —')}, ...credentials.list.map(c => ({value: c.id, label: credentialLabel(c)}))]"
-            @update:model-value="applyCredential"
-          />
-        </Field>
-
-        <Field :label="$t('私钥口令（可选）')" html-for="server-key-passphrase">
-          <Input id="server-key-passphrase" v-model="form.password" type="password" :placeholder="$t('加密私钥的 passphrase')" autocomplete="current-password" />
-        </Field>
-      </div>
-
-      <div class="space-y-3 rounded-md border border-[var(--border)] p-3">
-        <div class="flex items-start justify-between gap-4">
-          <div class="space-y-1">
-            <label for="server-sudo-autofill" class="field-label">{{ t('sudo 自动填写密码') }}</label>
-            <p class="text-[12px] text-mist">{{ t('每次执行 sudo -i / sudo -s 并出现密码提示时都会弹框；提示用户与 SSH 登录用户一致时，自动尝试一次已保存密码，其他用户需手动输入。保存后重新连接生效。') }}</p>
-          </div>
-          <Switch id="server-sudo-autofill" v-model="form.sudoAutoFill" :label="t('sudo 自动填写密码')" :disabled="form.jumpServerMode" />
-        </div>
-        <Field v-if="form.sudoAutoFill" :label="t('自动提交等待时间（秒）')" html-for="server-sudo-delay">
-          <Input id="server-sudo-delay" v-model.number="form.sudoAutoSubmitDelaySeconds" type="number" :min="MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :max="MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :step="1" :disabled="form.jumpServerMode" :aria-label="t('自动提交等待时间（秒）')" aria-describedby="server-sudo-delay-hint" class="max-w-28" />
-          <p id="server-sudo-delay-hint" class="mt-1 text-[12px] text-mist">{{ t('可设置 {0}–{1} 秒，默认 {2} 秒；倒计时期间可立即提交或手动输入。', [MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS, DEFAULT_SUDO_AUTO_SUBMIT_DELAY_SECONDS]) }}</p>
-        </Field>
       </div>
 
       <p v-if="errorMsg" class="text-xs text-rose-400 break-all" role="alert">{{ errorMsg }}</p>
@@ -648,6 +644,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.section-heading { font-size: var(--text-sm); font-weight: 600; color: var(--foreground); }
+.login-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.sudo-setting { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.sudo-suggestion { border-color: var(--accent-border); background: var(--primary-weak); }
+.sudo-suggestion p { margin-top: 3px; color: var(--foreground-secondary); }
 .server-advanced { border-top: 1px solid var(--line); }
 .server-advanced-toggle {
   display: flex;

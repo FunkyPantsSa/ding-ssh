@@ -17,6 +17,7 @@ import ServerContextMenu from './servers/ServerContextMenu.vue'
 import ServerRow from './servers/ServerRow.vue'
 import {Button, Dialog, EmptyState, ErrorState} from './ui'
 
+import {useUIStore} from '../stores/ui'
 import {useServerManagement} from '../composables/useServerManagement'
 import {collectGroupPaths} from '../utils/groupTree'
 import type {ServerNode} from '../types'
@@ -33,6 +34,7 @@ const {
   closeGroupDelete, allCount, ungroupedCount, sidebarExpanded, toggleExpanded, collapseAll, selectGroup,
 } = useServerManagement()
 
+const ui = useUIStore()
 const groupDeleting = ref(false)
 const groupPaths = computed(() => collectGroupPaths(groupTree.value))
 
@@ -91,7 +93,7 @@ async function confirmDeleteGroup() {
         <!-- 右：列表区域 -->
         <div class="flex-1 min-w-0 flex flex-col gap-3">
           <!-- 工具栏 -->
-          <ServerToolbar @import-config="showSSHImport = true" v-model="keyword" :total="servers.servers.length" :online="onlineServers" :testing="servers.testingAll" @test-all="servers.testAll()" @refresh="servers.load()" @create="openNew" />
+          <ServerToolbar @credentials="ui.showSettings('credentials')" @import-config="showSSHImport = true" v-model="keyword" :total="servers.servers.length" :online="onlineServers" :testing="servers.testingAll" @test-all="servers.testAll()" @refresh="servers.load()" @create="openNew" />
 
           <!-- 列表 -->
           <div class="flex-1 min-h-0 overflow-y-auto server-list-panel" data-keyboard-nav="vertical">

@@ -325,6 +325,12 @@ func (m *Manager) Reconnect(sessionID string, cols, rows int) error {
 		logx.Errorf("[sshx] 会话重连失败: session=%s server=%s elapsed=%s err=%v", sessionID, s.server.Name, time.Since(start), err)
 		return err
 	}
+	// One-shot collectors also need a new snapshot after the transport changes.
+	m.mu.RLock()
+	if c := m.sysinfo[sessionID]; c != nil && c.session == s {
+		c.requestRefresh()
+	}
+	m.mu.RUnlock()
 	logx.Infof("[sshx] 会话重连成功: session=%s server=%s elapsed=%s", sessionID, s.server.Name, time.Since(start))
 	return nil
 }
@@ -1686,17 +1692,20 @@ func (m *Manager) StartSysInfoCollector(sessionID string) error {
 		}
 		return nil
 	}
-	s, err := m.get(sessionID)
-	if err != nil {
-		return err
-	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.sessions[sessionID]
+	if s == nil {
+		return ErrSessionNotFound
+	}
+	if s.metricsClient() == nil {
+		return fmt.Errorf("%s", i18n.T("会话已关闭"))
+	}
 	if existing, ok := m.sysinfo[sessionID]; ok {
-		m.mu.Unlock()
 		logx.Debugf("[sshx] 系统指标采集器已存在，复用: session=%s", sessionID)
 		return existing.Start()
 	}
-	c := newSysInfoCollector(sessionID, s.client,
+	c := newSysInfoCollector(sessionID, s,
 		func(snap models.SysInfoSnapshot) {
 			m.notify("sysinfo:snapshot:"+sessionID, snap)
 		},
@@ -1710,7 +1719,6 @@ func (m *Manager) StartSysInfoCollector(sessionID string) error {
 	)
 	c.realtime = func() bool { return m.sysInfoRealtimeFor(sessionID) }
 	m.sysinfo[sessionID] = c
-	m.mu.Unlock()
 	return c.Start()
 }
 

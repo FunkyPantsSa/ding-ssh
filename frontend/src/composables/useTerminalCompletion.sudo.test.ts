@@ -7,8 +7,8 @@ import {useTerminalCompletion, type TerminalCompletionOptions} from './useTermin
 vi.mock('../services/history', () => ({historyService: {add: vi.fn(), query: vi.fn()}}))
 
 describe('sudo command tracking before remote echo catches up', () => {
-  it('returns the full submitted command even when the screen is several characters behind', () => {
-    const text = 'operator@test:~$ su'
+  it.each(['su', 'sudo ', 'sudo -'])('returns the full typed command when the remote echo is %j', (echo) => {
+    const text = 'operator@test:~$ ' + echo
     const line = {length: text.length, getCell: (i: number) => ({getChars: () => text[i], getWidth: () => 1})}
     const term = {buffer: {active: {baseY: 0, cursorY: 0, getLine: () => line}}} as unknown as Terminal
     const completion = useTerminalCompletion({

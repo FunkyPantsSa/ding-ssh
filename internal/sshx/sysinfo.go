@@ -65,12 +65,13 @@ type cpuSample struct {
 
 // SysInfoCollector 在独立无 PTY Session 上周期性采集系统指标。
 type SysInfoCollector struct {
-	refresh   chan struct{}
-	realtime  func() bool
-	sessionID string
-	client    *ssh.Client
-	onSnap    func(models.SysInfoSnapshot)
-	onError   func(string)
+	refresh       chan struct{}
+	realtime      func() bool
+	sessionID     string
+	session       *Session
+	sampledClient *ssh.Client // last transport sampled by the collector loop
+	onSnap        func(models.SysInfoSnapshot)
+	onError       func(string)
 
 	mu       sync.Mutex
 	running  bool
@@ -84,12 +85,12 @@ type SysInfoCollector struct {
 	collectFn func(context.Context) // 测试钩子：替换远端采集，验证轮询节奏
 }
 
-func newSysInfoCollector(sessionID string, client *ssh.Client, onSnap func(models.SysInfoSnapshot), onError func(string)) *SysInfoCollector {
+func newSysInfoCollector(sessionID string, session *Session, onSnap func(models.SysInfoSnapshot), onError func(string)) *SysInfoCollector {
 	logx.Debugf("[sshx] 创建系统指标采集器: session=%s activeInterval=%s idleInterval=%s",
 		sessionID, sysInfoIntervalActive, sysInfoIntervalIdle)
 	return &SysInfoCollector{
 		sessionID: sessionID,
-		client:    client,
+		session:   session,
 		onSnap:    onSnap,
 		onError:   onError,
 		prevNet:   make(map[string]netSample),
@@ -102,10 +103,7 @@ func (c *SysInfoCollector) Start() error {
 	defer c.mu.Unlock()
 	if c.running {
 		// A newly opened subscriber needs a fresh snapshot even in one-shot mode.
-		select {
-		case c.refresh <- struct{}{}:
-		default:
-		}
+		c.requestRefresh()
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -116,6 +114,13 @@ func (c *SysInfoCollector) Start() error {
 	logx.Infof("[sshx] 系统指标采集已启动: session=%s activeInterval=%s idleInterval=%s",
 		c.sessionID, sysInfoIntervalActive, sysInfoIntervalIdle)
 	return nil
+}
+
+func (c *SysInfoCollector) requestRefresh() {
+	select {
+	case c.refresh <- struct{}{}:
+	default:
+	}
 }
 
 func (c *SysInfoCollector) Stop() {
@@ -172,7 +177,26 @@ func (c *SysInfoCollector) loop(ctx context.Context) {
 	}
 }
 
+func (s *Session) metricsClient() *ssh.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.closing || s.discarded {
+		return nil
+	}
+	return s.client
+}
+
 func (c *SysInfoCollector) collectOnce(ctx context.Context) {
+	client := c.session.metricsClient()
+	if client == nil {
+		return
+	}
+	if c.sampledClient != client {
+		c.sampledClient = client
+		c.prevNet = make(map[string]netSample)
+		c.prevCPU = nil
+		c.lastGood = nil
+	}
 	var raw string
 	var lastErr error
 	start := time.Now()
@@ -188,7 +212,13 @@ func (c *SysInfoCollector) collectOnce(ctx context.Context) {
 			case <-time.After(250 * time.Millisecond):
 			}
 		}
-		out, err := c.runRemoteScript(ctx)
+		if c.session.metricsClient() != client {
+			return
+		}
+		out, err := c.runRemoteScript(ctx, client)
+		if ctx.Err() != nil || c.session.metricsClient() != client {
+			return
+		}
 		if strings.TrimSpace(out) != "" {
 			raw = out
 			lastErr = err // 非零退出但有 stdout 时仍解析
@@ -250,9 +280,9 @@ func (c *SysInfoCollector) collectOnce(ctx context.Context) {
 }
 
 // runRemoteScript 在独立 exec 通道上用 sh -c 跑采集脚本（不占用主 PTY）。
-func (c *SysInfoCollector) runRemoteScript(ctx context.Context) (string, error) {
+func (c *SysInfoCollector) runRemoteScript(ctx context.Context, client *ssh.Client) (string, error) {
 	start := time.Now()
-	sess, err := c.client.NewSession()
+	sess, err := client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf(i18n.T("创建采集会话失败: %w"), err)
 	}

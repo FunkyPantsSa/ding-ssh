@@ -127,6 +127,11 @@ func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
 		defer ch.Close()
 		for req := range reqs {
 			_ = req.Reply(true, nil)
+			if req.Type == "exec" {
+				_, _ = io.WriteString(ch, "---MEM---\nMemTotal: 2048 kB\n")
+				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+				return
+			}
 			if req.Type == "shell" {
 				_, _ = io.WriteString(ch, "login-shell> ")
 			}
@@ -140,12 +145,15 @@ func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
 	node.JumpServerMode = true
 
 	output := make(chan string, 4)
+	snapshots := make(chan models.SysInfoSnapshot, 4)
 	status := make(chan models.SessionStatus, 4)
 	m := NewManager(func(_ string, payload interface{}) {
 		switch event := payload.(type) {
 		case models.OutputEvent:
 			data, _ := base64.StdEncoding.DecodeString(event.Data)
 			output <- string(data)
+		case models.SysInfoSnapshot:
+			snapshots <- event
 		case models.StatusEvent:
 			status <- event.Status
 		}
@@ -160,6 +168,17 @@ func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("shell did not print a prompt without input")
+		}
+	}
+	wantMetrics := func() {
+		t.Helper()
+		select {
+		case snap := <-snapshots:
+			if snap.MemTotalMB != 2 {
+				t.Fatalf("missing metrics over the active transport: %+v", snap)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("active transport did not produce a metrics snapshot")
 		}
 	}
 	dropTransport := func() {
@@ -179,7 +198,14 @@ func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPrompt()
+	if err := m.StartSysInfoCollector("terminal"); err != nil {
+		t.Fatal(err)
+	}
+	wantMetrics()
 	dropTransport()
+	if err := m.StartSysInfoCollector("terminal"); err == nil {
+		t.Fatal("collector accepted a request on the closed transport")
+	}
 	if err := m.Reconnect("terminal", 92, 28); err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +213,91 @@ func TestSSHReconnectAfterTransportLossStartsShellWithoutInput(t *testing.T) {
 		t.Fatalf("reconnect status = %s, want connected", got)
 	}
 	wantPrompt()
+	wantMetrics() // one-shot collector resumes without reopening the dashboard
 	if got := server.auth.Load(); got != 2 {
 		t.Fatalf("SSH authenticated %d times, want 2", got)
 	}
 	dropTransport()
 	if err := m.Disconnect("terminal"); err != nil || len(m.List()) != 0 {
 		t.Fatalf("could not remove disconnected session: %v", err)
+	}
+}
+
+func TestSudoPromptAfterSSHReconnect(t *testing.T) {
+	t.Setenv(appdir.EnvDevConfigDir, t.TempDir())
+	conns := make(chan *ssh.ServerConn, 2)
+	server := startLocalSSHChannels(t, "test-password", false, func(in ssh.NewChannel) {
+		ch, requests, err := in.Accept()
+		if err != nil {
+			return
+		}
+		defer ch.Close()
+		for req := range requests {
+			shell := req.Type == "shell"
+			_ = req.Reply(shell || req.Type == "pty-req", nil)
+			if shell {
+				var enter [1]byte
+				if _, err := io.ReadFull(ch, enter[:]); err == nil && enter[0] == '\r' {
+					_, _ = io.WriteString(ch, "\r\n[sudo: authenticate] Password: ")
+				}
+			}
+		}
+	}, func(conn *ssh.ServerConn, requests <-chan *ssh.Request) {
+		conns <- conn
+		ssh.DiscardRequests(requests)
+	})
+	trustLocal(t, server)
+	node := localNode(t, server, "test-password")
+	node.SudoAutoFill = true
+	prompts := make(chan models.SudoPromptEvent, 2)
+	disconnected := make(chan struct{}, 2)
+	m := NewManager(func(_ string, payload interface{}) {
+		switch event := payload.(type) {
+		case models.SudoPromptEvent:
+			if event.State == "prompt" {
+				prompts <- event
+			}
+		case models.StatusEvent:
+			if event.Status == models.StatusDisconnected {
+				disconnected <- struct{}{}
+			}
+		}
+	})
+	t.Cleanup(m.CloseAll)
+	if err := m.Connect("sudo", node, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	prompt := func() string {
+		t.Helper()
+		if err := m.WriteRawInteractive("sudo", []byte("\r"), "sudo -i"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case e := <-prompts:
+			if !e.HasSavedPassword || e.User != node.User || e.RequestID == "" {
+				t.Fatalf("unexpected password prompt: %+v", e)
+			}
+			return e.RequestID
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing sudo prompt")
+			return ""
+		}
+	}
+	oldID := prompt()
+	_ = (<-conns).Close()
+	select {
+	case <-disconnected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing disconnect")
+	}
+	if err := m.Reconnect("sudo", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	newID := prompt()
+	if newID == oldID || m.SubmitSudoPassword("sudo", oldID, "test-password", true) == nil {
+		t.Fatal("previous connection's password challenge remained valid")
+	}
+	if err := m.SubmitSudoPassword("sudo", newID, "test-password", true); err != nil {
+		t.Fatal(err)
 	}
 }

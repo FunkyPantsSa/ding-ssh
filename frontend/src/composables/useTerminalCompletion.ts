@@ -46,6 +46,7 @@ export function useTerminalCompletion(opts: TerminalCompletionOptions) {
   const panelEl = ref<HTMLElement | null>(null)
 
   let lineBuf = ''
+  let plainTyping = true
   let suggestTimer: ReturnType<typeof setTimeout> | null = null
   let lineBufSyncTimer: ReturnType<typeof setTimeout> | null = null
   type EscState = 'none' | 'esc' | 'csi' | 'osc'
@@ -159,6 +160,8 @@ export function useTerminalCompletion(opts: TerminalCompletionOptions) {
   function trackLineInput(data: string) {
     let executedCommand: string | undefined
     for (const ch of data) {
+      // Cursor movement, completion and editing can make the locally tracked line diverge.
+      if (ch !== '\r' && ch !== '\n' && (ch < ' ' || ch === '\x7f')) plainTyping = false
       // 过滤 CSI / OSC / 短 ESC 序列（↑↓ 等方向键）
       if (escState === 'none' && ch === '\x1b') {
         escState = 'esc'
@@ -208,7 +211,8 @@ export function useTerminalCompletion(opts: TerminalCompletionOptions) {
           lineBufSyncTimer = null
         }
         const term = opts.term()
-        const cmd = term ? sanitizeHistoryCommand(resolveExecutedCommand(term, lineBuf)) : ''
+        const cmd = term ? sanitizeHistoryCommand(resolveExecutedCommand(term, lineBuf, plainTyping)) : ''
+        plainTyping = true
         executedCommand = cmd
         if (cmd) historyService.add(opts.tab.node.id, cmd)
         // 回显行（prompt + 命令）不着色：`cat error.log` 这类命令本身含关键字，整行红会误导
@@ -248,6 +252,7 @@ export function useTerminalCompletion(opts: TerminalCompletionOptions) {
     const item = suggestions.value[idx]
     const term = opts.term()
     if (!item || !opts.tab.sessionId || !term) return
+    plainTyping = false
     let suffix: string
     if (item.source === 'history') {
       // 历史为整行：Ctrl+U 清行再写入（比按 lineBuf 长度退格更稳，避免 Tab 后屏上更长）
@@ -321,6 +326,7 @@ export function useTerminalCompletion(opts: TerminalCompletionOptions) {
 
   /** 新连接 / 重连开始时清空输入跟踪与候选。 */
   function resetInput() {
+    plainTyping = true
     lineBuf = ''
     escState = 'none'
     if (lineBufSyncTimer) {

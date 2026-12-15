@@ -117,7 +117,7 @@ export function isLooseSubsequence(tracked: string, screen: string): boolean {
  * 解析即将执行的命令。
  * 屏上（去 prompt / 软折行）优先；污染则截断或回退 lineBuf。
  */
-export function resolveExecutedCommand(term: Terminal, lineBuf: string): string {
+export function resolveExecutedCommand(term: Terminal, lineBuf: string, plainTyping: boolean): string {
   const tracked = looksLikeCommandPollution(lineBuf) ? trimPollutedCommand(lineBuf) : lineBuf
   let {cmd: fromScreen, viaPrompt} = readScreenCommand(term)
   if (looksLikeCommandPollution(fromScreen)) {
@@ -127,6 +127,8 @@ export function resolveExecutedCommand(term: Terminal, lineBuf: string): string 
   if (!fromScreen) return tracked
   if (!tracked) return fromScreen
   if (fromScreen === tracked) return fromScreen
+  // A prompt may still be echoing the last one or two typed characters at Enter.
+  if (plainTyping && viaPrompt && tracked.startsWith(fromScreen)) return tracked
 
   if (fromScreen.includes(tracked) && !looksLikeCommandPollution(fromScreen)) return fromScreen
   if (tracked.includes(fromScreen) && tracked.length > fromScreen.length + 2) return tracked
