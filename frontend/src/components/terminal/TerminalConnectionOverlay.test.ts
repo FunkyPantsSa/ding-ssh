@@ -47,6 +47,8 @@ describe('terminal connection overlay', () => {
         anyStepError: true,
         autoReconnectCountdown: 0,
         autoReconnectAttempt: 0,
+        reconnectMode: null,
+        recentlyReconnected: false,
       },
     })
 
@@ -56,7 +58,7 @@ describe('terminal connection overlay', () => {
 })
 
 function overlay(session: Partial<SessionTab> = {}) {
- return mount(TerminalConnectionOverlay,{attachTo:document.body,props:{tab:{...tab,...session},settings:{autoReconnect:true},steps,connectSteps:[{key:'dns',label:'DNS'}],activeStepLabel:'',anyStepError:false,autoReconnectCountdown:5,autoReconnectAttempt:2}})
+ return mount(TerminalConnectionOverlay,{attachTo:document.body,props:{tab:{...tab,...session},settings:{autoReconnect:true},steps,connectSteps:[{key:'dns',label:'DNS'}],activeStepLabel:'',anyStepError:false,autoReconnectCountdown:5,autoReconnectAttempt:2,reconnectMode:null,recentlyReconnected:false}})
 }
 it('focuses retry and moves between all recovery actions with arrow keys', async () => {
  const wrapper=overlay()
@@ -107,7 +109,7 @@ it('routes SSH retry to reconnect and local shell retry to connect', async () =>
 })
 it('supports keyboard reconnect and cancellation of the automatic retry countdown', async () => {
  const wrapper=overlay({status:'disconnected'})
- expect(wrapper.text()).toContain('5s 后自动重连')
+ expect(wrapper.text()).toContain('5 秒后开始第 3 次自动重连')
  await wrapper.get('[tabindex="0"]').trigger('keydown',{key:'Enter'})
  expect(wrapper.emitted('reconnect')).toHaveLength(1)
  await wrapper.findAll('button').find(button => button.text()==='取消自动重连')!.trigger('click')

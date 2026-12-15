@@ -13,13 +13,18 @@ import type {ServerNode, SessionStatus} from '../types'
 const mocks = vi.hoisted(() => ({
   webMode: true, takenOver: false, write: vi.fn(),
   status: undefined as undefined | ((event: {status: SessionStatus; message?: string}) => void),
+  progress: undefined as undefined | ((event: {step: string; status: string}) => void),
   output: undefined as undefined | ((bytes: Uint8Array) => void),
   stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver},
 }))
 vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
 vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
-  onSessionOutput: () => () => {}, onSessionProgress: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
+  onSessionOutput: () => () => {}, onSudoPrompt: () => () => {}, onSftpSyncPath: () => () => {},
+  onSessionProgress: (_: string, handler: typeof mocks.progress) => {
+    mocks.progress = handler
+    return () => { mocks.progress = undefined }
+  },
   onSessionStatus: (_: string, handler: typeof mocks.status) => {
     mocks.status = handler
     return () => { mocks.status = undefined }
@@ -47,6 +52,7 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   reset() {}
   write(data: string | Uint8Array, parsed?: () => void) { mocks.write(data); parsed?.() }
   focus() {}
+  blur() {}
   scrollToBottom() {this.buffer.active.viewportY = this.buffer.active.baseY}
   dispose() {}
   clearTextureAtlas() {}
@@ -66,6 +72,7 @@ let wrapper: ReturnType<typeof mount> | undefined
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.status = undefined
+  mocks.progress = undefined
   mocks.output = undefined
   mocks.takenOver = false
   mocks.webMode = true
@@ -88,7 +95,7 @@ async function setup(local = false) {
   opened.sessionId = 'saved'
   opened.status = 'connected'
   const tab = sessions.tabs[0]!
-  wrapper = mount(TerminalView, {attachTo: document.body, props: {tab}, global: {stubs: {TerminalConnectionOverlay: true, TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
+  wrapper = mount(TerminalView, {attachTo: document.body, props: {tab}, global: {stubs: {TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
   await flushPromises()
   expect(AttachWebSession).toHaveBeenCalledOnce()
   vi.mocked(AttachWebSession).mockClear()
@@ -157,10 +164,12 @@ it('keeps failed SSH reconnects disconnected so automatic retry remains availabl
   expect(tab.message).toContain('connection refused')
 })
 
-it('automatically retries with increasing delays and shows a prompt without a keystroke', async () => {
+it('shows automatic retry progress, errors and recovery in the same banner without writing retry lines', async () => {
   const {tab} = await setup()
   vi.useFakeTimers()
-  vi.mocked(reconnect).mockRejectedValueOnce(new Error('connection refused')).mockRejectedValueOnce(new Error('still offline'))
+  let failFirstAttempt!: (error: Error) => void
+  vi.mocked(reconnect).mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirstAttempt = reject }))
+  vi.mocked(reconnect).mockRejectedValueOnce(new Error('still offline'))
   vi.mocked(reconnect).mockImplementationOnce(async () => {
     mocks.output!(new TextEncoder().encode('logged-in> '))
     return {sessionId: 'saved', server: 'remote'}
@@ -170,21 +179,77 @@ it('automatically retries with increasing delays and shows a prompt without a ke
 
   await vi.advanceTimersByTimeAsync(1999)
   expect(reconnect).not.toHaveBeenCalled()
+  const banner = wrapper!.get<HTMLElement>('.disconnect-banner')
+  expect(banner.text()).toContain('1 秒后开始第 1 次自动重连')
   await vi.advanceTimersByTimeAsync(1)
   expect(reconnect).toHaveBeenCalledTimes(1)
+  mocks.progress!({step: 'tcp', status: 'running'})
+  await flushPromises()
+  expect(banner.text()).toContain('正在自动重连（第 1 次）')
+  expect(banner.text()).toContain('TCP 握手')
+  failFirstAttempt(new Error('connection refused'))
+  await flushPromises()
+  expect(banner.text()).toContain('connection refused')
+  expect(banner.text()).toContain('5 秒后开始第 2 次自动重连')
   await vi.advanceTimersByTimeAsync(4999)
   expect(reconnect).toHaveBeenCalledTimes(1)
   await vi.advanceTimersByTimeAsync(1)
   expect(reconnect).toHaveBeenCalledTimes(2)
+  expect(banner.text()).toContain('still offline')
   await vi.advanceTimersByTimeAsync(9999)
   expect(reconnect).toHaveBeenCalledTimes(2)
   await vi.advanceTimersByTimeAsync(61)
   expect(reconnect).toHaveBeenCalledTimes(3)
   expect(tab.status).toBe('connected')
-  expect(mocks.write.mock.calls.filter(([data]) => typeof data === 'string').flat().join('')).toContain('第 3 次尝试')
+  expect(banner.text()).toContain('已恢复连接')
+  expect(wrapper!.get('.disconnect-banner').element).toBe(banner.element)
+  expect(mocks.write.mock.calls.filter(([data]) => typeof data === 'string').flat().join('')).not.toContain('自动重连')
   expect(mocks.write.mock.calls.some(([data]) => data instanceof Uint8Array && new TextDecoder().decode(data) === 'logged-in> ')).toBe(true)
   expect(mocks.stream.send).not.toHaveBeenCalled()
   expect(mocks.stream.sendInteractive).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(wrapper!.find('.disconnect-banner').exists()).toBe(false)
+})
+
+it('continues automatic backoff after a brief recovery and resets after a stable connection', async () => {
+  await setup()
+  vi.useFakeTimers()
+  mocks.status!({status: 'disconnected'})
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(reconnect).toHaveBeenCalledTimes(1)
+
+  mocks.status!({status: 'disconnected'})
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(reconnect).toHaveBeenCalledTimes(1)
+  expect(wrapper!.get('.disconnect-banner').text()).toContain('3 秒后开始第 2 次自动重连')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(reconnect).toHaveBeenCalledTimes(2)
+
+  await vi.advanceTimersByTimeAsync(30_000)
+  mocks.status!({status: 'disconnected'})
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(reconnect).toHaveBeenCalledTimes(3)
+})
+
+it('shows the Enter shortcut and reconnects immediately during the countdown', async () => {
+  useUIStore().showWorkspace()
+  await setup()
+  vi.useFakeTimers()
+  mocks.status!({status: 'disconnected'})
+  await flushPromises()
+  const banner = wrapper!.get<HTMLElement>('.disconnect-banner')
+  expect(banner.text()).toContain('按 Enter 立即重连')
+  expect(banner.text()).toContain('2 秒后开始第 1 次自动重连')
+
+  banner.element.focus()
+  await banner.trigger('keydown', {key: 'Enter'})
+  await flushPromises()
+  expect(reconnect).toHaveBeenCalledOnce()
+  expect(banner.text()).toContain('已恢复连接')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(reconnect).toHaveBeenCalledOnce()
+  expect(document.activeElement).toBe(wrapper!.get('[data-keyboard-native]').element)
+  expect(mocks.stream.send).not.toHaveBeenCalled()
 })
 
 it('restarts a connected tab with updated settings and keeps its tab identity', async () => {

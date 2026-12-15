@@ -154,9 +154,13 @@ let outputFlushTimer: ReturnType<typeof setTimeout> | undefined
 let composing = false
 let inputLocked = false // Zmodem 进行中挂起键盘
 let autoReconnectTimer: ReturnType<typeof setTimeout> | null = null
-let autoReconnectAttempt = 0
+const autoReconnectAttempt = ref(0)
 const autoReconnectCountdown = ref(0)
 let countdownTimer: ReturnType<typeof setInterval> | null = null
+const reconnectMode = ref<'retry' | 'auto' | 'restart' | null>(null)
+const recentlyReconnected = ref(false)
+let reconnectNoticeTimer: ReturnType<typeof setTimeout> | undefined
+let lastReconnectedAt: number | undefined
 let focusTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
@@ -870,7 +874,6 @@ async function setupZmodem(sessionId: string) {
 // 连接重入保护：并发的第二次 connect() 会在横幅已开始输出后执行 term.reset()，
 // 把已经写入终端的那几行擦掉（现象：横幅顶部缺行、且缓冲区里没有回滚内容可查）。
 let connectInFlight = false
-let reconnectInFlight = false
 
 /** 建立连接（带重入保护，见下）。 */
 async function connect(keepBuffer = false): Promise<boolean> {
@@ -880,6 +883,7 @@ async function connect(keepBuffer = false): Promise<boolean> {
     return await doConnect(keepBuffer)
   } finally {
     connectInFlight = false
+    scheduleAutoReconnect()
   }
 }
 
@@ -889,7 +893,7 @@ async function connect(keepBuffer = false): Promise<boolean> {
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
   const attaching = !!props.tab.attached || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
-  cancelAutoReconnect()
+  if (!reconnectMode.value) cancelAutoReconnect()
   sudo.reset()
   resetTransfer()
   disposers.forEach((d) => d())
@@ -903,10 +907,10 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
 
   const sid = attaching ? props.tab.sessionId : props.tab.clientId
   props.tab.sessionId = sid
-  if (keepBuffer) {
-    term?.write(t("\r\n\u001b[33m── 重新连接 ──\u001b[0m\r\n"))
-  } else {
+  if (!keepBuffer) {
     term?.reset()
+  } else if (reconnectMode.value !== 'auto') {
+    term?.write(t("\r\n\u001b[33m── 重新连接 ──\u001b[0m\r\n"))
   }
 
   disposers.push(
@@ -930,9 +934,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       sessions.setStatus(props.tab.clientId, evt.status, evt.message)
       if (evt.status !== 'connected') sudo.reset()
       if (evt.status !== 'connected') hideSuggestions()
-      if (evt.status === 'disconnected' && settings.autoReconnect && !reconnectInFlight && !props.tab.attached) {
-        scheduleAutoReconnect()
-      }
+      if (evt.status === 'disconnected') scheduleAutoReconnect()
     }),
   )
   // 终端→SFTP 目录同步：监听挂在终端上（会话存活期间始终在），避免 SFTP 面板 v-if 拆装漏事件
@@ -1035,13 +1037,13 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     }
     fit()
   } catch (e) {
-    sessions.setStatus(props.tab.clientId, 'error', errorText(e))
+    sessions.setStatus(props.tab.clientId, reconnectMode.value === 'auto' ? 'disconnected' : 'error', errorText(e))
     return false
   }
   return true
 }
 
-function cancelAutoReconnect() {
+function clearAutoReconnectCountdown() {
   if (autoReconnectTimer !== null) {
     clearTimeout(autoReconnectTimer)
     autoReconnectTimer = null
@@ -1051,52 +1053,62 @@ function cancelAutoReconnect() {
     countdownTimer = null
   }
   autoReconnectCountdown.value = 0
-  autoReconnectAttempt = 0
+}
+
+function cancelAutoReconnect() {
+  clearAutoReconnectCountdown()
+  autoReconnectAttempt.value = 0
 }
 
 const AUTO_RECONNECT_DELAYS = [2000, 5000, 10000, 20000, 30000]
+const RECONNECT_STABLE_MS = 30_000
+const RECONNECT_NOTICE_MS = 4_000
+
+function canAutoReconnect() {
+  return !disposed && settings.autoReconnect && props.tab.status === 'disconnected' &&
+    !props.tab.attached && !terminalStream?.wasTakenOver?.()
+}
 
 function scheduleAutoReconnect() {
-  if (disposed || autoReconnectTimer !== null) return
-  const delay = AUTO_RECONNECT_DELAYS[Math.min(autoReconnectAttempt, AUTO_RECONNECT_DELAYS.length - 1)]
-  autoReconnectAttempt++
+  if (!canAutoReconnect() || connectInFlight || reconnectMode.value || autoReconnectTimer !== null) return
+  // 短暂恢复后再次掉线时延续退避，稳定后才开始新一轮重连。
+  if (lastReconnectedAt !== undefined && Date.now() - lastReconnectedAt >= RECONNECT_STABLE_MS) {
+    autoReconnectAttempt.value = 0
+  }
+  lastReconnectedAt = undefined
+  const delay = AUTO_RECONNECT_DELAYS[Math.min(autoReconnectAttempt.value, AUTO_RECONNECT_DELAYS.length - 1)]
 
   // 启动倒计时显示
   autoReconnectCountdown.value = Math.round(delay / 1000)
   if (countdownTimer !== null) clearInterval(countdownTimer)
   countdownTimer = setInterval(() => {
-    if (autoReconnectCountdown.value > 0) autoReconnectCountdown.value--
-    else {
-      clearInterval(countdownTimer!)
-      countdownTimer = null
-    }
+    autoReconnectCountdown.value--
   }, 1000)
 
-  autoReconnectTimer = setTimeout(async () => {
-    autoReconnectTimer = null
-    if (countdownTimer !== null) {
-      clearInterval(countdownTimer)
-      countdownTimer = null
-    }
-    autoReconnectCountdown.value = 0
-    if (disposed || !settings.autoReconnect) return
-    if (props.tab.status !== 'disconnected') return
-    term?.write(t("\r\n\u001b[33m[自动重连] 第 {0} 次尝试…\u001b[0m\r\n", [autoReconnectAttempt]))
-    await reconnectSession('auto')
-    if (props.tab.status === 'disconnected' && settings.autoReconnect && !disposed) {
-      scheduleAutoReconnect()
-    }
+  autoReconnectTimer = setTimeout(() => {
+    clearAutoReconnectCountdown()
+    if (canAutoReconnect()) void reconnectSession('auto')
   }, delay)
 }
 
 async function reconnectSession(mode: 'retry' | 'auto' | 'restart' = 'retry'): Promise<boolean> {
-  if (!term || disposed || connectInFlight || reconnectInFlight) return false
-  if (mode !== 'auto') cancelAutoReconnect()
-  reconnectInFlight = true
+  if (!term || disposed || connectInFlight || reconnectMode.value) return false
+  const resumeAuto = mode === 'auto' || (mode === 'retry' && autoReconnectTimer !== null)
+  clearAutoReconnectCountdown()
+  if (mode === 'auto') autoReconnectAttempt.value++
+  clearTimeout(reconnectNoticeTimer)
+  recentlyReconnected.value = false
+  reconnectMode.value = mode
   try {
-    return await doReconnect(mode)
+    const restored = await doReconnect(mode)
+    if (!restored || disposed || props.tab.status !== 'connected') return false
+    lastReconnectedAt = Date.now()
+    recentlyReconnected.value = true
+    reconnectNoticeTimer = setTimeout(() => { recentlyReconnected.value = false }, RECONNECT_NOTICE_MS)
+    return true
   } finally {
-    reconnectInFlight = false
+    reconnectMode.value = null
+    if (resumeAuto) scheduleAutoReconnect()
   }
 }
 
@@ -1120,7 +1132,6 @@ async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean>
       if (disposed || props.tab.status === 'disconnected' || props.tab.status === 'closed') return false
       sessions.setStatus(props.tab.clientId, 'connected', '')
       recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()}, mode !== 'auto')
-      autoReconnectAttempt = 0
       await setupZmodem(sessionId)
       fit()
       return true
@@ -1134,11 +1145,11 @@ async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean>
     try {
       await sshService.disconnect(sessionId)
     } catch (e) {
-      sessions.setStatus(props.tab.clientId, 'error', errorText(e))
+      sessions.setStatus(props.tab.clientId, mode === 'auto' ? 'disconnected' : 'error', errorText(e))
       return false
     }
   }
-  // 完整重连：保留已有缓冲区（只追加分隔行），避免清屏擦掉刚输出的横幅开头
+  // 完整重连时保留已有终端输出。
   return disposed ? false : connect(true)
 }
 
@@ -1470,6 +1481,7 @@ onBeforeUnmount(() => {
   debugEntry = null
   if (focusTimer) clearTimeout(focusTimer)
   cancelAutoReconnect()
+  clearTimeout(reconnectNoticeTimer)
   clearTimeout(outputFlushTimer)
   disposeCompletion()
   terminalDisposers.forEach(dispose => dispose())
@@ -1530,6 +1542,8 @@ onBeforeUnmount(() => {
         :any-step-error="anyStepError"
         :auto-reconnect-countdown="autoReconnectCountdown"
         :auto-reconnect-attempt="autoReconnectAttempt"
+        :reconnect-mode="reconnectMode"
+        :recently-reconnected="recentlyReconnected"
         @close="closeTab"
         @connect="connect"
         @reconnect="reconnectSession"
@@ -1566,11 +1580,15 @@ onBeforeUnmount(() => {
 
 /* 断开横幅：平面警示风 —— 实底表面 + 琥珀描边 + 左侧警示条，突出"已断开"重点 */
 .disconnect-banner {
+  --connection-banner-accent: var(--warning);
   background: var(--surface-2);
-  border: 1px solid var(--warning);
+  border: 1px solid var(--connection-banner-accent);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   animation: fadeRise 200ms var(--ease);
+}
+.disconnect-banner.is-reconnected {
+  --connection-banner-accent: var(--success);
 }
 .disconnect-banner:focus-visible {
   outline: 2px solid var(--warning);
@@ -1581,7 +1599,7 @@ onBeforeUnmount(() => {
   width: 3px;
   align-self: stretch;
   border-radius:var(--radius-small);
-  background: var(--warning);
+  background: var(--connection-banner-accent);
 }
 
 .completion-panel {

@@ -3,7 +3,7 @@ import {t as $t} from '../../i18n'
 
 import {t} from '../../i18n'
 
-import {ref, useId, watchPostEffect} from 'vue'
+import {computed, ref, useId, watchPostEffect} from 'vue'
 import {focusControl, focusableControls, navigateKeyboardFocus} from '../../utils/keyboard-navigation'
 import Icon from '../Icon.vue'
 import {Button} from '../ui'
@@ -19,6 +19,8 @@ const props = defineProps<{
   anyStepError: boolean
   autoReconnectCountdown: number
   autoReconnectAttempt: number
+  reconnectMode: 'retry' | 'auto' | 'restart' | null
+  recentlyReconnected: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -31,22 +33,25 @@ const emit = defineEmits<{
 const statusPanel = ref<HTMLElement | null>(null)
 const disconnectedPanel = ref<HTMLElement | null>(null)
 const titleId = `connection-status-${useId()}`
+const disconnected = computed(() => props.tab.status === 'disconnected' || props.tab.status === 'closed')
+const waitingForRetry = computed(() => props.tab.status === 'disconnected' && props.settings.autoReconnect && props.autoReconnectCountdown > 0)
+const showReconnectSuccess = computed(() => props.tab.status === 'connected' && props.recentlyReconnected && !props.reconnectMode)
 
 function focus() {
   const panel = statusPanel.value ?? disconnectedPanel.value
   // Retain the user's selection when another connection-progress update arrives.
-  if (!panel || (document.activeElement !== panel && panel.contains(document.activeElement))) return
-  if (props.tab.status === 'connecting') { focusControl(panel); return }
+  if (!panel || showReconnectSuccess.value || (document.activeElement !== panel && panel.contains(document.activeElement))) return
+  if (props.tab.status === 'connecting' || props.reconnectMode) { focusControl(panel); return }
   focusControl(panel.querySelector<HTMLElement>('[data-testid="terminal-retry"],[data-testid="terminal-reconnect"]')
     ?? focusableControls(panel)[0] ?? panel)
 }
 
 function onKey(event: KeyboardEvent) {
   const panel = statusPanel.value ?? disconnectedPanel.value
-  if (!panel || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!panel || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return
   // Only the passive surface itself has a default action. A button keeps its
   // own Enter action (edit, cancel or close) without also reconnecting.
-  if (event.key === 'Enter' && event.target === panel && props.tab.status !== 'connecting') {
+  if (event.key === 'Enter' && event.target === panel && props.tab.status !== 'connecting' && !props.reconnectMode) {
     event.preventDefault()
     event.stopPropagation()
     if (props.tab.kind === 'local' && props.tab.status === 'error') emit('connect')
@@ -74,7 +79,7 @@ defineExpose({focus})
 
 <template>
   <div
-    v-if="tab.status === 'connecting' || tab.status === 'error'"
+    v-if="!reconnectMode && (tab.status === 'connecting' || tab.status === 'error')"
     ref="statusPanel"
     class="absolute inset-0 z-30 grid place-items-center pointer-events-auto overlay-backdrop"
     tabindex="0"
@@ -137,29 +142,36 @@ defineExpose({focus})
     </div>
   </div>
   <div
-    v-else-if="tab.status === 'closed' || tab.status === 'disconnected'"
+    v-else-if="reconnectMode || disconnected || showReconnectSuccess"
     ref="disconnectedPanel"
-    class="absolute inset-x-3 top-3 z-30 pointer-events-auto disconnect-banner flex items-center gap-3 px-4 py-2.5"
-    tabindex="0"
+    class="absolute inset-x-3 top-3 z-30 disconnect-banner flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5"
+    :class="showReconnectSuccess ? 'is-reconnected pointer-events-none' : 'pointer-events-auto'"
+    :tabindex="showReconnectSuccess ? undefined : 0"
     data-terminal-focus-surface
     data-keyboard-nav="linear"
-    role="group"
-    :aria-label="t('连接已断开')"
+    :role="showReconnectSuccess ? 'status' : 'group'"
+    :aria-labelledby="titleId"
     @keydown="onKey"
   >
     <span class="banner-accent" aria-hidden="true"></span>
-    <div class="min-w-0 flex-1">
-      <p class="text-[14px] font-semibold leading-snug truncate text-[var(--warning)]">
-        {{ tab.kind === 'local' ? t('本机终端已结束') : t('连接已断开') }} <span class="font-normal text-[12px] text-[var(--foreground)]"> · {{ tab.serverName }}</span>
+    <div class="min-w-[min(10rem,100%)] flex-1">
+      <p :id="titleId" class="text-[14px] font-semibold leading-snug break-words text-[var(--connection-banner-accent)]" :aria-live="showReconnectSuccess ? undefined : 'polite'">
+        <template v-if="showReconnectSuccess">{{ t('已恢复连接') }}</template>
+        <template v-else-if="reconnectMode === 'auto'">{{ t('正在自动重连（第 {0} 次）', [autoReconnectAttempt]) }}</template>
+        <template v-else-if="reconnectMode">{{ t('正在重连…') }}</template>
+        <template v-else>{{ tab.kind === 'local' ? t('本机终端已结束') : t('连接已断开') }}</template>
+        <span class="font-normal text-[12px] text-[var(--foreground)]"> · {{ tab.serverName }}</span>
       </p>
-      <p v-if="tab.message" class="mt-0.5 text-[11px] font-normal text-[var(--foreground-secondary)] truncate">{{ tab.message }}</p>
-      <p v-if="tab.status === 'disconnected' && settings.autoReconnect && autoReconnectCountdown > 0" class="mt-0.5 text-[11px] text-amber-400 flex items-center gap-1.5">
-        <svg class="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-        {{ autoReconnectAttempt > 1 ? t('第 {0} 次失败，', [autoReconnectAttempt - 1]) : '' }} {{ $t('{0}s 后自动重连…', [autoReconnectCountdown]) }}</p>
+      <p v-if="reconnectMode && activeStepLabel" class="mt-0.5 text-xs text-[var(--foreground-secondary)]">{{ activeStepLabel }}</p>
+      <template v-if="disconnected && !reconnectMode">
+        <p v-if="tab.message" class="mt-0.5 max-h-16 overflow-y-auto break-all text-xs text-[var(--foreground-secondary)]">{{ tab.message }}</p>
+        <p v-if="waitingForRetry" class="mt-0.5 text-xs text-[var(--warning)]">{{ t('{0} 秒后开始第 {1} 次自动重连', [autoReconnectCountdown, autoReconnectAttempt + 1]) }}</p>
+        <p class="mt-0.5 text-xs text-[var(--foreground-secondary)]">{{ t('按 Enter 立即重连') }}</p>
+      </template>
     </div>
-    <div class="flex shrink-0 items-center gap-2" data-keyboard-nav="linear">
-      <Button variant="primary" size="sm" data-testid="terminal-reconnect" @click.stop="emit('reconnect')">{{ $t('立即重连') }}</Button>
-      <Button v-if="tab.status === 'disconnected' && settings.autoReconnect && autoReconnectCountdown > 0" variant="ghost" size="sm" @click.stop="emit('cancelAutoReconnect')">{{ $t('取消自动重连') }}</Button>
+    <div v-if="!showReconnectSuccess" class="flex flex-wrap items-center gap-2" data-keyboard-nav="linear">
+      <Button v-if="!reconnectMode" variant="primary" size="sm" data-testid="terminal-reconnect" aria-keyshortcuts="Enter" @click.stop="emit('reconnect')">{{ $t('立即重连') }}</Button>
+      <Button v-if="!reconnectMode && waitingForRetry" variant="ghost" size="sm" @click.stop="emit('cancelAutoReconnect')">{{ $t('取消自动重连') }}</Button>
       <Button variant="ghost" size="sm" @click.stop="emit('close')">{{ $t('关闭标签页') }}</Button>
     </div>
   </div>
