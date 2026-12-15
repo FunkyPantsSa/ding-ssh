@@ -12,13 +12,9 @@ package resourcemonitor
 #include <stdint.h>
 #include <stddef.h>
 #include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
 #define DING_PROC_PIDCOALITIONINFO 20
-#define DING_COALITION_INFO_RESOURCE_USAGE 1
 #define DING_COALITION_TYPE_RESOURCE 0
-#define DING_SYS_COALITION_INFO 459
 
 struct ding_proc_pidcoalitioninfo {
 	uint64_t coalition_id[2];
@@ -63,12 +59,17 @@ static int ding_ssh_process_coalition(int pid, uint64_t *coalition_id) {
 	return 0;
 }
 
+// libSystem exports this wrapper, but the public SDK omits its header.
+// Weak-link it so CPU and memory sampling also work without coalition GPU data.
+extern int coalition_info_resource_usage(uint64_t, struct ding_coalition_resource_usage *, size_t)
+	__attribute__((weak_import));
+
 static int ding_ssh_coalition_gpu(uint64_t coalition_id, uint64_t *gpu_ns) {
-	struct ding_coalition_resource_usage usage = {};
-	size_t size = sizeof(usage);
-	uint64_t id = coalition_id;
-	long result = syscall(DING_SYS_COALITION_INFO, DING_COALITION_INFO_RESOURCE_USAGE, &id, &usage, &size);
-	if (result != 0 || size < (offsetof(struct ding_coalition_resource_usage, gpu_time) + sizeof(uint64_t))) return errno ? errno : EIO;
+	if (coalition_info_resource_usage == NULL) return ENOTSUP;
+	struct ding_coalition_resource_usage usage = { .gpu_time = UINT64_MAX };
+	if (coalition_info_resource_usage(coalition_id, &usage, sizeof(usage)) != 0)
+		return errno ? errno : EIO;
+	if (usage.gpu_time == UINT64_MAX) return ENOTSUP;
 	*gpu_ns = usage.gpu_time;
 	return 0;
 }
