@@ -183,18 +183,19 @@ func (c *debugController) start() {
 	}
 	logx.Debugf("[apphost] 启动调试服务: listen=%s:%d bindLan=%v", host, c.boot.Port, c.boot.BindLAN)
 	srv := debugsrv.New(debugsrv.Options{
-		Addr:     fmt.Sprintf("%s:%d", host, c.boot.Port),
-		Token:    c.boot.Token,
-		Approver: c.approveDebugOperation,
-		Clients:  debugsrv.NewClientRegistry(),
-		Handler:  c,
-		Hub:      c.hub,
-		Logf:     logx.Infof,
-		APILogf:  apiLogf,
-		Gate:     debugGate{ctrl: c},
-		Confirms: c.confirms,
-		Audits:   c.audits,
-		Executor: debugExecutor{ctrl: c},
+		UIWatchPaused: c.app.idleLocked,
+		Addr:          fmt.Sprintf("%s:%d", host, c.boot.Port),
+		Token:         c.boot.Token,
+		Approver:      c.approveDebugOperation,
+		Clients:       debugsrv.NewClientRegistry(),
+		Handler:       c,
+		Hub:           c.hub,
+		Logf:          logx.Infof,
+		APILogf:       apiLogf,
+		Gate:          debugGate{ctrl: c},
+		Confirms:      c.confirms,
+		Audits:        c.audits,
+		Executor:      debugExecutor{ctrl: c},
 		// M8：远端写白名单交给 debugsrv 做预检（与 Gate 读的是同一份设置）
 		RemoteFSPaths: debugSFTPPaths{ctrl: c},
 	})
@@ -203,18 +204,19 @@ func (c *debugController) start() {
 		// 端口被占用：回退到系统分配的空闲端口，保证调试模式仍可用
 		logx.Warnf("[apphost] 调试服务启动失败（端口 %d），改用随机端口重试: err=%v", c.boot.Port, err)
 		srv = debugsrv.New(debugsrv.Options{
-			Addr:     fmt.Sprintf("%s:0", host),
-			Token:    c.boot.Token,
-			Approver: c.approveDebugOperation,
-			Clients:  debugsrv.NewClientRegistry(),
-			Handler:  c,
-			Hub:      c.hub,
-			Logf:     logx.Infof,
-			APILogf:  apiLogf,
-			Gate:     debugGate{ctrl: c},
-			Confirms: c.confirms,
-			Audits:   c.audits,
-			Executor: debugExecutor{ctrl: c},
+			UIWatchPaused: c.app.idleLocked,
+			Addr:          fmt.Sprintf("%s:0", host),
+			Token:         c.boot.Token,
+			Approver:      c.approveDebugOperation,
+			Clients:       debugsrv.NewClientRegistry(),
+			Handler:       c,
+			Hub:           c.hub,
+			Logf:          logx.Infof,
+			APILogf:       apiLogf,
+			Gate:          debugGate{ctrl: c},
+			Confirms:      c.confirms,
+			Audits:        c.audits,
+			Executor:      debugExecutor{ctrl: c},
 			// M8：同上，随机端口重试时也要把白名单来源接上
 			RemoteFSPaths: debugSFTPPaths{ctrl: c},
 		})
@@ -425,6 +427,9 @@ type debugArgs struct {
 
 // Handle 实现 debugsrv.Handler：把 op 分派到后端（会话/隧道）或前端（xterm / 页面）。
 func (c *debugController) Handle(ctx context.Context, op string, args json.RawMessage) (any, error) {
+	if c.app != nil && c.app.idleLocked() {
+		return nil, errors.New(i18n.T("请先解锁主密码"))
+	}
 	if debugsrv.IsJobsHostOp(op) {
 		return c.handleJobsHostOp(ctx, op, args)
 	}

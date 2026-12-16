@@ -29,7 +29,7 @@ import {Button, Dialog, Field, Input, Switch, Textarea} from './ui'
 
 /**
  * editing：编辑对象（null = 新建）。
- * defaultGroup：新建时的默认分组（来自服务器管理左栏当前选中的分组）。
+ * defaultGroup：新建时的默认分组（来自会话管理左栏当前选中的分组）。
  */
 const props = defineProps<{editing: ConnectionItem | null; defaultGroup?: string}>()
 const show = defineModel<boolean>({required: true})
@@ -71,7 +71,7 @@ const groupOptions = computed(() => {
     if (path) set.add(path)
   }
   // 左栏选中的分组可能还没有任何服务器（手动建的空分组/隐式父级），也要出现在可选项里。
-  // 'all' 是旧版「全部服务器」的哨兵值，不是真实分组，不能出现在下拉选项里。
+  // 'all' 是旧版「全部连接」的哨兵值，不是真实分组，不能出现在下拉选项里。
   const current = normalizeGroupPath(props.defaultGroup ?? '')
   if (current && current !== 'all') set.add(current)
   return [...set].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN', {numeric: true}))
@@ -495,7 +495,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑服务器') : t('新建服务器')" :width="560" :close-disabled="saving || testing">
+  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑连接') : t('新建连接')" :width="560" :close-disabled="saving || testing">
     <div class="flex flex-col gap-4">
       <fieldset v-if="serial.enabled && !serialIntent">
         <legend class="field-label">{{ t('连接类型') }}</legend>
@@ -542,7 +542,7 @@ onMounted(() => {
               v-if="groupMode === 'select'"
               v-model="selectedGroup"
               class="mt-1"
-              :aria-label="$t('服务器分组')"
+              :aria-label="$t('连接分组')"
               :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
             />
             <Input

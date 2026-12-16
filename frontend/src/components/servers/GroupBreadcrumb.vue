@@ -20,7 +20,7 @@ interface Crumb {
 }
 
 const crumbs = computed<Crumb[]>(() => {
-  const root: Crumb = {label: t('全部服务器'), selection: {kind: 'all'}, current: props.selection.kind === 'all'}
+  const root: Crumb = {label: t('全部连接'), selection: {kind: 'all'}, current: props.selection.kind === 'all'}
   if (props.selection.kind === 'all') return [root]
   if (props.selection.kind === 'ungrouped') {
     return [root, {label: t('未分组'), selection: {kind: 'ungrouped'}, current: true}]
@@ -49,10 +49,10 @@ const crumbs = computed<Crumb[]>(() => {
       >{{ crumb.label }}</button>
       <span v-else class="crumb current" aria-current="page">{{ crumb.label }}</span>
     </template>
-    <span v-if="selection.kind === 'group'" class="chip" :title="t('本组 {0} 台 · 含子分组共 {1} 台', [String(direct), String(total)])">
+    <span v-if="selection.kind === 'group'" class="chip" :title="t('本组 {0} 条连接 · 含子分组共 {1} 条', [String(direct), String(total)])">
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
-      <span v-if="hasChildren">{{ t('含子分组 · {0} 台', [String(total)]) }}</span>
-      <span v-else>{{ t('{0} 台', [String(total)]) }}</span>
+      <span v-if="hasChildren">{{ t('含子分组 · {0} 条连接', [String(total)]) }}</span>
+      <span v-else>{{ t('{0} 条连接', [String(total)]) }}</span>
     </span>
     <span class="spacer"></span>
     <slot name="meta"></slot>

@@ -163,7 +163,7 @@ describe('server dialog', () => {
 
     document.querySelector<HTMLButtonElement>('.server-advanced-toggle')!.click()
     await flushPromises()
-    const groupInput = document.querySelector<HTMLInputElement>('input[aria-label="服务器分组"]')!
+    const groupInput = document.querySelector<HTMLInputElement>('input[aria-label="连接分组"]')!
     groupInput.click()
     await flushPromises()
 

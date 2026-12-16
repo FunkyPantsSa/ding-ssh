@@ -2,10 +2,11 @@ import {mount} from '@vue/test-utils'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {reactive} from 'vue'
 const mockSettings = reactive({tabBarPlacement: 'top', settingsPlacement: 'bottom', navSectionOrder: 'nav,sessions,tabs'})
-vi.mock('@/stores/servers', () => ({useServersStore: () => ({servers: []})}))
+vi.mock('@/stores/servers', () => ({useServersStore: () => ({servers: [{id: 'ssh-profile'}]})}))
+vi.mock('@/stores/serialProfiles', () => ({useSerialProfilesStore: () => ({profiles: [{id: 'serial-profile'}]})}))
 vi.mock('@/stores/sessions', () => ({useSessionsStore: () => ({tabs: []})}))
 vi.mock('@/stores/settings', () => ({useSettingsStore: () => mockSettings}))
-const mockUI = {view: 'home', showSettings: vi.fn(), requestNewServer: vi.fn()}
+const mockUI = {view: 'home', showSettings: vi.fn(), showServers: vi.fn(), requestNewServer: vi.fn()}
 vi.mock('@/stores/ui', () => ({useUIStore: () => mockUI}))
 import AppSidebar from './AppSidebar.vue'
 afterEach(() => {
@@ -46,10 +47,18 @@ describe('sidebar hover preview', () => {
   expect(expanded.find('.nav-foot-capsule').exists()).toBe(false)
   expanded.unmount()
  })
- it('triggers new server creation from the sidebar navigation', async () => {
+ it('opens session management and creates connections from the sidebar navigation', async () => {
+  mockUI.showServers.mockClear()
   mockUI.requestNewServer.mockClear()
   const expanded = mount(AppSidebar, {props: {collapsed: false, onlineCount: 0}, global: {stubs: {Icon: true, TabBar: true}}})
-  await expanded.get('[data-ui="nav-item-new-server"]').trigger('click')
+  const management = expanded.get('[data-ui="nav-item-servers"]')
+  expect(management.get('.nav-text').text()).toBe('会话管理')
+  expect(management.get('.nav-count').text()).toBe('2')
+  await management.trigger('click')
+  expect(mockUI.showServers).toHaveBeenCalledTimes(1)
+  const create = expanded.get('[data-ui="nav-item-new-server"]')
+  expect(create.get('.nav-text').text()).toBe('新建连接')
+  await create.trigger('click')
   expect(mockUI.requestNewServer).toHaveBeenCalledTimes(1)
   expanded.unmount()
  })

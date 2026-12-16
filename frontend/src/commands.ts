@@ -63,7 +63,7 @@ const commandEffects: Record<string, CommandEffect> = {
   servers: VIEW_EFFECT,
   tunnel: VIEW_EFFECT,
   settings: VIEW_EFFECT,
-  new: {cap: '', confirm: false, get note() { return t("打开新建服务器对话框（不写配置）") }},
+  new: {cap: '', confirm: false, get note() { return t("打开新建连接对话框") }},
   local: {cap: '', confirm: false, get note() { return t("会新建一个本机终端标签") }},
   'hide-tool': {cap: '', confirm: false, get note() { return t("收起右侧工具侧栏") }},
   'show-sftp': {cap: '', confirm: false, get note() { return t("展开右侧 SFTP 面板") }},
@@ -102,7 +102,7 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
       },
     },
     {
-      id: 'servers', get title() { return t("打开服务器管理") }, get section() { return t("导航") }, ...VIEW_EFFECT,
+      id: 'servers', get title() { return t("打开会话管理") }, get section() { return t("导航") }, ...VIEW_EFFECT,
       run: () => {
         ui.showServers()
         return {ok: true, view: ui.view}
@@ -123,7 +123,7 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
       },
     },
     {
-      id: 'new', get title() { return t("新建服务器") }, get section() { return t("操作") }, ...commandEffect('new'),
+      id: 'new', get title() { return t("新建连接") }, get section() { return t("操作") }, ...commandEffect('new'),
       run: () => {
         ui.requestNewServer()
         return {ok: true, view: ui.view}

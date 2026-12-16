@@ -33,7 +33,7 @@ const emit = defineEmits<{
         type="text"
         class="server-search-input"
         :placeholder="$t(serialEnabled ? '搜索名称 / 主机 / 串口 / 分组…' : '搜索名称 / 主机 / 分组…')"
-        :aria-label="$t('搜索服务器')"
+        :aria-label="$t('搜索连接')"
         data-testid="server-search"
         @update:model-value="emit('update:modelValue', String($event))"
       />
@@ -43,7 +43,7 @@ const emit = defineEmits<{
       <Button
         variant="ghost"
         size="sm"
-        :title="testing ? t('正在测试全部服务器…') : t('测试全部服务器在线状态')"
+        :title="testing ? t('正在测试 SSH 连接…') : t('测试所有 SSH 连接的在线状态')"
         :disabled="testing || !total"
         data-testid="server-test-all"
         @click="emit('testAll')"
@@ -54,7 +54,7 @@ const emit = defineEmits<{
         <Icon name="key" :size="14" />{{ $t('保存的凭证') }}
       </Button>
       <Button variant="secondary" size="sm" @click="emit('importConfig')">{{ $t('导入 SSH Config') }}</Button>
-      <Button variant="primary" size="sm" data-testid="server-create" @click="emit('create')"><Icon name="plus" :size="14" />{{ $t('新建服务器') }}</Button>
+      <Button variant="primary" size="sm" data-testid="server-create" @click="emit('create')"><Icon name="plus" :size="14" />{{ $t('新建连接') }}</Button>
     </div>
   </div>
 </template>

@@ -135,11 +135,12 @@ var (
 
 // Options 服务器配置。
 type Options struct {
-	Addr    string // 监听地址，如 127.0.0.1:8765 / 0.0.0.0:8765
-	Token   string // 启动时随机生成；空字符串表示不鉴权（仅用于本地测试）
-	Handler Handler
-	Hub     *Hub // 事件总线（用于 GET /v1/stream 的 SSE 实时流），可为 nil
-	Logf    func(format string, args ...any)
+	UIWatchPaused func() bool // Pause background UI polling while the desktop is locked.
+	Addr          string      // 监听地址，如 127.0.0.1:8765 / 0.0.0.0:8765
+	Token         string      // 启动时随机生成；空字符串表示不鉴权（仅用于本地测试）
+	Handler       Handler
+	Hub           *Hub // 事件总线（用于 GET /v1/stream 的 SSE 实时流），可为 nil
+	Logf          func(format string, args ...any)
 	// APILogf 调用日志输出（每条 HTTP 请求一行，见 apiLog）；为 nil 时不记录。
 	// 由宿主注入（通常是 logx.APILogf 的脱敏封装），调试服务本身不关心日志实现。
 	APILogf func(format string, args ...any)

@@ -8,7 +8,7 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import Icon from '@/components/Icon.vue'
 import TabBar from '@/components/TabBar.vue'
 import {Button} from '@/components/ui'
-import {useServersStore} from '@/stores/servers'
+import {useConnectionCatalog} from '@/composables/useConnectionCatalog'
 import {useSessionsStore} from '@/stores/sessions'
 import {useSettingsStore} from '@/stores/settings'
 import {useUIStore} from '@/stores/ui'
@@ -19,7 +19,7 @@ const props = defineProps<{collapsed: boolean; onlineCount: number}>()
 const emit = defineEmits<{'update:collapsed': [value: boolean]}>()
 
 const sessions = useSessionsStore()
-const servers = useServersStore()
+const {items: connections} = useConnectionCatalog()
 const settings = useSettingsStore()
 const ui = useUIStore()
 
@@ -134,12 +134,12 @@ function onBrandClick() {
             data-ui="nav-item-servers"
             :class="ui.view === 'servers' ? 'active' : ''"
             :aria-current="ui.view === 'servers' ? 'page' : undefined"
-            :title="$t('服务器管理')"
+            :title="$t('会话管理')"
             @click="ui.showServers()"
           >
             <Icon name="server" :size="15" extra-class="nav-ico" />
-            <span class="nav-text">{{ $t('服务器') }}</span>
-            <span v-if="servers.servers.length" class="nav-count">{{ servers.servers.length }}</span>
+            <span class="nav-text">{{ $t('会话管理') }}</span>
+            <span v-if="connections.length" class="nav-count">{{ connections.length }}</span>
           </button>
           <button
             class="nav-item"
@@ -181,11 +181,11 @@ function onBrandClick() {
           <button
             class="nav-item"
             data-ui="nav-item-new-server"
-            :title="$t('新建服务器')"
+            :title="$t('新建连接')"
             @click="ui.requestNewServer()"
           >
             <Icon name="plus" :size="15" extra-class="nav-ico" />
-            <span class="nav-text">{{ $t('新建服务器') }}</span>
+            <span class="nav-text">{{ $t('新建连接') }}</span>
           </button>
         </template>
 

@@ -72,6 +72,7 @@ type App struct {
 	vault       *cryptox.Vault
 	vaultErr    error // Initialization failure must never enable plaintext fallback.
 
+	idle              desktopIdleLock
 	unlockMu          sync.Mutex
 	unlockFails       int
 	unlockLockedUntil time.Time
@@ -329,6 +330,7 @@ func (a *App) initJSONStores() {
 
 // shutdown 在应用退出时清理资源。
 func (a *App) shutdown() {
+	a.idle.stop()
 	start := time.Now()
 	logx.Infof("[apphost] 应用开始退出: uptimeSec=%d", (time.Now().UnixMilli()-a.startedAt)/1000)
 	// 完成日志最后执行（LIFO：先跑 installPendingUpdate，再记退出完成）。
@@ -2024,16 +2026,15 @@ func (a *App) UnlockWithMasterPassword(password string) error {
 		return errors.New(i18n.T("保险库未初始化"))
 	}
 	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
 	if time.Now().Before(a.unlockLockedUntil) {
 		remain := int(time.Until(a.unlockLockedUntil).Seconds())
-		a.unlockMu.Unlock()
 		logx.Warnf("[apphost] 解锁保险库被拒（尝试过多，仍在锁定中）: remainSec=%d", remain)
 		return fmt.Errorf(i18n.T("尝试过多，请 %d 秒后再试"), remain)
 	}
-	a.unlockMu.Unlock()
 
+	wasIdle := a.idleLocked()
 	if err := a.vault.Unlock(password); err != nil {
-		a.unlockMu.Lock()
 		a.unlockFails++
 		fails := a.unlockFails
 		locked := false
@@ -2042,13 +2043,14 @@ func (a *App) UnlockWithMasterPassword(password string) error {
 			a.unlockFails = 0
 			locked = true
 		}
-		a.unlockMu.Unlock()
 		logx.Warnf("[apphost] 解锁保险库失败: attempt=%d locked=%v err=%v", fails, locked, err)
 		return err
 	}
-	a.unlockMu.Lock()
 	a.unlockFails = 0
-	a.unlockMu.Unlock()
+	a.resumeIdleLock()
+	if wasIdle {
+		return nil
+	}
 	a.attachCipher()
 	if a.db != nil && a.vault.NeedsMigration() {
 		if n, err := store.MigratePlaintextSecrets(a.db, a.vault); err == nil {
@@ -2064,6 +2066,11 @@ func (a *App) UnlockWithMasterPassword(password string) error {
 
 // EnableMasterPassword 开启启动主密码。
 func (a *App) EnableMasterPassword(password string) error {
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if a.idleLocked() {
+		return cryptox.ErrLocked
+	}
 	if a.vault == nil {
 		logx.Errorf("[apphost] 开启主密码失败（保险库未初始化）")
 		return errors.New(i18n.T("保险库未初始化"))
@@ -2085,6 +2092,11 @@ func (a *App) EnableMasterPassword(password string) error {
 
 // DisableMasterPassword 关闭主密码（需验证当前密码）。
 func (a *App) DisableMasterPassword(password string) error {
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if a.idleLocked() {
+		return cryptox.ErrLocked
+	}
 	if a.vault == nil {
 		logx.Errorf("[apphost] 关闭主密码失败（保险库未初始化）")
 		return errors.New(i18n.T("保险库未初始化"))
@@ -2096,12 +2108,18 @@ func (a *App) DisableMasterPassword(password string) error {
 		return err
 	}
 	a.attachCipher()
+	a.resumeIdleLock()
 	logx.Infof("[apphost] 主密码已关闭")
 	return nil
 }
 
 // ChangeMasterPassword 更换主密码。
 func (a *App) ChangeMasterPassword(oldPassword, newPassword string) error {
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if a.idleLocked() {
+		return cryptox.ErrLocked
+	}
 	if a.vault == nil {
 		logx.Errorf("[apphost] 更换主密码失败（保险库未初始化）")
 		return errors.New(i18n.T("保险库未初始化"))

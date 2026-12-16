@@ -4,6 +4,7 @@ import {t as $t} from '../i18n'
 import {t} from '../i18n'
 
 import {Button, Field, Input} from '@/components/ui'
+import MasterPasswordHelp from '../components/MasterPasswordHelp.vue'
 import appLogo from '@/assets/images/ding-logo.png'
 
 defineProps<{unlocking: boolean; error: string; initializationError?: string}>()
@@ -35,8 +36,8 @@ const emit = defineEmits<{submit: []}>()
             <span class="font-mono text-[12px] text-[var(--foreground)]">Argon2id</span>
           </div>
           <div class="flex items-baseline justify-between gap-4">
-            <span class="text-[10.5px] uppercase tracking-[0.1em] text-mist">{{ $t('密钥存储') }}</span>
-            <span class="font-mono text-[12px] text-[var(--foreground)]">{{ $t('系统钥匙串') }}</span>
+            <span class="text-[10.5px] uppercase tracking-[0.1em] text-mist">{{ $t('解锁方式') }}</span>
+            <span class="font-mono text-[12px] text-[var(--foreground)]">{{ $t('主密码') }}</span>
           </div>
         </div>
       </section>
@@ -71,7 +72,13 @@ const emit = defineEmits<{submit: []}>()
         <Button variant="primary" type="submit" class="w-full" style="height:36px" :loading="unlocking" :disabled="unlocking || !password">
           {{ unlocking ? t('解密中…') : t('解锁并进入') }}
         </Button>
+        <MasterPasswordHelp class="text-center" />
       </form>
     </div>
   </div>
 </template>
+
+<style scoped>
+.brand-mark { width: 52px; height: 52px; border-radius: var(--radius-window); }
+.brand-name { font-size: 19px; }
+</style>

@@ -34,7 +34,7 @@
 | --- | --- |
 | Serial connections | Local desktop serial ports, temporary sessions, saved profiles, quick connect, split terminals, and manual reopen |
 | SSH connections | Password, private key, SSH Agent, and automatic authentication; connection progress, keepalive, reconnect, host fingerprint confirmation; up to 5 saved jump hosts and JumpServer mode |
-| Server management | Nested groups, search, drag to group, duplicate configurations; OpenSSH Config import preview with skip, copy, overwrite, and field differences |
+| Session management | Nested groups, search, drag to group, duplicate configurations; OpenSSH Config import preview with skip, copy, overwrite, and field differences |
 | Terminal workspace | Tabs, horizontal/vertical splits, drag to split, terminal search, WebGL with fallback; completion, local command history, and a global command palette |
 | SFTP | Upload/download files and directories, drag to upload, rename, delete, create directories, transfer progress/cancel, rate limits; bidirectional terminal/file-panel directory sync; Zmodem (rz/sz) support |
 | Tunnels | Local and remote forwarding, dynamic SOCKS5, reverse SOCKS5; start, stop, restart, and edit |
@@ -67,7 +67,7 @@ The Windows installer supports a custom directory and provides an uninstall entr
 
 ### First connection
 
-1. Open the app and add a server from session management. Enter its name, address, port, and username.
+1. Open **Session management → New connection** and choose SSH. Enter a name, address, port, and username.
 2. Choose password, private key, SSH Agent, or automatic authentication; optionally configure a group, jump hosts, and saved credentials.
 3. On first connection, verify the SHA256 host fingerprint through a trusted channel before choosing Trust and connect. A changed host key interrupts the connection and requires confirmation.
 4. Double-click the server to open a terminal. Use the right panel for SFTP and remote status; expand connection progress to diagnose a slow connection.
@@ -77,7 +77,7 @@ The desktop app can preview and import `~/.ssh/config`. It saves a snapshot, doe
 
 ### Serial consoles
 
-On desktop, choose **Server management → New server → Serial** and select a local port. The default is **115200 8N1, CR on Enter, and no flow control**. Use **Connect only** for a temporary session, or **Save and connect** to keep a profile in the selected group and find it later in Quick Connect. Enter credentials at the device prompt. Opening a port can change control line states and reset some devices.
+On desktop, choose **Session management → New connection → Serial** and select a local port. The default is **115200 8N1, CR on Enter, and no flow control**. Use **Connect only** for a temporary session, or **Save and connect** to keep a profile in the selected group and find it later in Quick Connect. Enter credentials at the device prompt. Opening a port can change control line states and reset some devices.
 
 On Windows, use the device manufacturer's driver if needed. On Linux, check the device's group or ACL if access is denied. After reconnecting the adapter, verify the device and port in the same tab, then choose **Reopen** or **Edit serial parameters**. Ports stay closed when ding-ssh starts.
 
@@ -179,6 +179,8 @@ Desktop data lives under `os.UserConfigDir()/ding-ssh`: typically `%APPDATA%\din
 
 - **Storage:** SQLite with WAL stores servers, credentials, groups, settings, and command history; legacy JSON migration is supported.
 - **Credentials:** sensitive fields use AES-256-GCM. Desktop profiles prefer the system keyring, preserve compatible existing file keys, and can use a private key file for a new profile when the keyring is unavailable. An Argon2id-based master password is optional. The server does not use the desktop keyring.
+- **Forgot your master password?** You need the current password to change or disable it. While unlocked, export a .dingpack file under Settings → Import & Export and store the export password separately. If already locked, quit the app, keep the original data directory intact by renaming it, then relaunch to create a fresh profile. Import the backup using its export password and set a new master password. A new profile cannot decrypt the old vault. Without the original password or a usable backup, encrypted credentials cannot be recovered.
+- **Idle auto-lock** is off by default. Under Settings → Security, enable the startup master password and select 1, 5, 10, 15, 30 or 60 minutes. All desktop windows share one timer. Terminal output does not reset it. Sessions stay connected, and entering the master password restores all windows. Disabling the master password turns auto-lock off. Use the system screen lock to protect other applications.
 - **Backups:** the desktop app exports passphrase-encrypted `.dingpack` files with servers, credentials, and groups, up to 500 servers. The database, key, and security metadata belong together; copying only the database and deleting the original key can make credentials unreadable. A data directory containing its key remains sensitive.
 - **Host trust:** new fingerprints require confirmation; changes are blocked and revoked entries rejected. User OpenSSH trust sources are read-only. Reconnect and headless calls cannot approve new trust for you.
 - **Logs and audit:** `internal/logx` redacts and rotates logs; persistent audit is optional. Check addresses, paths, and business content before sharing diagnostics. See [logging.md](docs/logging.md) (Chinese).

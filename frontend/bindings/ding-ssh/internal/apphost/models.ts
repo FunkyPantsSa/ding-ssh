@@ -93,6 +93,43 @@ export class DesktopSession {
     }
 }
 
+/**
+ * IdleLockState is shared by the main window and detached desktop windows.
+ * The screen lock keeps live transports running without reinitializing the vault.
+ */
+export class IdleLockState {
+    "minutes": number;
+    "deadline": number;
+    "locked": boolean;
+    "revision": number;
+
+    /** Creates a new IdleLockState instance. */
+    constructor($$source: Partial<IdleLockState> = {}) {
+        if (!("minutes" in $$source)) {
+            this["minutes"] = 0;
+        }
+        if (!("deadline" in $$source)) {
+            this["deadline"] = 0;
+        }
+        if (!("locked" in $$source)) {
+            this["locked"] = false;
+        }
+        if (!("revision" in $$source)) {
+            this["revision"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IdleLockState instance from a string or object.
+     */
+    static createFrom($$source: any = {}): IdleLockState {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IdleLockState($$parsedSource as Partial<IdleLockState>);
+    }
+}
+
 export class SSHImportChoice {
     "alias": string;
     "strategy": string;

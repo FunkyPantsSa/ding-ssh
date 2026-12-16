@@ -233,7 +233,7 @@ describe('server business flow', () => {
 
     ui.requestEditServer('s1')
     await flushPromises()
-    expect(document.body.textContent).toContain('编辑服务器')
+    expect(document.body.textContent).toContain('编辑连接')
 
     const host = document.querySelector<HTMLInputElement>('#server-host')!
     host.value = '10.0.0.9'

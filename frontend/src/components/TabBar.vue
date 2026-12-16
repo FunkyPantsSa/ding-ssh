@@ -335,7 +335,7 @@ const memberActions: Array<{key: MemberAction; label: string; icon: string}> = [
   {key: 'host', label: '复制 IP', icon: 'clipboard-copy'},
   {key: 'name', label: '复制名称', icon: 'clipboard-copy'},
   {key: 'duplicate', label: '复制终端', icon: 'copy'},
-  {key: 'edit', label: '编辑服务器配置', icon: 'pencil'},
+  {key: 'edit', label: '编辑连接配置', icon: 'pencil'},
   {key: 'reconnect', label: '重新连接', icon: 'refresh'},
   ...(!isWebMode() ? [
     {key: 'terminal' as const, label: '独立窗口终端', icon: 'terminal'},
@@ -707,7 +707,7 @@ onBeforeUnmount(() => {
           <Icon name="clipboard-copy" :size="13" />{{ $t('复制名称') }}</button>
         <div class="divider-h my-1"></div>
         <button v-if="canEditServer(tabMenuTab)" class="!flex items-center gap-1.5" @click="editServer(tabMenuTab)">
-          <Icon name="pencil" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '修改参数' : '编辑服务器配置') }}</button>
+          <Icon name="pencil" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '修改参数' : '编辑连接配置') }}</button>
         <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.status === 'connecting'" @click="restartTab(tabMenuTab)">
           <Icon name="refresh" :size="13" />{{ $t('重新连接') }}</button>
         <div class="divider-h my-1"></div>

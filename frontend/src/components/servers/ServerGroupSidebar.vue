@@ -40,7 +40,7 @@ function ungroupedTarget(): GroupSelection {
 </script>
 
 <template>
-  <aside class="server-sidebar shrink-0 flex flex-col" :aria-label="$t('服务器分组')">
+  <aside class="server-sidebar shrink-0 flex flex-col" :aria-label="$t('连接分组')">
     <div class="flex items-center justify-between px-3 py-2.5 shrink-0 inset-line-b">
       <span class="text-[12px] font-semibold tracking-[0.08em] uppercase text-mist">{{ $t('分组') }}</span>
       <div class="flex items-center gap-0.5">
@@ -71,7 +71,7 @@ function ungroupedTarget(): GroupSelection {
         @click="emit('select', {kind: 'all'})"
       >
         <Icon name="server" :size="14" extra-class="text-mist" />
-        <span class="flex-1 text-left truncate">{{ $t('全部服务器') }}</span>
+        <span class="flex-1 text-left truncate">{{ $t('全部连接') }}</span>
         <span class="count">{{ allCount }}</span>
       </button>
       <button
@@ -108,7 +108,7 @@ function ungroupedTarget(): GroupSelection {
     </div>
 
     <div class="p-2 shrink-0 inset-line-t">
-      <p class="mb-1.5 px-1 text-[11px] leading-snug text-mist/70">{{ $t('把右侧服务器拖到分组上即可修改分组') }}</p>
+      <p class="mb-1.5 px-1 text-[11px] leading-snug text-mist/70">{{ $t('将右侧的连接拖到分组即可移动') }}</p>
       <Button variant="ghost" size="sm" class="w-full" @click="emit('createRoot')">
         <Icon name="plus" :size="14" />{{ $t('新建分组') }}
       </Button>

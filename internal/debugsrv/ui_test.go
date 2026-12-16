@@ -1600,3 +1600,28 @@ func (h *uiProbeHandler) Handle(_ context.Context, op string, args json.RawMessa
 	}
 	return nil, fmt.Errorf("替身前端未实现 op: %s", op)
 }
+
+func TestUIWatcherPausesAndResumes(t *testing.T) {
+	checks := 0
+	s := New(Options{Hub: NewHub(), UIWatchPaused: func() bool {
+		checks++
+		return checks > 1 && checks <= 10
+	}})
+	fe := &stubUI{replies: map[string]any{OpUIRevision: map[string]any{"revision": 1}}}
+	w := &uiStateWatcher{srv: s, fe: fe, stop: make(chan struct{})}
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { defer close(done); w.watch(ticks) }()
+	for i := 0; i < 11; i++ {
+		select {
+		case ticks <- time.Now():
+		case <-time.After(time.Second):
+			t.Fatal("watcher stopped unexpectedly")
+		}
+	}
+	w.close()
+	<-done
+	if len(fe.calls) != 2 {
+		t.Fatalf("expected polls only before and after lock, got %v", fe.calls)
+	}
+}

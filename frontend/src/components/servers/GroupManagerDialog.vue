@@ -98,8 +98,8 @@ function cancelDelete() {
 
 function nodeCountLabel(node: GroupNode): string {
   return node.children.length
-    ? $t('{0} 台 · {1} 个子分组', [String(node.total), String(node.children.length)])
-    : $t('{0} 台', [String(node.total)])
+    ? $t('{0} 条连接 · {1} 个子分组', [String(node.total), String(node.children.length)])
+    : $t('{0} 条连接', [String(node.total)])
 }
 </script>
 
@@ -113,7 +113,7 @@ function nodeCountLabel(node: GroupNode): string {
       </div>
       <p class="hint">{{ $t('每一行右侧的 + 可在该分组下新建子分组；重命名只改当前层。') }}</p>
 
-      <div v-if="!rows.length" class="empty">{{ $t('暂无分组，服务器节点使用的分组会自动出现。') }}</div>
+      <div v-if="!rows.length" class="empty">{{ $t('暂无分组。连接配置使用的分组会自动显示。') }}</div>
       <div v-else class="rows">
         <div
           v-for="node in rows"
@@ -142,14 +142,14 @@ function nodeCountLabel(node: GroupNode): string {
 
           <div v-if="deletePath === node.path" class="delete-panel">
             <p class="delete-title">{{ $t('删除「{0}」？', [node.path]) }}</p>
-            <p class="delete-meta">{{ $t('包含 {0} 台服务器、{1} 个子分组。', [String(node.total), String(node.children.length)]) }}</p>
+            <p class="delete-meta">{{ $t('包含 {0} 条连接、{1} 个子分组。', [String(node.total), String(node.children.length)]) }}</p>
             <label class="radio">
               <input v-model="deleteKeepChildren" type="radio" :value="false" />
-              <span>{{ $t('删除分组及其子分组，服务器变为未分组') }}</span>
+              <span>{{ $t('删除分组及其子分组，连接移至未分组') }}</span>
             </label>
             <label v-if="node.children.length" class="radio">
               <input v-model="deleteKeepChildren" type="radio" :value="true" />
-              <span>{{ $t('仅删除此分组，子分组上移一级、直属服务器移到上一级') }}</span>
+              <span>{{ $t('仅删除此分组，子分组和直属连接上移一级') }}</span>
             </label>
             <p v-if="deleteError" class="error">{{ deleteError }}</p>
             <div class="delete-actions">

@@ -26,6 +26,7 @@ var errInvalidKeyringKey = i18n.NewError("Keyring 中的主密钥无效")
 
 // Meta 持久化的安全元数据（不含主密钥本身）。
 type Meta struct {
+	IdleLockMinutes       int    `json:"idleLockMinutes,omitempty"`
 	MasterPasswordEnabled bool   `json:"masterPasswordEnabled"`
 	KeySource             string `json:"keySource,omitempty"`   // "file" or "keyring" in default mode.
 	SaltB64               string `json:"saltB64,omitempty"`     // Argon2 盐（主密码模式）
@@ -467,6 +468,7 @@ func (v *Vault) DisableMasterPasswordWithMigration(password string, migrate KeyM
 	}
 	next := v.meta
 	next.MasterPasswordEnabled = false
+	next.IdleLockMinutes = 0
 	next.KeySource = "keyring"
 	if v.isolated || keyErr != nil {
 		next.KeySource = "file"
@@ -621,4 +623,34 @@ func (v *Vault) NeedsMigration() bool {
 	need := v.meta.MigratedAt == 0
 	logx.Debugf("[cryptox] 查询明文迁移状态: needsMigration=%v", need)
 	return need
+}
+
+// IdleLockMinutes is a local desktop preference, tied to the master password.
+func (v *Vault) IdleLockMinutes() int {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if !v.meta.MasterPasswordEnabled {
+		return 0
+	}
+	return v.meta.IdleLockMinutes
+}
+
+func (v *Vault) SetIdleLockMinutes(minutes int) error {
+	v.operations.Lock()
+	defer v.operations.Unlock()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.meta.MasterPasswordEnabled || v.locked {
+		return ErrLocked
+	}
+	if minutes < 0 || minutes > 1440 {
+		return errors.New(i18n.T("锁屏时间无效"))
+	}
+	previous := v.meta.IdleLockMinutes
+	v.meta.IdleLockMinutes = minutes
+	if err := v.saveMeta(); err != nil {
+		v.meta.IdleLockMinutes = previous
+		return err
+	}
+	return nil
 }

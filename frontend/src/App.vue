@@ -56,7 +56,10 @@ import AppUnlock from './layouts/AppUnlock.vue'
 import AppLayout from './layouts/AppLayout.vue'
 import TerminalWorkspace from './views/TerminalWorkspace.vue'
 import WorkspaceHome from './views/WorkspaceHome.vue'
+import IdleLock from './layouts/IdleLock.vue'
+import {idleLocked, useIdleLock, workspaceShielded} from './composables/useIdleLock'
 
+useIdleLock()
 const sessions = useSessionsStore()
 const ui = useUIStore()
 const settings = useSettingsStore()
@@ -131,38 +134,44 @@ async function initializeDetached() {
   } catch (e) { detachedError.value = errorText(e) }
 }
 
+function onWorkspaceAction<T>(name: string, handler: (data: T) => void) {
+  return EventsOn<T>(name, data => {
+    if (!workspaceShielded.value) handler(data)
+  })
+}
+
 onMounted(() => {
   appEventDisposers = [
     EventsOn('app:confirm-close', async () => {
-      const confirmed = await confirmAppClose()
+      const confirmed = !workspaceShielded.value && await confirmAppClose()
       await ResolveAppClose(confirmed)
     }),
-    EventsOn('app:external-url', (url: string) => {
+    onWorkspaceAction('app:external-url', (url: string) => {
       handleExternalUrl(url)
     }),
-    EventsOn('app:import-file', (path: string) => {
+    onWorkspaceAction('app:import-file', (path: string) => {
       handleImportFile(path)
     }),
-    EventsOn('menu:new-connection', () => {
+    onWorkspaceAction('menu:new-connection', () => {
       ui.requestNewServer()
     }),
-    EventsOn('menu:quick-connect', () => {
+    onWorkspaceAction('menu:quick-connect', () => {
       ui.showWorkspace()
       ui.openTerminalSidebar()
     }),
-    EventsOn('menu:import-config', () => {
+    onWorkspaceAction('menu:import-config', () => {
       ui.showSettings('migrate')
     }),
-    EventsOn('menu:export-config', () => {
+    onWorkspaceAction('menu:export-config', () => {
       ui.showSettings('migrate')
     }),
-    EventsOn('menu:reconnect-current', () => {
+    onWorkspaceAction('menu:reconnect-current', () => {
       window.dispatchEvent(new CustomEvent('terminal:reconnect-active'))
     }),
-    EventsOn('menu:disconnect-current', () => {
+    onWorkspaceAction('menu:disconnect-current', () => {
       if (sessions.activeId) sessions.closeTab(sessions.activeId)
     }),
-    EventsOn('menu:open-debug', () => {
+    onWorkspaceAction('menu:open-debug', () => {
       ui.showSettings('debug')
     }),
     EventsOn<boolean>('mcp:permission-requested', fromOperation => {
@@ -175,10 +184,10 @@ onMounted(() => {
         }},
       })
     }),
-    EventsOn('menu:check-updates', () => {
+    onWorkspaceAction('menu:check-updates', () => {
       void checkUpdates(true)
     }),
-    EventsOn('tray:open-session', (sessionId: string) => {
+    onWorkspaceAction('tray:open-session', (sessionId: string) => {
       if (detachedMode.value || !sessionId) return
       if (sessions.openSessionById(sessionId)) {
         ui.showWorkspace()
@@ -252,7 +261,7 @@ const effectiveNavCollapsed = computed({
 
 const {onSchemeChange} = useTheme(settings)
 
-const needsUnlock = ref(false)
+const needsUnlock = ref<boolean | null>(null)
 const initializationError = ref('')
 const unlockPassword = ref('')
 const unlockError = ref('')
@@ -679,7 +688,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UpdatePanel v-if="!isWebMode()" />
+  <IdleLock v-if="idleLocked" />
+  <Teleport v-else-if="workspaceShielded" to="body">
+    <div class="fixed inset-0 z-[2147483647] bg-slate-950" />
+  </Teleport>
+  <UpdatePanel v-if="!isWebMode()" :suppressed="needsUnlock !== false || workspaceShielded" />
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 

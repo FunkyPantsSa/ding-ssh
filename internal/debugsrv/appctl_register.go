@@ -194,10 +194,10 @@ type appctlCommandRule struct {
 //     confirm=true，否则会落到下面的默认规则（最保守）。
 var appctlCommandRules = map[string]appctlCommandRule{
 	"workspace": {note: "切换到工作区视图（只读 / 可逆）"},
-	"servers":   {note: "切换到服务器管理视图（只读 / 可逆）"},
+	"servers":   {note: "切换到会话管理视图（只读 / 可逆）"},
 	"tunnel":    {note: "切换到隧道视图（只读 / 可逆）"},
 	"settings":  {note: "切换到设置视图（只读 / 可逆）"},
-	"new":       {note: "打开「新建服务器」对话框（只打开面板，不写配置）"},
+	"new":       {note: "打开「新建连接」对话框（只打开面板，不写配置）"},
 	"local":     {note: "打开一个本机终端标签（会新建本地会话，可关闭）"},
 	"hide-tool": {note: "收起右侧工具侧栏（只读 / 可逆）"},
 	"show-sftp": {note: "打开 SFTP 侧栏（只读 / 可逆）"},

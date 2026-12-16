@@ -306,12 +306,18 @@ export function GetHostTrust(): $CancellablePromise<sshx$0.HostTrustRecord[]> {
     });
 }
 
+export function GetIdleLockState(): $CancellablePromise<$models.IdleLockState> {
+    return $Call.ByID(2273601055).then(($result: any) => {
+        return $$createType12($result);
+    });
+}
+
 /**
  * GetLocalShellOptions 返回当前平台可选的本机 Shell 列表。
  */
 export function GetLocalShellOptions(): $CancellablePromise<localterm$0.ShellOption[]> {
     return $Call.ByID(1681687134).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType14($result);
     });
 }
 
@@ -347,7 +353,7 @@ export function GetPlatform(): $CancellablePromise<string> {
  */
 export function GetRuntimeStatus(): $CancellablePromise<{ [_ in string]?: number }> {
     return $Call.ByID(2509829667).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType15($result);
     });
 }
 
@@ -356,7 +362,7 @@ export function GetRuntimeStatus(): $CancellablePromise<{ [_ in string]?: number
  */
 export function GetSecurityStatus(): $CancellablePromise<models$0.SecurityStatus> {
     return $Call.ByID(4050993371).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -365,7 +371,7 @@ export function GetSecurityStatus(): $CancellablePromise<models$0.SecurityStatus
  */
 export function GetServers(): $CancellablePromise<models$0.ServerNode[]> {
     return $Call.ByID(31184021).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType18($result);
     });
 }
 
@@ -374,7 +380,7 @@ export function GetServers(): $CancellablePromise<models$0.ServerNode[]> {
  */
 export function GetSettings(): $CancellablePromise<models$0.Settings> {
     return $Call.ByID(3858900834).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
@@ -394,7 +400,7 @@ export function HandleExternalLaunch(args: string[]): $CancellablePromise<void> 
  */
 export function ImportConfig(passphrase: string, overwrite: boolean): $CancellablePromise<models$0.ImportConfigResult> {
     return $Call.ByID(1304044794, passphrase, overwrite).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType20($result);
     });
 }
 
@@ -412,13 +418,13 @@ export function InstallUpdateNow(): $CancellablePromise<void> {
 
 export function ListDebugClients(): $CancellablePromise<debugsrv$0.ClientPolicy[]> {
     return $Call.ByID(647525440).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
 export function ListDebugPermissionRequests(): $CancellablePromise<debugsrv$0.ClientPermissionRequest[]> {
     return $Call.ByID(3276909045).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType24($result);
     });
 }
 
@@ -433,7 +439,7 @@ export function ListLocalIPv4(): $CancellablePromise<string[]> {
  */
 export function ListSessions(): $CancellablePromise<models$0.SessionInfo[]> {
     return $Call.ByID(3098142536).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -442,7 +448,7 @@ export function ListSessions(): $CancellablePromise<models$0.SessionInfo[]> {
  */
 export function ListTunnels(): $CancellablePromise<models$0.TunnelInfo[]> {
     return $Call.ByID(2707611256).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -490,7 +496,7 @@ export function OpenTerminalWindow(sessionID: string, title: string): $Cancellab
 
 export function PreviewSSHConfig(path: string): $CancellablePromise<sshconfig$0.Preview[]> {
     return $Call.ByID(1946302277, path).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType30($result);
     });
 }
 
@@ -499,7 +505,7 @@ export function PreviewSSHConfig(path: string): $CancellablePromise<sshconfig$0.
  */
 export function QueryCommandHistory(serverID: string, prefix: string, limit: number): $CancellablePromise<models$0.CommandSuggestion[]> {
     return $Call.ByID(3104213552, serverID, prefix, limit).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType32($result);
     });
 }
 
@@ -558,6 +564,12 @@ export function RemoveTunnel(id: string): $CancellablePromise<void> {
  */
 export function RenameGroup(path: string, newLeaf: string): $CancellablePromise<void> {
     return $Call.ByID(145116658, path, newLeaf);
+}
+
+export function ReportWorkspaceActivity(): $CancellablePromise<$models.IdleLockState> {
+    return $Call.ByID(4269062645).then(($result: any) => {
+        return $$createType12($result);
+    });
 }
 
 /**
@@ -630,7 +642,7 @@ export function SaveCredential(c: models$0.Credential): $CancellablePromise<mode
  */
 export function SaveServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerNode> {
     return $Call.ByID(1630045467, node).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType17($result);
     });
 }
 
@@ -710,6 +722,12 @@ export function SelectSavePath(defaultName: string): $CancellablePromise<string>
  */
 export function SetCapability(capName: string, enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(295460677, capName, enabled);
+}
+
+export function SetIdleLockMinutes(minutes: number): $CancellablePromise<$models.IdleLockState> {
+    return $Call.ByID(1254075115, minutes).then(($result: any) => {
+        return $$createType12($result);
+    });
 }
 
 /**
@@ -797,7 +815,7 @@ export function SftpDownloadFolder(sessionID: string, remoteDir: string, localDi
  */
 export function SftpList(sessionID: string, path: string): $CancellablePromise<models$0.SFTPEntry[]> {
     return $Call.ByID(3744648664, sessionID, path).then(($result: any) => {
-        return $$createType33($result);
+        return $$createType34($result);
     });
 }
 
@@ -854,19 +872,19 @@ export function StartTrustedDebugSession(minutes: number): $CancellablePromise<{
  */
 export function StartTunnel(node: models$0.ServerNode, name: string, mode: string, localPort: number, remoteHost: string, remotePort: number): $CancellablePromise<models$0.TunnelInfo> {
     return $Call.ByID(1033131833, node, name, mode, localPort, remoteHost, remotePort).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
 export function StartTunnelAuthenticated(node: models$0.ServerNode, name: string, mode: string, localPort: number, remoteHost: string, remotePort: number, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.TunnelInfo> {
     return $Call.ByID(2647780340, node, name, mode, localPort, remoteHost, remotePort, phrases).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
 export function StartTunnelWithListenHost(node: models$0.ServerNode, name: string, mode: string, localPort: number, remoteHost: string, remotePort: number, listenHost: string, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.TunnelInfo> {
     return $Call.ByID(2796859816, node, name, mode, localPort, remoteHost, remotePort, listenHost, phrases).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -912,7 +930,7 @@ export function TerminalDirectory(sessionID: string): $CancellablePromise<string
  */
 export function TestServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(675809434, node).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
 }
 
@@ -922,13 +940,13 @@ export function TestServer(node: models$0.ServerNode): $CancellablePromise<model
  */
 export function TestServerLogin(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(1942956463, node).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
 }
 
 export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(392419702, node, phrases).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
 }
 
@@ -937,7 +955,7 @@ export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases:
  */
 export function TestServers(nodes: models$0.ServerNode[]): $CancellablePromise<models$0.ServerTestResult[]> {
     return $Call.ByID(1382418123, nodes).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType36($result);
     });
 }
 
@@ -978,13 +996,13 @@ export function UnregisterGlobalShortcut(shortcut: string): $CancellablePromise<
  */
 export function UpdateTunnel(id: string, node: models$0.ServerNode, name: string, mode: string, localPort: number, remoteHost: string, remotePort: number): $CancellablePromise<models$0.TunnelInfo> {
     return $Call.ByID(4194196822, id, node, name, mode, localPort, remoteHost, remotePort).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
 export function UpdateTunnelWithListenHost(id: string, node: models$0.ServerNode, name: string, mode: string, localPort: number, remoteHost: string, remotePort: number, listenHost: string, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.TunnelInfo> {
     return $Call.ByID(681094647, id, node, name, mode, localPort, remoteHost, remotePort, listenHost, phrases).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -1038,27 +1056,28 @@ const $$createType8 = $models.DesktopSession.createFrom;
 const $$createType9 = $Create.Array($Create.Any);
 const $$createType10 = sshx$0.HostTrustRecord.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = localterm$0.ShellOption.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = $Create.Map($Create.Any, $Create.Any);
-const $$createType15 = models$0.SecurityStatus.createFrom;
-const $$createType16 = models$0.ServerNode.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = models$0.Settings.createFrom;
-const $$createType19 = models$0.ImportConfigResult.createFrom;
-const $$createType20 = debugsrv$0.ClientPolicy.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = debugsrv$0.ClientPermissionRequest.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = models$0.SessionInfo.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = models$0.TunnelInfo.createFrom;
-const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = sshconfig$0.Preview.createFrom;
-const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = models$0.CommandSuggestion.createFrom;
-const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = models$0.SFTPEntry.createFrom;
-const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = models$0.ServerTestResult.createFrom;
-const $$createType35 = $Create.Array($$createType34);
+const $$createType12 = $models.IdleLockState.createFrom;
+const $$createType13 = localterm$0.ShellOption.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = $Create.Map($Create.Any, $Create.Any);
+const $$createType16 = models$0.SecurityStatus.createFrom;
+const $$createType17 = models$0.ServerNode.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = models$0.Settings.createFrom;
+const $$createType20 = models$0.ImportConfigResult.createFrom;
+const $$createType21 = debugsrv$0.ClientPolicy.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = debugsrv$0.ClientPermissionRequest.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = models$0.SessionInfo.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = models$0.TunnelInfo.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = sshconfig$0.Preview.createFrom;
+const $$createType30 = $Create.Array($$createType29);
+const $$createType31 = models$0.CommandSuggestion.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = models$0.SFTPEntry.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = models$0.ServerTestResult.createFrom;
+const $$createType36 = $Create.Array($$createType35);

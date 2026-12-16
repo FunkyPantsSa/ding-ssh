@@ -2795,22 +2795,32 @@ func (w *uiStateWatcher) run() {
 		w.close()
 		return
 	}
-	timer := time.NewTimer(uiWatchInterval)
-	defer timer.Stop()
 	ticker := time.NewTicker(uiWatchInterval)
 	defer ticker.Stop()
-	<-timer.C
+	w.watch(ticker.C)
+}
+
+func (w *uiStateWatcher) watch(ticks <-chan time.Time) {
 	failures := 0
 	lastRevision, lastView, lastLayout := "", "", ""
 	for {
+		select {
+		case <-w.stop:
+			return
+		case <-ticks:
+		}
+		if paused := w.srv.opts.UIWatchPaused; paused != nil && paused() {
+			failures = 0
+			continue
+		}
 		pollCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		res, err := w.fe.CallUI(pollCtx, OpUIRevision, nil)
 		cancel()
 		if err != nil {
 			failures++
 			logx.DebugSampled(uiWatcherFailLog, "[debugsrv/ui] UI 观察器轮询失败: failures=%d err=%v", failures, err)
-			if failures >= 5 {
-				logx.Warnf("[debugsrv/ui] UI 观察器连续 5 次轮询失败，停止: lastErr=%v", err)
+			if failures == 5 {
+				logx.Warnf("[debugsrv/ui] UI 观察器连续 5 次轮询失败，将继续重试: lastErr=%v", err)
 				// Keep the supervisor alive: a frontend reload can recover.
 			}
 		} else {
@@ -2847,11 +2857,6 @@ func (w *uiStateWatcher) run() {
 				}
 				lastView = view
 			}
-		}
-		select {
-		case <-w.stop:
-			return
-		case <-ticker.C:
 		}
 	}
 }

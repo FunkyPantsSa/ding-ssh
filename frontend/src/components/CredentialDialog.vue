@@ -108,7 +108,7 @@ function close() {
 <template>
   <Dialog v-model="show" :title="editing ? t('编辑凭证') : t('新建凭证')" :width="520" :close-disabled="saving">
     <div class="flex flex-col gap-4">
-      <p class="text-[12px] text-mist">{{ $t('保存常用用户名密码或私钥，新建服务器时可直接选择自动填充。') }}</p>
+      <p class="text-[12px] text-mist">{{ $t('保存常用用户名、密码或私钥，新建 SSH 连接时可选用。') }}</p>
 
       <div class="grid grid-cols-2 gap-3">
         <Field :label="$t('名称 *')" html-for="credential-name">

@@ -229,7 +229,7 @@ function onPanelKeydown(event: KeyboardEvent) {
         <div class="px-4 h-12 flex items-center justify-between shrink-0 inset-line-b">
           <div class="flex items-center gap-2">
             <Icon name="server" :size="16" extra-class="text-signal" />
-            <span class="text-[13px] font-semibold text-[var(--foreground)]">{{ $t('服务器') }}</span>
+            <span class="text-[13px] font-semibold text-[var(--foreground)]">{{ $t('快速连接') }}</span>
             <span class="text-[12px] text-mist">{{ items.length }}</span>
           </div>
           <Button variant="ghost" size="icon" :title="$t('收起')" :aria-label="$t('收起')" @click="ui.closeTerminalSidebar()">
@@ -247,7 +247,7 @@ function onPanelKeydown(event: KeyboardEvent) {
               type="text"
               class="qconn-search-input"
               :placeholder="$t(serialProfiles.enabled ? '搜索名称 / 主机 / 串口 / 分组…' : '搜索名称 / 主机 / 分组…')"
-              :aria-label="$t('搜索服务器')"
+              :aria-label="$t('搜索连接')"
             />
           </div>
         </div>
@@ -262,10 +262,10 @@ function onPanelKeydown(event: KeyboardEvent) {
             </div>
           </div>
           <div v-else-if="!items.length && !serialProfiles.error && !servers.error" class="px-3 py-8 text-center text-xs text-mist flex flex-col items-center gap-3">
-            <span>{{ $t('暂无服务器') }}</span>
-            <Button variant="primary" size="sm" @click="ui.showServers()">{{ $t('去添加服务器') }}</Button>
+            <span>{{ $t('暂无连接配置') }}</span>
+            <Button variant="primary" size="sm" @click="ui.showServers()">{{ $t('前往会话管理') }}</Button>
           </div>
-          <div v-if="items.length && !rows.length" class="px-3 py-8 text-center text-xs text-mist">{{ $t('无匹配服务器') }}</div>
+          <div v-if="items.length && !rows.length" class="px-3 py-8 text-center text-xs text-mist">{{ $t('没有匹配的连接') }}</div>
           <template v-for="row in rows" :key="rowKey(row)">
             <button
               v-if="row.kind === 'ungrouped'"
@@ -318,7 +318,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 
         <div class="p-2.5 shrink-0 inset-line-t">
           <Button variant="ghost" size="sm" class="w-full" @click="ui.showServers()">
-            <Icon name="server" :size="14" />{{ $t('管理服务器') }}</Button>
+            <Icon name="server" :size="14" />{{ $t('会话管理') }}</Button>
         </div>
       </aside>
     </Transition>

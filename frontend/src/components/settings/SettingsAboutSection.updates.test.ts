@@ -131,3 +131,20 @@ it('shows an up-to-date About result without either update prompt', async () => 
     wrapper.unmount()
   }
 })
+
+it('defers a floating result until unlock without repeating the check', async () => {
+  setStartupCheck(true)
+  vi.mocked(CheckUpdateWithProxy).mockResolvedValue({...result, manifest: {...result.manifest, commit: 'locked-update-commit'}} as any)
+  const wrapper = mount(UpdatePanel, {props: {suppressed: true}})
+  try {
+    await flushPromises()
+    expect(wrapper.find('.update-panel').exists()).toBe(false)
+    await wrapper.setProps({suppressed: false})
+    expect(wrapper.get('.update-panel').text()).toContain('发现新版本')
+    await wrapper.setProps({suppressed: true})
+    expect(wrapper.find('.update-panel').exists()).toBe(false)
+    expect(CheckUpdateWithProxy).toHaveBeenCalledTimes(1)
+  } finally {
+    wrapper.unmount()
+  }
+})

@@ -42,7 +42,7 @@ const groupCount = computed(() => new Set(items.value.map((server) => server.gro
 const onlineTabs = computed(() => sessions.tabs.filter(t => t.status === 'connected'))
 const shortcuts = [
   {get label() { return t("命令面板") }, get description() { return t("搜索并执行应用命令") }, icon: 'command', open: () => ui.openCommandPalette()},
-  {get label() { return t("新建服务器") }, get description() { return t(serialProfiles.enabled ? "保存新的连接配置" : "保存新的 SSH 连接") }, icon: 'plus', open: () => ui.requestNewServer()},
+  {get label() { return t("新建连接") }, get description() { return t(serialProfiles.enabled ? "保存新的连接配置" : "保存新的 SSH 连接") }, icon: 'plus', open: () => ui.requestNewServer()},
   {get label() { return t("SSH 隧道") }, get description() { return t("管理端口转发") }, icon: 'terminal', open: () => ui.showTunnel()},
   {get label() { return t("运行状态") }, get description() { return t("查看资源占用和渲染方式") }, icon: 'activity', open: () => ui.showSettings('about')},
   {get label() { return t("应用日志") }, get description() { return t("查看连接和诊断日志") }, icon: 'file', open: () => ui.showSettings('logs')},
@@ -66,7 +66,7 @@ function connect(server: ConnectionItem) {
         <div>
           <span class="home-eyebrow"><span class="home-live-dot"></span> {{ $t('SSH 工作区') }}</span>
           <h2>{{ $t('准备连接到哪里？') }}</h2>
-          <p>{{ $t('在一个安静、专注的工作区里管理服务器、终端与文件传输。') }}</p>
+          <p>{{ $t('管理连接、终端与文件传输。') }}</p>
         </div>
         <div class="home-hero-actions">
           <Button variant="primary" @click="emit('quickConnect')">
@@ -85,7 +85,7 @@ function connect(server: ConnectionItem) {
               <h3>{{ $t('常用服务器') }}</h3>
               <p class="home-panel-hint">{{ $t('按成功登录次数排序') }}</p>
             </div>
-            <button class="home-link" type="button" @click="emit('manageServers')">{{ $t('管理全部') }}<Icon name="arrow-right" :size="13" />
+            <button class="home-link" type="button" @click="emit('manageServers')">{{ $t('会话管理') }}<Icon name="arrow-right" :size="13" />
             </button>
           </div>
 
@@ -112,10 +112,10 @@ function connect(server: ConnectionItem) {
           </div>
           <div v-else class="home-empty">
             <span class="home-empty-icon"><Icon name="plus" :size="18" /></span>
-            <div v-if="servers.servers.length"><strong>{{ $t('还没有常用服务器') }}</strong><p>{{ $t('成功连接已保存的服务器后，这里会按登录次数更新。') }}</p></div>
-            <div v-else><strong>{{ $t('添加第一台服务器') }}</strong><p>{{ $t('保存连接信息，下次一键进入终端。') }}</p></div>
-            <Button v-if="servers.servers.length" variant="ghost" size="sm" @click="emit('quickConnect')">{{ $t('快速连接') }}</Button>
-            <Button v-else variant="ghost" size="sm" @click="ui.requestNewServer()">{{ $t('新建服务器') }}</Button>
+            <div v-if="items.length"><strong>{{ $t('还没有常用服务器') }}</strong><p>{{ $t('成功连接已保存的服务器后，这里会按登录次数更新。') }}</p></div>
+            <div v-else><strong>{{ $t('添加第一条连接') }}</strong><p>{{ $t('保存连接信息，下次一键进入终端。') }}</p></div>
+            <Button v-if="items.length" variant="ghost" size="sm" @click="emit('quickConnect')">{{ $t('快速连接') }}</Button>
+            <Button v-else variant="ghost" size="sm" @click="ui.requestNewServer()">{{ $t('新建连接') }}</Button>
           </div>
         </section>
 
@@ -136,7 +136,7 @@ function connect(server: ConnectionItem) {
             <span class="home-kicker">{{ $t('概览') }}</span>
             <h3>{{ $t('首页概览') }}</h3>
             <div class="home-stats">
-              <div><strong>{{ items.length }}</strong><span>{{ $t('服务器') }}</span></div>
+              <div><strong>{{ items.length }}</strong><span>{{ $t('连接配置') }}</span></div>
               <div><strong>{{ groupCount }}</strong><span>{{ $t('分组') }}</span></div>
               <div><strong>{{ sessions.tabs.length }}</strong><span>{{ $t('会话') }}</span></div>
             </div>
@@ -151,7 +151,7 @@ function connect(server: ConnectionItem) {
           <section class="home-status">
             <h3>{{ $t('最近连接') }}</h3>
             <button v-for="{server} in recentServers" :key="connectionKey(server)" class="home-server-row" @click="connect(server)"><span class="home-session-name" :title="server.name">{{ server.name }}</span> <Icon name="arrow-right" :size="14" /></button>
-            <p v-if="!recentServers.length">{{ $t('连接服务器后将在这里显示') }}</p>
+            <p v-if="!recentServers.length">{{ $t('打开已保存的连接后将在这里显示') }}</p>
           </section>
           </div>
           <button type="button" class="home-panel home-theme" @click="ui.showSettings('theme')">

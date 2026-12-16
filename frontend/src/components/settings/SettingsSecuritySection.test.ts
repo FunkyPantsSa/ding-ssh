@@ -1,7 +1,8 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {beforeEach, expect, it, vi} from 'vitest'
 import SettingsSecuritySection from './SettingsSecuritySection.vue'
-const mocks = vi.hoisted(() => ({status:vi.fn(), enable:vi.fn()}))
+const mocks = vi.hoisted(() => ({status:vi.fn(), enable:vi.fn(), timeout:vi.fn()}))
+vi.mock('../../../bindings/ding-ssh/internal/apphost/app',()=>({SetIdleLockMinutes:mocks.timeout}))
 vi.mock('../../services/security',()=>({securityService:{getStatus:mocks.status,enableMasterPassword:mocks.enable}}))
 vi.mock('./HostTrustSection.vue',()=>({default:{template:'<div />'}}))
 beforeEach(()=>vi.resetAllMocks())
@@ -17,6 +18,7 @@ it('shows loading instead of inventing locked and keyring states',async()=>{
  await flushPromises()
  expect(view.text()).toContain('保险库已解锁')
  expect(view.text()).toContain('主密码：未启用')
+ expect(view.get('#idle-timeout').attributes('disabled')).toBeDefined()
  expect(view.find('input').exists()).toBe(true)
  view.unmount()
 })
@@ -41,4 +43,21 @@ it('does not submit duplicate master password changes',async()=>{
  await button.trigger('click');await button.trigger('click')
  expect(mocks.enable).toHaveBeenCalledTimes(1)
  finish();await flushPromises();view.unmount()
+})
+
+it('persists idle timeout and restores the last saved value when saving fails', async () => {
+  mocks.status.mockResolvedValue({unlocked:true, masterPasswordEnabled:true, needsUnlock:false})
+  mocks.timeout.mockResolvedValueOnce({minutes:5, deadline:Date.now()+300000, revision:1, locked:false})
+    .mockRejectedValueOnce(new Error('save failed'))
+  const view = mount(SettingsSecuritySection)
+  await flushPromises()
+  const select = view.get<HTMLSelectElement>('#idle-timeout')
+  await select.setValue('5')
+  await flushPromises()
+  expect(mocks.timeout).toHaveBeenCalledWith(5)
+  await select.setValue('0')
+  await flushPromises()
+  expect(select.element.value).toBe('5')
+  expect(view.text()).toContain('save failed')
+  view.unmount()
 })

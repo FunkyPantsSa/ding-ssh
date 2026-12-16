@@ -46,14 +46,15 @@ function onMainKeydown(event: KeyboardEvent) {
       @keydown="onMainKeydown"
     >
       <span class="status shrink-0" :class="status" aria-hidden="true"></span>
-      <span class="min-w-0 flex-1">
-        <span class="server-name">
-          <span v-if="showProtocol" class="inline-flex items-center gap-1 mr-1 text-[11px] text-mist">
-            <Icon :name="node.kind === 'serial' ? 'terminal' : 'server'" :size="12" />{{ node.kind === 'serial' ? t('串口') : 'SSH' }}
-          </span>
-          {{ node.name }}
+      <span class="server-identity">
+        <span class="server-name">{{ node.name }}</span>
+        <span class="server-detail">
+          <template v-if="showProtocol">
+            <span class="server-protocol">{{ node.kind === 'serial' ? t('串口') : 'SSH' }}</span>
+            <span aria-hidden="true">·</span>
+          </template>
+          <span class="server-host font-mono" :title="connectionAddress(node)">{{ connectionAddress(node) }}</span>
         </span>
-        <span class="server-host font-mono">{{ connectionAddress(node) }}</span>
       </span>
     </button>
     <div class="server-row-meta">
@@ -168,21 +169,35 @@ function onMainKeydown(event: KeyboardEvent) {
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-.server-name {
-  display: block;
+.server-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.server-name,
+.server-host {
   overflow: hidden;
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.server-host {
-  display: block;
-  overflow: hidden;
+.server-name {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.server-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   color: var(--muted-foreground);
   font-size: 12px;
-  text-overflow: ellipsis;
+}
+.server-protocol {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .latency {

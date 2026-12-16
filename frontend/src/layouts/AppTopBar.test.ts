@@ -37,7 +37,7 @@ it('exposes named actions and reflects the tools toggle state', async () => {
     title: '终端', subtitle: '', navCollapsed: true, workspace: true,
     onlineCount: 2, contextVisible: false, sessionTabs: [],
   }, global: {mocks: {$t: (value: string) => value}, stubs: {Icon: true, Button: true}}})
-  expect(wrapper.find('[title="新建服务器"]').exists()).toBe(false)
+  expect(wrapper.find('[title="新建连接"]').exists()).toBe(false)
   await wrapper.get('[aria-label="展开导航"]').trigger('click')
   await wrapper.get('[aria-label="打开命令面板"]').trigger('click')
   const tools = wrapper.get('[aria-label="侧栏工具（SFTP / 运行状态）"]')

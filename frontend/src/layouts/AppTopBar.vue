@@ -185,7 +185,7 @@ function activeSessionStatusClass(): string {
     <div class="flex-1 min-w-0 flex justify-center px-2">
       <button class="searchbtn topbar-search" data-ui="command-trigger" :aria-label="$t('打开命令面板')" :title="$t('打开命令面板')" @click="emit('command')">
         <Icon name="search" :size="13" extra-class="text-[var(--primary)] shrink-0" />
-        <span class="grow truncate">{{ $t('搜索服务器、隧道与命令…') }}</span>
+        <span class="grow truncate">{{ $t('搜索连接、隧道与命令…') }}</span>
       </button>
     </div>
 

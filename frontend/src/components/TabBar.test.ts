@@ -52,7 +52,7 @@ it.each([false, true])('edits the saved server and reconnects the targeted tab, 
     .findAll('button').find(button => button.text() === label)!
 
   await target.trigger('contextmenu')
-  await menuButton('编辑服务器配置').trigger('click')
+  await menuButton('编辑连接配置').trigger('click')
   expect(ui.showServers).toHaveBeenCalledOnce()
   expect(ui.requestEditServer).toHaveBeenCalledExactlyOnceWith('saved-two')
 

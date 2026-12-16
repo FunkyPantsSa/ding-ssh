@@ -39,7 +39,7 @@ const ui = useUIStore()
 const groupDeleting = ref(false)
 const groupPaths = computed(() => collectGroupPaths(groupTree.value))
 
-/** 在“全部服务器”视图里给每行补一个分组路径标签；进入具体分组后由面包屑提供上下文。 */
+/** 在“全部连接”视图里给每行补一个分组路径标签；进入具体分组后由面包屑提供上下文。 */
 function groupLabelFor(node: ConnectionItem): string {
   return selection.value.kind === 'all' ? node.group.trim() : ''
 }
@@ -60,7 +60,7 @@ async function confirmDeleteGroup() {
     <div class="page-pad flex flex-col gap-4 min-h-0">
       <!-- 页面头：说明 + 在线统计（标题已在顶栏呈现，此处不重复） -->
       <div class="page-hero flex items-center justify-between gap-6 shrink-0">
-        <p class="text-[12.5px] text-mist leading-relaxed max-w-[560px]">{{ $t(serialProfiles.enabled ? '管理 SSH 服务器和本机串口连接。' : '添加、编辑与删除 SSH 节点，按分组组织并测试在线状态。') }}</p>
+        <p class="text-[12.5px] text-mist leading-relaxed max-w-[560px]">{{ $t(serialProfiles.enabled ? '管理 SSH 服务器和本机串口连接。' : '管理 SSH 连接、分组和在线状态。') }}</p>
         <div class="flex items-center gap-2 shrink-0">
           <span class="chip">
             <span class="dot"></span>
@@ -109,7 +109,7 @@ async function confirmDeleteGroup() {
                 <template #meta><span class="text-[11px] text-mist">{{ $t('按分组路径排序') }}</span></template>
               </GroupBreadcrumb>
             </div>
-            <div v-if="(servers.loading || serialProfiles.loading) && !allCount" class="flex flex-col" aria-busy="true" :aria-label="$t('正在加载服务器')">
+            <div v-if="(servers.loading || serialProfiles.loading) && !allCount" class="flex flex-col" aria-busy="true" :aria-label="$t('正在加载连接配置')">
               <div v-for="i in 6" :key="i" class="flex items-center gap-3 px-4 py-3">
                 <div class="skel w-2 h-2 rounded-full shrink-0"></div>
                 <div class="skel h-3 w-1/3"></div>
@@ -118,7 +118,7 @@ async function confirmDeleteGroup() {
             </div>
             <ErrorState
               v-if="servers.error"
-              :title="$t('服务器列表加载失败')"
+              :title="$t('SSH 连接加载失败')"
               :description="servers.error"
               @retry="refresh()"
             />
@@ -130,13 +130,13 @@ async function confirmDeleteGroup() {
             />
             <EmptyState
               v-if="!servers.loading && !serialProfiles.loading && !servers.error && !serialProfiles.error && filtered.length === 0"
-              :title="allCount ? t('没有匹配的服务器') : t('暂无服务器')"
-              :description="allCount ? t('换个关键词，或切换左侧分组试试。') : t('点击「新建服务器」添加节点，之后即可在终端页快速连接。')"
+              :title="allCount ? t('没有匹配的连接') : t('暂无连接配置')"
+              :description="allCount ? t('换个关键词，或切换左侧分组试试。') : t('保存连接配置后，可从「快速连接」打开。')"
             >
               <template #icon><Icon name="server" :size="32" extra-class="text-mist/40" /></template>
               <template v-if="!allCount" #actions>
                 <Button variant="primary" size="sm" data-testid="server-create-empty" @click="openNew">
-                  <Icon name="plus" :size="14" />{{ $t('新建服务器') }}</Button>
+                  <Icon name="plus" :size="14" />{{ $t('新建连接') }}</Button>
               </template>
             </EmptyState>
 
@@ -183,8 +183,8 @@ async function confirmDeleteGroup() {
       @clear-error="groupEditor && (groupEditor.error = '')"
     />
 
-    <Dialog :model-value="!!confirmNode" :title="$t('删除服务器')" :width="420" @update:model-value="(v) => { if (!v) confirmNode = null }">
-      <p class="text-[13px] text-mist leading-relaxed">{{ confirmNode?.kind === 'serial' ? t('删除「{0}」的保存配置？当前串口会话会继续运行。', [confirmNode.name]) : t('确认删除服务器「') + ' ' + confirmNode?.name + ' ' + t('」？此操作不可恢复。') }}</p>
+    <Dialog :model-value="!!confirmNode" :title="$t('删除连接配置')" :width="420" @update:model-value="(v) => { if (!v) confirmNode = null }">
+      <p class="text-[13px] text-mist leading-relaxed">{{ confirmNode?.kind === 'serial' ? t('删除「{0}」的保存配置？当前串口会话会继续运行。', [confirmNode.name]) : t('删除「{0}」的保存配置？此操作不可恢复。', [confirmNode?.name]) }}</p>
       <template #footer>
         <Button variant="ghost" @click="confirmNode = null">{{ $t('取消') }}</Button>
         <Button variant="danger" data-testid="server-delete-confirm" @click="remove">{{ $t('删除') }}</Button>
@@ -202,19 +202,19 @@ async function confirmDeleteGroup() {
           <p class="text-[13px] text-[var(--foreground)] leading-relaxed">{{ $t('删除「{0}」？', [groupDeleteTarget.path]) }}</p>
           <p class="text-[12px] text-mist leading-relaxed">
             <template v-if="groupDeleteTarget.childCount">
-              {{ $t('包含 {0} 台服务器、{1} 个直接子分组。', [String(groupDeleteTarget.total), String(groupDeleteTarget.childCount)]) }}
+              {{ $t('包含 {0} 条连接、{1} 个直接子分组。', [String(groupDeleteTarget.total), String(groupDeleteTarget.childCount)]) }}
             </template>
             <template v-else>
-              {{ $t('其中 {0} 台服务器将变为未分组。', [String(groupDeleteTarget.total)]) }}
+              {{ $t('其中 {0} 条连接将变为未分组。', [String(groupDeleteTarget.total)]) }}
             </template>
           </p>
           <label class="flex items-start gap-2 text-[12.5px] text-[var(--foreground-secondary)] leading-relaxed">
             <input v-model="groupDeleteTarget.keepChildren" type="radio" :value="false" class="mt-0.5" />
-            <span>{{ $t('删除分组及其子分组，服务器变为未分组') }}</span>
+            <span>{{ $t('删除分组及其子分组，连接移至未分组') }}</span>
           </label>
           <label v-if="groupDeleteTarget.childCount" class="flex items-start gap-2 text-[12.5px] text-[var(--foreground-secondary)] leading-relaxed">
             <input v-model="groupDeleteTarget.keepChildren" type="radio" :value="true" class="mt-0.5" />
-            <span>{{ $t('仅删除此分组，子分组上移一级、直属服务器移到上一级') }}</span>
+            <span>{{ $t('仅删除此分组，子分组和直属连接上移一级') }}</span>
           </label>
           <p v-if="groupDeleteTarget.error" class="text-[12px] text-[var(--destructive)]" role="alert">{{ groupDeleteTarget.error }}</p>
         </div>

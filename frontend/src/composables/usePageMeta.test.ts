@@ -10,7 +10,7 @@ vi.mock('../services/desktop-environment', () => ({isDesktop: () => false}))
 const cases = [
   ['home', '首页', '连接 · 会话 · 概览', 'Home', 'Connections · Sessions · Overview'],
   ['workspace', '终端', '终端 · 会话 · 文件', 'Terminal', 'Terminal · Sessions · Files'],
-  ['servers', '服务器管理', '节点 · 分组 · 在线状态', 'Server management', 'Servers · Groups · Online status'],
+  ['servers', '会话管理', '配置 · 分组 · 在线状态', 'Session management', 'Profiles · Groups · Online status'],
   ['tunnel', 'SSH 隧道', '本地 / 远程 / 动态转发', 'SSH tunnels', 'Local / Remote / Dynamic forwarding'],
   ['settings', '设置', '通用 · 连接说明 · 外观 · 安全 · 迁移', 'Settings', 'General · Connections · Appearance · Security · Migration'],
 ] as const

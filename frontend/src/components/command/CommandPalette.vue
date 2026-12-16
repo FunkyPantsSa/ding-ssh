@@ -25,7 +25,7 @@ type GroupName = string
 type CommandGroup = {name: GroupName; items: AppCommand[]; overflow?: number}
 
 function groupName(command: AppCommand): GroupName {
-  if (command.id.startsWith('connect-')) return t("服务器")
+  if (command.id.startsWith('connect-') || command.id.startsWith('serial-connect-')) return t("连接配置")
   if (command.section === t("导航")) return t("导航")
   return t("操作")
 }
@@ -66,9 +66,9 @@ const groups = computed<CommandGroup[]>(() => {
     result.push({get name() { return t("最近") }, items: recent})
     recent.forEach((command) => used.add(command.id))
   }
-  for (const name of [t("服务器"), t("操作"), t("导航")] as const) {
+  for (const name of [t("连接配置"), t("操作"), t("导航")] as const) {
     const all = matches.filter((command) => !used.has(command.id) && groupName(command) === name)
-    const cap = name === t("服务器") ? 50 : 60
+    const cap = name === t("连接配置") ? 50 : 60
     if (all.length) result.push({name, items: all.slice(0, cap), overflow: Math.max(0, all.length - cap)})
   }
   let remaining = 60
@@ -192,7 +192,7 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
     <div ref="dialog" class="modal command-palette" role="dialog" @keydown="keydown" aria-modal="true" :aria-label="$t('命令面板')" data-ui="command-palette">
       <div class="command-search">
         <Icon name="search" :size="15" class="command-search-icon" />
-        <input ref="input" v-model="query" :aria-label="$t('搜索命令或服务器')" role="combobox" aria-controls="command-results" :aria-activedescendant="activeId ? `command-${activeId}` : undefined" :aria-expanded="open" aria-autocomplete="list" :placeholder="$t('搜索命令、服务器或操作…')" />
+        <input ref="input" v-model="query" :aria-label="$t('搜索命令或连接')" role="combobox" aria-controls="command-results" :aria-activedescendant="activeId ? `command-${activeId}` : undefined" :aria-expanded="open" aria-autocomplete="list" :placeholder="$t('搜索命令、连接或操作…')" />
         <span class="kbd">ESC</span>
       </div>
       <div id="command-results" class="command-list" role="listbox">
@@ -215,7 +215,7 @@ onBeforeUnmount(() => { ++focusRevision; window.clearTimeout(debounceTimer); if 
           </template>
           <p v-if="group.overflow" class="command-more">{{ $t('还有') }} {{ group.overflow }} {{ $t('项，继续输入以筛选') }}</p>
         </section>
-        <div v-if="!flatItems.length" class="command-empty" data-ui="empty-state"><strong>{{ $t('无匹配命令') }}</strong><span>{{ $t('请检查拼写，或搜索“服务器”打开服务器管理。') }}</span></div>
+        <div v-if="!flatItems.length" class="command-empty" data-ui="empty-state"><strong>{{ $t('无匹配命令') }}</strong><span>{{ $t('请检查拼写，或搜索「会话管理」。') }}</span></div>
       </div>
     </div>
   </div>

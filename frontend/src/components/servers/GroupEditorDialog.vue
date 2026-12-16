@@ -132,7 +132,7 @@ function submit() {
           </template>
         </div>
       </div>
-      <p v-if="mode === 'rename'" class="hint">{{ $t('只修改当前层名称，子分组与服务器会自动跟随。') }}</p>
+      <p v-if="mode === 'rename'" class="hint">{{ $t('子分组和连接会随当前分组一起重命名路径。') }}</p>
       <p v-if="message" class="error" role="alert">{{ message }}</p>
     </div>
     <template #footer>

@@ -1,4 +1,5 @@
 {
+  "锁屏时间无效": "Invalid auto-lock timeout",
   "更新下载重定向无效": "Invalid update download redirect",
   "更新清单或签名过大": "Update manifest or signature is too large",
   "内置更新公钥无效": "Invalid embedded update public key",
