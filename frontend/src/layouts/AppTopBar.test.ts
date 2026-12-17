@@ -91,6 +91,16 @@ describe('AppTopBar session switcher', () => {
     wrapper.unmount()
   })
 
+  it('avoids a duplicate switcher with top tabs and hides remote tools for local sessions', async () => {
+    const local = {...tab('one', 'localhost'), kind: 'local' as const}
+    const wrapper = mountTopBar({tab: local, sessionTabs: [local], showSessionContext: false})
+    expect(wrapper.find('[data-ui="session-switcher"]').exists()).toBe(false)
+    await wrapper.setProps({workspace: true})
+    expect(wrapper.find('[title="监控看板"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('SFTP')
+    wrapper.unmount()
+  })
+
   it('hides the switcher in the workspace and when no sessions are open', () => {
     const active = tab('one', '10.0.0.1')
     const inWorkspace = mountTopBar({workspace: true, tab: active, sessionTabs: [active]})

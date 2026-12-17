@@ -875,6 +875,16 @@ async function setupZmodem(sessionId: string) {
 // 把已经写入终端的那几行擦掉（现象：横幅顶部缺行、且缓冲区里没有回滚内容可查）。
 let connectInFlight = false
 
+// 每个用户新开的标签只计一次成功登录。恢复、重新附着和重连只更新最近连接时间。
+let loginPending = !props.tab.sessionId && !props.tab.restored
+function recordConnection() {
+  const tab = props.tab
+  if (tab.kind === 'local' || tab.attached || tab.status !== 'connected') return
+  recordRecentServer({id: tab.node.id, name: tab.serverName, host: tab.host, connectedAt: Date.now()},
+    loginPending && reconnectMode.value !== 'auto')
+  loginPending = false
+}
+
 /** 建立连接（带重入保护，见下）。 */
 async function connect(keepBuffer = false): Promise<boolean> {
   if (connectInFlight) return false
@@ -1018,14 +1028,11 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     if (isWebMode()) openStream(result.sessionId)
     // Honor an SSH exit or transport loss delivered before Connect returned.
     if (props.tab.status === 'connecting') sessions.setStatus(props.tab.clientId, 'connected', '')
-    if (!isLocal && !attaching) recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()})
+    if (!attaching) recordConnection()
     if (!isLocal && !props.tab.attached) {
       await setupZmodem(result.sessionId)
-    }
-    // 本机会话无远程 SFTP / 系统监控
-    if (!isLocal && !props.tab.attached) {
       // 「登录后自动采集」开关关闭时，不在远端启动采集（status bar / 看板无数据）。
-      if (settings.sysInfoCollectEnabled) {
+      if (!disposed && props.tab.status === 'connected' && settings.sysInfoCollectEnabled) {
         disposers.push(onSysInfoSnapshot(result.sessionId, snap => cacheServerSnapshot(props.tab.node, snap)))
         void sysInfoService.start(result.sessionId).catch(() => {})
         disposers.push(() => {
@@ -1129,7 +1136,7 @@ async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean>
       await reconnect(sessionId, term.cols, term.rows)
       if (disposed || props.tab.status === 'disconnected' || props.tab.status === 'closed') return false
       sessions.setStatus(props.tab.clientId, 'connected', '')
-      recordRecentServer({id: props.tab.node.id, name: props.tab.serverName, host: props.tab.host, connectedAt: Date.now()}, mode !== 'auto')
+      recordConnection()
       await setupZmodem(sessionId)
       fit()
       return true

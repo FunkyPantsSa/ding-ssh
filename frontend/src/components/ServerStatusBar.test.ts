@@ -73,7 +73,7 @@ it('toggles between single snapshot and live refresh from one button', async () 
   wrapper.unmount()
 })
 
-it('keeps visible metrics while switching sessions and restores each session snapshot', async () => {
+it('shows only the current remote snapshot and skips local and connecting sessions', async () => {
   const wrapper = mount(ServerStatusBar, {
     props: {tab: {status: 'connected', sessionId: 'sess-1', node: {id: 'node-1'}} as never},
   })
@@ -83,8 +83,17 @@ it('keeps visible metrics while switching sessions and restores each session sna
   await wrapper.vm.$nextTick()
   expect(wrapper.findAll('.metric strong')[0]!.text()).toBe('23%')
 
+  service.start.mockClear()
+  await wrapper.setProps({tab: {kind: 'local', serverName: 'zsh', status: 'connected', sessionId: 'local'} as never})
+  expect(wrapper.text()).toContain('zsh')
+  expect(wrapper.find('.metric').exists()).toBe(false)
+  expect(snapshots.handlers['sess-1']).toBeUndefined()
+  expect(snapshots.handlers.local).toBeUndefined()
+  await wrapper.setProps({tab: {status: 'connecting', sessionId: 'sess-2', node: {id: 'node-2'}} as never})
+  expect(service.start).not.toHaveBeenCalled()
   await wrapper.setProps({tab: {status: 'connected', sessionId: 'sess-2', node: {id: 'node-2'}} as never})
-  expect(wrapper.findAll('.metric strong')[0]!.text()).toBe('23%')
+  expect(service.start).toHaveBeenCalledExactlyOnceWith('sess-2')
+  expect(wrapper.findAll('.metric strong')[0]!.text()).toBe('—')
 
   snapshots.handlers['sess-2']!({sessionId: 'sess-2', cpuUsage: 61, memUsedMb: 900, memTotalMb: 2000, diskUsage: [], netIfaces: [], uptime: '', collectedAt: 2})
   await wrapper.vm.$nextTick()

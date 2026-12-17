@@ -156,7 +156,6 @@ onMounted(() => {
       ui.requestNewServer()
     }),
     onWorkspaceAction('menu:quick-connect', () => {
-      ui.showWorkspace()
       ui.openTerminalSidebar()
     }),
     onWorkspaceAction('menu:import-config', () => {
@@ -241,7 +240,8 @@ watch(navCollapsed, (v) => {
 
 // 顶栏标签模式下，工作区临时收窄主导航，让会话标签成为主要切换入口。
 // 临时状态不写入用户的持久折叠偏好，离开该模式后自然恢复。
-const topTabWorkspace = computed(() => settings.tabBarPlacement === 'top' && ui.view === 'workspace' && sessions.tabs.length > 0)
+const showTopTabs = computed(() => settings.tabBarPlacement === 'top' && sessions.tabs.length > 0)
+const topTabWorkspace = computed(() => showTopTabs.value && ui.view === 'workspace')
 const topWorkspaceNavExpanded = ref(false)
 // 切换标签位置时同步主导航；首次载入设置仍保留用户的手动折叠偏好。
 watch(() => [settings.loaded, settings.tabBarPlacement] as const, ([loaded, placement], [previouslyLoaded, previousPlacement]) => {
@@ -273,9 +273,6 @@ const {pageTitle, pageSub} = usePageMeta(() => ui.view)
 
 const onlineCount = computed(() => sessions.tabs.filter(tab => tab.status === 'connected').length)
 const onlineNodeCount = computed(() => sessions.tabs.filter(tab => tab.kind !== 'serial' && tab.status === 'connected').length)
-
-// 标签页位置：side 时并入左侧导航，顶栏标签栏隐藏
-const sideTabs = computed(() => settings.tabBarPlacement === 'side' && sessions.tabs.length > 0)
 
 const activeConnected = computed(() => {
   const tab = sessions.activeTab
@@ -517,7 +514,7 @@ useHotkeys([
   ...Array.from({length: 9}, (_, index) => ({
     ...hotkeyById(`switch-tab-${index + 1}`),
     enabled: () => sessions.tabs.length > index,
-    run: (event: KeyboardEvent) => { event.preventDefault(); sessions.activateTab(sessions.tabs[index].clientId) },
+    run: (event: KeyboardEvent) => { event.preventDefault(); selectSession(sessions.tabs[index].clientId) },
   })),
   {...hotkeyById('toggle-sidebar'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); effectiveNavCollapsed.value = !effectiveNavCollapsed.value }},
   {...hotkeyById('toggle-context'), enabled: () => ui.view === 'workspace' && !!activeConnected.value, run: (event) => { event.preventDefault(); sessions.sftpVisible = !sessions.sftpVisible }},
@@ -612,7 +609,7 @@ function confirmRestore() {
   ui.showWorkspace()
   for (const id of settings.lastOpenServers) {
     const node = servers.servers.find((s) => s.id === id)
-    if (node) sessions.openTab(node)
+    if (node) sessions.openTab(node).restored = true
   }
 }
 
@@ -740,7 +737,7 @@ onBeforeUnmount(() => {
 
       <template #topbar>
         <!-- 顶栏模式：工作区会话标签优先于工具栏，工具栏不再重复会话名和状态。 -->
-        <TabBar v-if="topTabWorkspace && !sideTabs" />
+        <TabBar v-if="showTopTabs" />
         <AppTopBar
           :title="pageTitle"
           :subtitle="topTabWorkspace ? '' : pageSub"
@@ -768,7 +765,7 @@ onBeforeUnmount(() => {
 
                   <WorkspaceHome
                     v-show="ui.view === 'home' || (ui.view === 'workspace' && !sessions.tabs.length)"
-                    @quick-connect="ui.showWorkspace(); ui.openTerminalSidebar()"
+                    @quick-connect="ui.openTerminalSidebar()"
                     @manage-servers="ui.showServers()"
                   />
             <TerminalWorkspace :active="ui.view === 'workspace' && sessions.tabs.length > 0">

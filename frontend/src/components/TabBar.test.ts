@@ -247,7 +247,7 @@ describe('session tab keyboard controls', () => {
   it('returns to the workspace when a top tab is clicked from another page', async () => {
     ui.view = 'settings'
     const wrapper = mount(TabBar, {props: {side: false}, global: {stubs: {Icon: true}}})
-    expect(wrapper.get('[data-tab-id="one"] .tab-main').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-tab-id="one"] .tab-main').attributes('aria-pressed')).toBe('false')
 
     await wrapper.get('[data-tab-id="one"] .tab-main').trigger('click')
 

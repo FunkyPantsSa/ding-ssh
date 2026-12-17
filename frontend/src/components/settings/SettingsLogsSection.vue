@@ -205,25 +205,6 @@ onMounted(() => {
     </div>
 
     <div class="neo">
-      <div class="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-4 px-5 py-4">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-slate-200">{{ $t('日志级别') }}</p>
-          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('debug 会记录逐条调用细节（参数、耗时），信息最全但文件增长最快；日常用 info，复现问题时临时切到 debug 更省事。') }}</p>
-        </div>
-        <Select :model-value="settings.logLevel" :aria-label="$t('日志级别')" :disabled="saving" @update:model-value="onLogLevelChange">
-          <option v-for="opt in LOG_LEVEL_OPTIONS" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
-        </Select>
-      </div>
-      <div class="flex items-center justify-between gap-4 px-5 py-4 border-t border-slate-800/60">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-slate-200">{{ $t('记录 MCP / 调试 API 调用') }}</p>
-          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('记录每次 HTTP / MCP 调用的方法、工具名、状态码与耗时，方便核对 AI / 自动化到底做了什么；调用密集时日志体积增长较快，排障完记得关掉。') }}</p>
-        </div>
-        <ToggleSwitch :model-value="settings.logApiCalls" :disabled="saving" @update:model-value="(v: boolean) => applyLogOptions({apiLogEnabled: v})" />
-      </div>
-    </div>
-
-    <div class="neo">
       <div class="px-5 py-4 border-b border-slate-800/60">
         <p class="text-sm font-medium text-slate-200">{{ $t('维护') }}</p>
         <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('打开目录手动查看，或清理 / 导出。') }}</p>
@@ -247,6 +228,25 @@ onMounted(() => {
         <p v-if="logError" class="text-rose-400 break-all" role="alert">{{ logError }}</p>
         <p v-else-if="logMsg" class="text-emerald-400 break-all" role="status">{{ logMsg }}</p>
         <p v-if="exportPath" class="text-emerald-400 break-all">{{ $t('已导出诊断包：') }} <span class="font-mono">{{ exportPath }}</span> {{ $t('，可直接发给开发者。') }}</p>
+      </div>
+    </div>
+
+    <div class="neo">
+      <div class="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-4 px-5 py-4">
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-slate-200">{{ $t('日志级别') }}</p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('debug 会记录逐条调用细节（参数、耗时），信息最全但文件增长最快；日常用 info，复现问题时临时切到 debug 更省事。') }}</p>
+        </div>
+        <Select :model-value="settings.logLevel" :aria-label="$t('日志级别')" :disabled="saving" @update:model-value="onLogLevelChange">
+          <option v-for="opt in LOG_LEVEL_OPTIONS" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+        </Select>
+      </div>
+      <div class="flex items-center justify-between gap-4 px-5 py-4 border-t border-slate-800/60">
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-slate-200">{{ $t('记录 MCP / 调试 API 调用') }}</p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('记录每次 HTTP / MCP 调用的方法、工具名、状态码与耗时，方便核对 AI / 自动化到底做了什么；调用密集时日志体积增长较快，排障完记得关掉。') }}</p>
+        </div>
+        <ToggleSwitch :model-value="settings.logApiCalls" :disabled="saving" @update:model-value="(v: boolean) => applyLogOptions({apiLogEnabled: v})" />
       </div>
     </div>
 

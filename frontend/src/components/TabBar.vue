@@ -111,7 +111,7 @@ const tabItems = computed<TabBarItem[]>(() => {
 })
 
 /** 分屏组标签是否处于「工作区正在显示分屏」状态（用于高亮合并标签）。 */
-const splitActive = computed(() => sessions.splitShown)
+const splitActive = computed(() => ui.view === 'workspace' && sessions.splitShown)
 
 /** 点击合并标签：回到分屏布局并聚焦当前焦点格。 */
 function activateSplitGroup() {
@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 顶栏横向标签栏（默认） -->
+  <!-- 顶栏横向标签栏 -->
   <div v-if="!side" class="tabs no-scrollbar" data-ui="tabbar" data-keyboard-nav="horizontal" role="group" :aria-label="$t('会话')">
     <template v-for="item in tabItems" :key="item.key">
       <!-- 独立标签：点击切换、拖拽排序或拖到另一个标签上重合分屏 -->
@@ -512,7 +512,7 @@ onBeforeUnmount(() => {
         :data-tab-id="item.tab.clientId"
         :data-state="item.tab.status"
         :class="[
-          item.tab.clientId === sessions.activeId ? 'active' : '',
+          ui.view === 'workspace' && item.tab.clientId === sessions.activeId ? 'active' : '',
           draggingId === item.tab.clientId ? 'dragging' : '',
           dropState?.clientId === item.tab.clientId && dropState.position === 'before' ? 'drop-before' : '',
           dropState?.clientId === item.tab.clientId && dropState.position === 'after' ? 'drop-after' : '',
@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
         @dragover.prevent="onTabDragOver($event, item.tab.clientId)"
         @drop.prevent="onTabDrop($event, item.tab.clientId)"
       >
-        <button type="button" class="tab-main" :aria-pressed="item.tab.clientId === sessions.activeId" :aria-label="item.tab.serverName">
+        <button type="button" class="tab-main" :aria-pressed="ui.view === 'workspace' && item.tab.clientId === sessions.activeId" :aria-label="item.tab.serverName">
           <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusDot[item.tab.status] ?? 'bg-[var(--muted-foreground)]'"></span>
           <span class="truncate">{{ item.tab.serverName }}</span>
         </button>
@@ -590,7 +590,7 @@ onBeforeUnmount(() => {
         data-ui="new-session"
         :title="$t('新建会话…')"
         :aria-label="$t('新建会话…')"
-        @click="ui.showWorkspace(); ui.openTerminalSidebar()"
+        @click="ui.openTerminalSidebar()"
       ><Icon name="plus" :size="13" /></button>
     </div>
     <template v-for="item in tabItems" :key="item.key">

@@ -44,7 +44,7 @@ const shortcuts = [
   {get label() { return t("命令面板") }, get description() { return t("搜索并执行应用命令") }, icon: 'command', open: () => ui.openCommandPalette()},
   {get label() { return t("新建连接") }, get description() { return t(serialProfiles.enabled ? "保存新的连接配置" : "保存新的 SSH 连接") }, icon: 'plus', open: () => ui.requestNewServer()},
   {get label() { return t("SSH 隧道") }, get description() { return t("管理端口转发") }, icon: 'terminal', open: () => ui.showTunnel()},
-  {get label() { return t("运行状态") }, get description() { return t("查看资源占用和渲染方式") }, icon: 'activity', open: () => ui.showSettings('about')},
+  {get label() { return t("运行状态") }, get description() { return t("查看资源占用和渲染方式") }, icon: 'activity', open: () => ui.showSettings('performance')},
   {get label() { return t("应用日志") }, get description() { return t("查看连接和诊断日志") }, icon: 'file', open: () => ui.showSettings('logs')},
   {get label() { return t("导入导出") }, get description() { return t("迁移服务器与配置") }, icon: 'package', open: () => ui.showSettings('migrate')},
 ]

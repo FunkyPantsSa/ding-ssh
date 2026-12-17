@@ -24,7 +24,7 @@ const settings = useSettingsStore()
 const ui = useUIStore()
 
 const sideTabs = computed(() => settings.tabBarPlacement === 'side' && sessions.tabs.length > 0)
-const settingsPlacement = computed(() => settings.settingsPlacement === 'sidebar' ? 'sidebar' : 'bottom')
+const settingsPlacement = computed(() => settings.settingsPlacement === 'bottom' ? 'bottom' : 'sidebar')
 // 左侧导航区段（导航 / 会话 / 标签页）按用户配置的顺序渲染；「标签页」仅在侧栏模式下存在
 const navSections = computed<NavSectionKey[]>(() => {
   const order = settings.navSectionOrder.split(',').filter(Boolean) as NavSectionKey[]
@@ -70,6 +70,7 @@ function toggleCollapsed() {
 
 function onBrandClick() {
   if (props.collapsed) emit('update:collapsed', false)
+  else if (sessions.tabs.length) ui.showWorkspace()
   else ui.showHome()
 }
 </script>
@@ -83,8 +84,8 @@ function onBrandClick() {
         @pointerleave="cancelOpen"
         @focus="focusTrigger"
         :aria-expanded="!visuallyCollapsed"
-        :title="collapsed ? t('展开导航') : t('返回工作区')"
-        :aria-label="collapsed ? t('展开导航') : t('返回工作区')"
+        :title="collapsed ? t('展开导航') : sessions.tabs.length ? t('返回工作区') : t('首页')"
+        :aria-label="collapsed ? t('展开导航') : sessions.tabs.length ? t('返回工作区') : t('首页')"
         @click="onBrandClick"
       >
         <img :src="appLogo" alt="" class="brand-logo nav-logo" />
@@ -97,7 +98,7 @@ function onBrandClick() {
         class="ml-auto"
         :title="collapsed ? t('固定展开导航') : t('收起导航')"
         :aria-label="collapsed ? t('固定展开导航') : t('收起导航')"
-        @click="toggleCollapsed"
+        @click.stop="toggleCollapsed"
       >
         <Icon name="chevrons-left" :size="14" />
       </Button>
@@ -171,8 +172,8 @@ function onBrandClick() {
             class="nav-item"
             data-ui="nav-item-quick-connect"
             :title="$t('快速连接')"
-            :class="ui.terminalSidebarOpen && ui.view === 'workspace' ? 'active' : ''"
-            :aria-expanded="ui.terminalSidebarOpen && ui.view === 'workspace'"
+            :class="ui.terminalSidebarOpen ? 'active' : ''"
+            :aria-expanded="ui.terminalSidebarOpen"
             @click="ui.toggleQuickConnect()"
           >
             <Icon name="panel-left" :size="15" extra-class="nav-ico" />

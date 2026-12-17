@@ -37,7 +37,7 @@ describe('sidebar hover preview', () => {
   await view.get('[aria-label="固定展开导航"]').trigger('click')
   expect(view.emitted('update:collapsed')).toEqual([[false]]); view.unmount()
  })
- it('keeps settings at the bottom by default and honors an explicit navigation placement', async () => {
+ it('honors both bottom and navigation placements', async () => {
   const expanded = mount(AppSidebar, {props: {collapsed: false, onlineCount: 0}, global: {stubs: {Icon: true, TabBar: true}}})
   expect(expanded.find('.nav-body [data-ui="nav-item-settings"]').exists()).toBe(false)
   expect(expanded.find('.nav-foot-capsule [data-ui="nav-item-settings-bottom"]').exists()).toBe(true)

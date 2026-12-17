@@ -7,6 +7,7 @@ import {useSettingsStore} from '../stores/settings'
 import {useUIStore} from '../stores/ui'
 import {getDebugTerminal} from '../debug/registry'
 import {AttachWebSession, DetachWebSession, AttachDesktopSession} from '../services/backend'
+import {recordRecentServer} from '../services/recent'
 import {reconnect, sshService} from '../services/ssh'
 import type {ServerNode, SessionStatus} from '../types'
 
@@ -108,6 +109,22 @@ async function setup(local = false) {
   vi.mocked(AttachWebSession).mockClear()
   return {tab, retry: async () => {getDebugTerminal(tab.clientId)!.reconnect(); await flushPromises()}}
 }
+
+it.each([false, true])('counts only the first manual login per tab, restored=%s', async restored => {
+  const sessions = useSessionsStore()
+  const tab = sessions.openTab(node)
+  tab.restored = restored
+  wrapper = mount(TerminalView, {props: {tab: sessions.tabs[0]! as typeof tab}})
+  await flushPromises()
+  expect(recordRecentServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id: node.id}), !restored)
+  mocks.status!({status: 'disconnected'})
+  getDebugTerminal(tab.clientId)!.reconnect()
+  await flushPromises()
+  expect(recordRecentServer).toHaveBeenNthCalledWith(2, expect.anything(), false)
+  window.dispatchEvent(new CustomEvent('terminal:reconnect-active', {detail: tab.clientId}))
+  await flushPromises()
+  expect(recordRecentServer).toHaveBeenNthCalledWith(3, expect.anything(), false)
+})
 
 it('passes the shell directory to SFTP without changing the currently listed path', async () => {
   const {tab} = await setup()
@@ -216,6 +233,7 @@ it('shows automatic retry progress, errors and recovery in the same banner witho
   expect(reconnect).toHaveBeenCalledTimes(2)
   await vi.advanceTimersByTimeAsync(61)
   expect(reconnect).toHaveBeenCalledTimes(3)
+  expect(recordRecentServer).toHaveBeenCalledExactlyOnceWith(expect.anything(), false)
   expect(tab.status).toBe('connected')
   expect(banner.text()).toContain('已恢复连接')
   expect(wrapper!.get('.disconnect-banner').element).toBe(banner.element)

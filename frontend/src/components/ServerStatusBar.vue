@@ -6,6 +6,7 @@ import {t} from '../i18n'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from './Icon.vue'
 import {Tooltip} from './ui'
+import {localTerminalLabel} from '../services/web-runtime'
 import {copyText} from '../utils/clipboard'
 import {onSysInfoSnapshot, setSysInfoRealtime, sysInfoRealtimeFor, sysInfoService} from '../services/sysinfo'
 import {getDisplayRect} from '../utils/dom'
@@ -17,6 +18,11 @@ const props = defineProps<{tab?: SessionTab}>()
 
 const settings = useSettingsStore()
 
+const remoteId = computed(() => {
+  const tab = props.tab
+  if (!settings.sysInfoCollectEnabled || tab?.status !== 'connected' || tab.kind === 'local' || tab.kind === 'serial') return ''
+  return tab.sessionId
+})
 const snap = ref<SysInfoSnapshot | null>(null)
 const snapshotsBySession = new Map<string, SysInfoSnapshot>()
 const diskKey = ref('')
@@ -135,7 +141,7 @@ const updatedLabel = computed(() =>
 )
 
 /** 会话级实时刷新状态；未切换过的会话回落到全局默认。 */
-const realtime = computed(() => sysInfoRealtimeFor(props.tab?.sessionId, settings.sysInfoRealtimeEnabled))
+const realtime = computed(() => sysInfoRealtimeFor(remoteId.value, settings.sysInfoRealtimeEnabled))
 
 const updatedSuffix = computed(() =>
   updatedLabel.value ? `\n${t('更新于')} ${updatedLabel.value}` : '',
@@ -149,12 +155,12 @@ const liveTip = computed(() => {
 
 /** 单个按钮在「单次 / 实时」之间切换：只改当前会话，不写全局设置；切到实时时立刻补采一帧。 */
 function toggleRealtime() {
-  const id = props.tab?.sessionId
+  const id = remoteId.value
   if (!id) return
   const enabled = !realtime.value
   void setSysInfoRealtime(id, enabled)
     .then(() => {
-      if (enabled) void sysInfoService.start(id).catch(() => {})
+      if (enabled && id === remoteId.value) void sysInfoService.start(id).catch(() => {})
     })
     .catch(() => {})
 }
@@ -201,15 +207,13 @@ function bind(sessionId: string) {
   dispose?.()
   dispose = null
   closeMenu()
+  snap.value = snapshotsBySession.get(sessionId) ?? null
   if (!sessionId) return
   loadPrefs()
-  // Keep the last visible metrics while a newly selected session is being sampled.
-  // If this session was visited before, show its own cached snapshot immediately.
-  snap.value = snapshotsBySession.get(sessionId) ?? snap.value
   dispose = onSysInfoSnapshot(sessionId, (s) => {
     const current = mergeSnap(snapshotsBySession.get(sessionId) ?? null, s)
     snapshotsBySession.set(sessionId, current)
-    if (props.tab?.sessionId !== sessionId) return
+    if (remoteId.value !== sessionId) return
     snap.value = current
     if (!diskKey.value && snap.value.diskUsage?.length) {
       diskKey.value = snap.value.diskUsage[0].mountPoint
@@ -222,22 +226,15 @@ function bind(sessionId: string) {
       }
     }
   })
-  // 「登录后自动采集」开关关闭时，不启动远端采集（底部状态栏因此显示占位提示）。
-  if (settings.sysInfoCollectEnabled) {
-    void sysInfoService.start(sessionId).catch(() => {})
-  }
+  void sysInfoService.start(sessionId).catch(() => {})
 }
 
-watch(
-  () => props.tab?.sessionId,
-  (id) => bind(id || ''),
-  {immediate: true},
-)
+watch(remoteId, bind, {immediate: true})
 
 watch([diskKey, netKey], () => savePrefs())
 
 function onVis() {
-  if (props.tab?.sessionId) void sysInfoService.setIdle(props.tab.sessionId, document.hidden)
+  if (remoteId.value) void sysInfoService.setIdle(remoteId.value, document.hidden)
 }
 
 onMounted(() => {
@@ -263,7 +260,12 @@ function fmtMbps(v: number): string {
 
 <template>
   <footer class="status-bar" data-ui="statusbar">
-    <template v-if="tab?.status === 'connected' && tab.sessionId && settings.sysInfoCollectEnabled">
+    <template v-if="tab?.kind === 'local'">
+      <Icon name="monitor" :size="13" />
+      <span>{{ $t(localTerminalLabel()) }}</span>
+      <span v-if="tab.serverName !== $t(localTerminalLabel())" class="font-mono truncate">{{ tab.serverName }}</span>
+    </template>
+    <template v-else-if="remoteId">
       <div class="metric">
         <span>CPU</span>
         <strong>{{ hasCPU ? `${(snap?.cpuUsage ?? 0).toFixed(0)}%` : '—' }}</strong>

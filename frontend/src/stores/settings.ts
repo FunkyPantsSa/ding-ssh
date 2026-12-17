@@ -105,7 +105,7 @@ export const useSettingsStore = defineStore('settings', {
     // 上次关闭应用时打开的服务器 ID 列表（由工作区在标签增删时写入）
     lastOpenServers: [] as string[],
     tabBarPlacement: 'side' as TabBarPlacement,
-    settingsPlacement: 'bottom' as SettingsPlacement,
+    settingsPlacement: 'sidebar' as SettingsPlacement,
     rightClickAction: 'menu' as RightClickAction,
     navSectionOrder: 'nav,sessions,tabs' as NavSectionOrder,
     // 终端输出语义着色：默认「语义着色」（off 关 | auto 语义 | vivid 语义 + 强调）
@@ -186,8 +186,8 @@ export const useSettingsStore = defineStore('settings', {
       this.lastOpenServers = normalizeLastOpenServers(settings.lastOpenServers)
       // 缺省 / 非法值一律回落「左侧导航」（新默认）
       this.tabBarPlacement = settings.tabBarPlacement === 'top' ? 'top' : 'side'
-      // 默认将设置入口置底，保留用户明确选择的侧边栏位置。
-      this.settingsPlacement = settings.settingsPlacement === 'sidebar' ? 'sidebar' : 'bottom'
+      // 默认放在左侧导航，保留用户明确选择的底部位置。
+      this.settingsPlacement = settings.settingsPlacement === 'bottom' ? 'bottom' : 'sidebar'
       // 缺省 / 非法值一律回落「打开选项栏」
       this.rightClickAction = settings.rightClickAction === 'paste' ? 'paste' : 'menu'
       // 缺省 / 非法排列一律回落「导航 → 会话 → 标签页」
@@ -293,7 +293,7 @@ export const useSettingsStore = defineStore('settings', {
       await this.save()
     },
     async setSettingsPlacement(v: SettingsPlacement) {
-      this.settingsPlacement = v === 'sidebar' ? 'sidebar' : 'bottom'
+      this.settingsPlacement = v === 'bottom' ? 'bottom' : 'sidebar'
       await this.save()
     },
     async setRightClickAction(v: RightClickAction) {

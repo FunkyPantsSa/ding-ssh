@@ -72,14 +72,9 @@ export const useUIStore = defineStore('ui', {
     toggleTerminalSidebar() {
       this.terminalSidebarOpen = !this.terminalSidebarOpen
     },
-    // 快速连接入口：不在工作区时切回工作区并展开，已在工作区时切换展开/收起
+    // 打开浮层时保留当前页面，选择连接后才进入工作区。
     toggleQuickConnect() {
-      if (this.view !== 'workspace') {
-        this.view = 'workspace'
-        this.terminalSidebarOpen = true
-        return
-      }
-      this.terminalSidebarOpen = !this.terminalSidebarOpen
+      this.toggleTerminalSidebar()
     },
   },
 })

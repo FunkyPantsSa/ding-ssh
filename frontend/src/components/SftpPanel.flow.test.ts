@@ -1,6 +1,8 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {createPinia, setActivePinia} from 'pinia'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {useSessionsStore} from '../stores/sessions'
+import TransferHistoryPanel from './TransferHistoryPanel.vue'
 import SftpPanel from './SftpPanel.vue'
 import {useSettingsStore} from '../stores/settings'
 import {EventsOn} from '../services/desktop'
@@ -47,6 +49,17 @@ beforeEach(() => {
 })
 
 describe('SFTP flow', () => {
+  it('returns to the open SFTP panel when closing history', async () => {
+    const pinia = createPinia()
+    const sessions = useSessionsStore(pinia)
+    sessions.showRightPanel('transfers')
+    const wrapper = mount(TransferHistoryPanel, {global: {plugins: [pinia]}})
+    await wrapper.get('[aria-label="关闭传输历史"]').trigger('click')
+    expect(sessions.sftpVisible).toBe(true)
+    expect(sessions.rightPanel).toBe('sftp')
+    wrapper.unmount()
+  })
+
   it('selects files with arrows, opens folders with Enter, and returns from the keyboard menu', async () => {
     vi.mocked(sshService.sftpList).mockImplementation(async (_sid,dir) => dir === '/home'
       ? [{name:'logs',path:'/home/logs',isDir:true,size:0,modTime:0},{name:'notes.txt',path:'/home/notes.txt',isDir:false,size:1,modTime:0}]

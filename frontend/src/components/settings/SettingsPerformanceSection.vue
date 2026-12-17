@@ -215,11 +215,11 @@ onBeforeUnmount(() => {
 
     <div class="neo px-5 py-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3 whitespace-nowrap">
           <ToggleSwitch :model-value="monitoring" :aria-label="$t('暂停监控')" @update:model-value="updateMonitoring" />
           <span class="text-sm text-slate-300">{{ monitoring ? $t('监控中') : $t('已暂停') }}</span>
           <label class="text-xs text-slate-500" for="performance-interval">{{ $t('刷新频率') }}</label>
-          <Select id="performance-interval" :model-value="intervalMs" class="w-28" :disabled="!monitoring" @update:model-value="updateInterval">
+          <Select id="performance-interval" :model-value="intervalMs" class="basis-28 shrink-0" :disabled="!monitoring" @update:model-value="updateInterval">
             <option :value="1000">{{ $t('1 秒') }}</option><option :value="2000">{{ $t('2 秒') }}</option>
           </Select>
         </div>

@@ -3060,7 +3060,7 @@ func ctlDefaultSettings() models.Settings {
 	return models.Settings{
 		ConfirmTerminalUpload: true,
 		WebGLEnabled:          true,
-		CompletionEnabled:     true,
+		CompletionEnabled:     false,
 		CompletionNavHotkey:   "Alt+ArrowDown",
 		CompletionPanelLimit:  8,
 		SftpToTerminalSync:    true,

@@ -81,8 +81,8 @@ func TestJSONSettingsStoreSettingsPlacementDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取设置失败: %v", err)
 	}
-	if got.SettingsPlacement != models.SettingsPlacementBottom {
-		t.Fatalf("旧配置缺省设置按钮位置 = %q，期望 %q", got.SettingsPlacement, models.SettingsPlacementBottom)
+	if got.SettingsPlacement != models.SettingsPlacementSidebar {
+		t.Fatalf("旧配置缺省设置按钮位置 = %q，期望 %q", got.SettingsPlacement, models.SettingsPlacementSidebar)
 	}
 	if !got.TrayIconEnabled {
 		t.Fatalf("旧配置缺省托盘图标开启状态 = %v，期望 true", got.TrayIconEnabled)
@@ -423,11 +423,11 @@ func TestSQLiteSettingsStoreSettingsPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取设置失败: %v", err)
 	}
-	if settings.SettingsPlacement != models.SettingsPlacementBottom {
-		t.Fatalf("默认设置按钮位置 = %q，期望 %q", settings.SettingsPlacement, models.SettingsPlacementBottom)
+	if settings.SettingsPlacement != models.SettingsPlacementSidebar {
+		t.Fatalf("默认设置按钮位置 = %q，期望 %q", settings.SettingsPlacement, models.SettingsPlacementSidebar)
 	}
 
-	settings.SettingsPlacement = models.SettingsPlacementSidebar
+	settings.SettingsPlacement = models.SettingsPlacementBottom
 	if err := s.Save(settings); err != nil {
 		t.Fatalf("保存设置失败: %v", err)
 	}
@@ -435,8 +435,8 @@ func TestSQLiteSettingsStoreSettingsPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("重新读取设置失败: %v", err)
 	}
-	if reloaded.SettingsPlacement != models.SettingsPlacementSidebar {
-		t.Fatalf("落库后的设置按钮位置 = %q，期望 %q", reloaded.SettingsPlacement, models.SettingsPlacementSidebar)
+	if reloaded.SettingsPlacement != models.SettingsPlacementBottom {
+		t.Fatalf("落库后的设置按钮位置 = %q，期望 %q", reloaded.SettingsPlacement, models.SettingsPlacementBottom)
 	}
 
 	settings.SettingsPlacement = "invalid"
@@ -447,8 +447,8 @@ func TestSQLiteSettingsStoreSettingsPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("重新读取设置失败: %v", err)
 	}
-	if fallback.SettingsPlacement != models.SettingsPlacementBottom {
-		t.Fatalf("非法设置按钮位置 = %q，期望回落 %q", fallback.SettingsPlacement, models.SettingsPlacementBottom)
+	if fallback.SettingsPlacement != models.SettingsPlacementSidebar {
+		t.Fatalf("非法设置按钮位置 = %q，期望回落 %q", fallback.SettingsPlacement, models.SettingsPlacementSidebar)
 	}
 }
 
@@ -1094,6 +1094,10 @@ func TestBehaviorSettingsDefaultsAndRoundTrip(t *testing.T) {
 			if st.AutoStart || !st.ConfirmTerminalUpload || !st.ConfirmCloseTab || !st.ConfirmCloseApp || st.SmoothAnimations {
 				t.Fatalf("incorrect defaults: %+v", st)
 			}
+			if st.CompletionEnabled {
+				t.Fatal("command completion should default to off")
+			}
+			st.CompletionEnabled = true
 			st.AutoStart = true
 			st.ConfirmTerminalUpload = false
 			st.ConfirmCloseTab = false
@@ -1105,6 +1109,9 @@ func TestBehaviorSettingsDefaultsAndRoundTrip(t *testing.T) {
 			got, err := s.Get()
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !got.CompletionEnabled {
+				t.Fatal("explicitly enabled command completion was not preserved")
 			}
 			if !got.AutoStart || got.ConfirmTerminalUpload || got.ConfirmCloseTab || got.ConfirmCloseApp || !got.SmoothAnimations {
 				t.Fatal("explicit preferences were not preserved")

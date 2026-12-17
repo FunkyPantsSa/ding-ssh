@@ -142,12 +142,18 @@ function isCollapsed(key: string): boolean {
 function connect(node: ConnectionItem) {
   // 已收起（连点防抖）：面板收起后按钮仍短暂存在于 DOM，避免同一次连点开出多个标签
   if (!open.value) return
-  // 先收面板，下一帧再创建终端标签。
-  // TerminalView 挂载（xterm + WebGL 初始化）会同步占用主线程上百毫秒，
-  // 若与关闭动画同一帧执行，关闭动画要先被冻结一下再滑动，看起来「卡顿」。
-  // 关闭动画（transform/opacity）由合成器驱动，先启动后不受主线程阻塞影响。
+  // 等浮层退场后再初始化 xterm 和 WebGL，避免阻塞动画首帧。
+  pendingConnection = node
   ui.closeTerminalSidebar()
-  requestAnimationFrame(() => openItem(node))
+}
+
+let pendingConnection: ConnectionItem | undefined
+function finishClose() {
+  const node = pendingConnection
+  pendingConnection = undefined
+  if (!node) return
+  ui.showWorkspace()
+  openItem(node)
 }
 
 function isActiveNode(node: ConnectionItem): boolean {
@@ -220,12 +226,12 @@ function onPanelKeydown(event: KeyboardEvent) {
     <!-- 入口在左侧导航「快速连接」，此处仅负责浮层与遮罩。
          用 v-show 而非 v-if：面板常驻 DOM，开合只做位移/透明度合成，
          避免每次展开都重建（收起时销毁）整份服务器列表造成掉帧。 -->
-    <Transition name="fade">
+    <Transition name="qconn-mask">
       <div v-show="open" class="qconn-mask" @click="ui.closeTerminalSidebar()"></div>
     </Transition>
 
-    <Transition name="qconn">
-      <aside v-show="open" ref="panel" class="qconn" role="dialog" aria-modal="true" @keydown="onPanelKeydown" :aria-label="$t('快速连接')" data-ui="quick-connect">
+    <Transition name="qconn" @after-leave="finishClose" @leave-cancelled="pendingConnection = undefined">
+      <aside v-show="open" ref="panel" :inert="open ? undefined : true" class="qconn" role="dialog" aria-modal="true" @keydown="onPanelKeydown" :aria-label="$t('快速连接')" data-ui="quick-connect">
         <div class="px-4 h-12 flex items-center justify-between shrink-0 inset-line-b">
           <div class="flex items-center gap-2">
             <Icon name="server" :size="16" extra-class="text-signal" />
@@ -327,10 +333,10 @@ function onPanelKeydown(event: KeyboardEvent) {
 <style scoped>
 .qconn-search-input{height:30px}
 .search :deep(input.qconn-search-input){padding-left:32px}
-.qc-group{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 8px;border-radius:var(--radius-small);font-size:11.5px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--foreground-secondary)}
+.qc-group{flex:none;display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 8px;border-radius:var(--radius-small);font-size:11.5px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--foreground-secondary)}
 .qc-group:hover{background:var(--interactive-hover-bg);color:var(--foreground)}
 .qc-group-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .qc-count{min-width:17px;height:17px;padding:0 5px;display:grid;place-items:center;border-radius:var(--radius-small);background:var(--hover);color:var(--muted-foreground);font-family:var(--font-mono);font-size:10px;font-weight:400}
 .qc-chevron-empty{width:14px;height:14px;flex:none}
-.qconn-item{padding-left:8px}
+.qconn-item{flex:none;padding-left:8px}
 </style>

@@ -1,4 +1,4 @@
-import {createApp, defineComponent, h} from 'vue'
+import {createApp, defineComponent, h, ref} from 'vue'
 import {useSettingsStore} from '../stores/settings'
 import {Button, Dialog} from '../components/ui'
 import {t} from '../i18n'
@@ -24,16 +24,21 @@ function requestCloseConfirmation(title: string, message: string): Promise<boole
   const result = confirmationQueue.then(() => new Promise<boolean>(resolve => {
     const container = document.createElement('div')
     document.body.appendChild(container)
-    let settled = false
+    const open = ref(true)
+    let decision = false
     const finish = (confirmed: boolean) => {
-      if (settled) return
-      settled = true
-      resolve(confirmed)
-      queueMicrotask(() => { app.unmount(); container.remove() })
+      if (!open.value) return
+      decision = confirmed
+      open.value = false
     }
     const app = createApp(defineComponent({setup() {
       return () => h(Dialog, {
-        modelValue: true,
+        modelValue: open.value,
+        onAfterLeave: () => {
+          app.unmount()
+          container.remove()
+          resolve(decision)
+        },
         title,
         width: 440,
         initialFocus: '[data-close-cancel]',

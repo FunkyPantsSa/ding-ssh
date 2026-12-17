@@ -14,7 +14,7 @@ const props = withDefaults(defineProps<{title?: string; closeOnOverlay?: boolean
   closeDisabled: false,
   width: 560,
 })
-const emit = defineEmits<{close: []}>()
+const emit = defineEmits<{close: []; afterLeave: []}>()
 const panel = ref<HTMLElement | null>(null)
 const titleId = `ui-dialog-title-${useId()}`
 let lastActive: HTMLElement | null = null
@@ -119,33 +119,41 @@ onBeforeUnmount(cleanup)
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ui-dialog-root" @mousedown.self="closeOnOverlay && close()">
-      <section
-        ref="panel"
-        class="ui-dialog"
-        role="dialog"
-        aria-modal="true"
-        :aria-labelledby="title ? titleId : undefined"
-        :aria-label="title ? undefined : t('对话框')"
-        tabindex="-1"
-        data-keyboard-nav="grid"
-        @keydown="navigateKeyboardFocus($event, panel!)"
-        :style="{width: typeof width === 'number' ? `min(${width}px, 100%)` : width}"
-      >
-        <header v-if="title || $slots.header">
-          <slot name="header"><h2 :id="titleId">{{ title }}</h2></slot>
-          <button v-if="showClose" type="button" class="ui-dialog-close" :aria-label="$t('关闭对话框')" @click="close">×</button>
-        </header>
-        <div class="ui-dialog-body"><slot /></div>
-        <footer v-if="$slots.footer" data-keyboard-nav="horizontal"><slot name="footer" /></footer>
-      </section>
-    </div>
+    <Transition name="dialog" appear @before-leave="el => el.setAttribute('inert', '')" @after-leave="emit('afterLeave')">
+      <div v-if="open" class="ui-dialog-root" @mousedown.self="closeOnOverlay && close()">
+        <section
+          ref="panel"
+          class="ui-dialog"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="title ? titleId : undefined"
+          :aria-label="title ? undefined : t('对话框')"
+          tabindex="-1"
+          data-keyboard-nav="grid"
+          @keydown="navigateKeyboardFocus($event, panel!)"
+          :style="{width: typeof width === 'number' ? `min(${width}px, 100%)` : width}"
+        >
+          <header v-if="title || $slots.header">
+            <slot name="header"><h2 :id="titleId">{{ title }}</h2></slot>
+            <button v-if="showClose" type="button" class="ui-dialog-close" :aria-label="$t('关闭对话框')" @click="close">×</button>
+          </header>
+          <div class="ui-dialog-body"><slot /></div>
+          <footer v-if="$slots.footer" data-keyboard-nav="horizontal"><slot name="footer" /></footer>
+        </section>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
 <style scoped>
 .ui-dialog-root{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:var(--space-4);background:var(--overlay)}
 .ui-dialog{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:var(--space-5);background:var(--surface-overlay-bg);backdrop-filter:var(--glass-overlay-filter, none);-webkit-backdrop-filter:var(--glass-overlay-filter, none);border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);box-shadow:var(--shadow-pop)}
+.dialog-enter-active { transition: opacity var(--duration-slow) ease-out; }
+.dialog-leave-active { transition: opacity var(--duration-base) ease-in; pointer-events: none; }
+.dialog-enter-active .ui-dialog { transition: transform var(--duration-slow) var(--ease-out); }
+.dialog-leave-active .ui-dialog { transition: transform var(--duration-base) ease-in; }
+.dialog-enter-from, .dialog-leave-to { opacity: 0; }
+.dialog-enter-from .ui-dialog, .dialog-leave-to .ui-dialog { transform: translateY(5px) scale(.988); }
 .ui-dialog:focus{outline:none}
 .ui-dialog:focus-visible{outline:2px solid var(--focus-ring-color);outline-offset:2px}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3)}

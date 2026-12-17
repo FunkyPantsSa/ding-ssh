@@ -1456,7 +1456,7 @@ html[data-tone="light"] .topbar-chip-btn.active {
   position: fixed;
   inset: var(--window-titlebar-h, 0px) 0 0 var(--nav-w);
   z-index: 40;
-  background: var(--overlay);
+  background: color-mix(in srgb, var(--overlay) 55%, transparent);
   /* 继承界面缩放：面板/遮罩 Teleport 到 body，不继承 .app-shell 的 zoom，
      否则导航放大后右边界外移，遮罩与面板会停在未缩放的导航宽度处。 */
   zoom: var(--ui-zoom, 1);
@@ -1466,7 +1466,7 @@ html[data-tone="light"] .topbar-chip-btn.active {
 .qconn {
   position: fixed;
   left: calc(var(--nav-w) + 12px); top: calc(var(--window-titlebar-h, 0px) + 10px); bottom: 10px;
-  width: var(--qconn-w);
+  width: min(var(--qconn-w), calc(100% - var(--nav-w) - 24px));
   z-index: 50;
   zoom: var(--ui-zoom, 1);
   display: flex;
@@ -1617,12 +1617,21 @@ html[data-tone="light"] ::-webkit-scrollbar-thumb:hover {
 .fade-rise { animation: fadeRise 150ms var(--ease); }
 .fade-enter-active, .fade-leave-active { transition: opacity var(--duration-base) ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
-.qconn-enter-active, .qconn-leave-active {
-  transition: transform var(--dur-slow) var(--ease);
-  /* 动画期间提升为独立合成层：位移不重绘下方 WebGL 终端 */
-  will-change: transform;
+/* 短距离浮入，避免面板横穿导航栏。遮罩与面板同帧退场。 */
+.qconn-enter-active, .qconn-mask-enter-active {
+  transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-base) ease-out;
 }
-.qconn-enter-from, .qconn-leave-to { transform: translateX(calc(-1 * var(--qconn-w))); }
+.qconn-leave-active, .qconn-mask-leave-active {
+  transition: transform var(--duration-base) ease-in, opacity var(--duration-base) ease-in;
+  pointer-events: none;
+}
+.qconn-enter-from, .qconn-leave-to { transform: translate3d(-10px, 0, 0); opacity: 0; }
+.qconn-mask-enter-from, .qconn-mask-leave-to { opacity: 0; }
+
+/* v-show 切换页面和终端时只过渡透明度，保持终端尺寸与点击坐标稳定。 */
+@keyframes view-in { from { opacity: .72; } to { opacity: 1; } }
+.app-layout-main section[data-ui="main"] > :not(.terminal-workspace),
+.terminal-slot:not(.split) { animation: view-in var(--duration-base) ease-out; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -1744,6 +1753,12 @@ html[data-tone="light"] .status-bar {
   border: 1px solid color-mix(in srgb, var(--accent-border) 32%, var(--border-default));
   border-radius: var(--radius-card, 16px);
   box-shadow: var(--shadow-floating);
+}
+/* 快速连接在终端上滑动时不逐帧采样背后的 WebGL 画面。 */
+:root body .qconn {
+  background: color-mix(in srgb, var(--surface-overlay-bg) 22%, var(--workspace-bg));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 /* Config popover: same themed overlay material with a slightly stronger accent edge. */
 :root body .config-popover.config-popover{

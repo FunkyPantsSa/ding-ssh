@@ -19,6 +19,9 @@ void dingSetAppearance(void *nativeWindow, int tone, int glassEnabled) {
         if (@available(macOS 10.14, *)) appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     }
     window.appearance = appearance;
+    // Let AppKit animate ordering even for the frameless terminal windows.
+    window.animationBehavior = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+        ? NSWindowAnimationBehaviorNone : NSWindowAnimationBehaviorDocumentWindow;
     BOOL enabled = glassEnabled != 0;
     // The backdrop is a sibling below WKWebView. Leave any effects inside
     // WebKit's own view hierarchy untouched.

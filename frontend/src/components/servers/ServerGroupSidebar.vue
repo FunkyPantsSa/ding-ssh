@@ -107,18 +107,38 @@ function ungroupedTarget(): GroupSelection {
       <p v-else class="px-2 py-3 text-[11.5px] leading-relaxed text-mist/80">{{ $t('还没有分组，点击上方 + 新建。') }}</p>
     </div>
 
-    <div class="p-2 shrink-0 inset-line-t">
-      <p class="mb-1.5 px-1 text-[11px] leading-snug text-mist/70">{{ $t('将右侧的连接拖到分组即可移动') }}</p>
-      <Button variant="ghost" size="sm" class="w-full" @click="emit('createRoot')">
-        <Icon name="plus" :size="14" />{{ $t('新建分组') }}
+    <footer class="group-footer">
+      <Button class="create-group" @click="emit('createRoot')">
+        <Icon name="folder-plus" :size="15" />{{ $t('新建分组') }}
       </Button>
-    </div>
+      <p>{{ $t('拖动连接到分组即可移动') }}</p>
+    </footer>
   </aside>
 </template>
 
 <style scoped>
 .server-sidebar {
   width: 236px;
+}
+.group-footer {
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-subtle);
+  text-align: center;
+  font-size: var(--text-2xs);
+  color: var(--muted-foreground);
+  text-wrap: balance;
+}
+.group-footer .create-group {
+  width: 100%;
+  margin-bottom: 7px;
+  font-size: var(--text-xs);
+  color: var(--primary-hover);
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.group-footer .create-group:hover {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
 }
 .group-search :deep(.ui-input) {
   height: 28px;

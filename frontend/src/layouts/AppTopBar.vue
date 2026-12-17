@@ -193,7 +193,7 @@ function activeSessionStatusClass(): string {
     <div class="flex items-center gap-1.5 shrink-0">
       <Button v-if="isWebMode()" variant="ghost" size="sm" @click="logoutWeb">{{ $t('退出登录') }}</Button>
       <div
-        v-if="!workspace && sessionTabs.length"
+        v-if="!workspace && showSessionContext && sessionTabs.length"
         ref="sessionSwitcherRoot"
         class="session-switcher"
         data-ui="session-switcher"
@@ -261,7 +261,7 @@ function activeSessionStatusClass(): string {
       </Teleport>
 
       <button
-        v-if="workspace && tab?.kind !== 'serial'"
+        v-if="workspace && tab?.kind !== 'serial' && tab?.kind !== 'local'"
         class="topbar-chip-btn"
         :class="contextVisible && (!rightPanel || rightPanel === 'sftp') ? 'active' : ''"
         :aria-label="$t('侧栏工具（SFTP / 运行状态）')"
@@ -274,7 +274,7 @@ function activeSessionStatusClass(): string {
       </button>
 
       <button
-        v-if="workspace && tab?.kind !== 'serial'"
+        v-if="workspace && tab?.kind !== 'serial' && tab?.kind !== 'local'"
         class="topbar-chip-btn"
         :class="contextVisible && rightPanel === 'sysinfo' ? 'active' : ''"
         :aria-pressed="contextVisible && rightPanel === 'sysinfo'"

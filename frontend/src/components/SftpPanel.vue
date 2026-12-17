@@ -913,7 +913,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="transfers.length" class="shrink-0 p-3 flex flex-col gap-2 inset-line-t">
+    <TransitionGroup name="transfer" tag="div" class="transfer-list shrink-0 flex flex-col gap-2">
       <div v-for="t in transfers" :key="t.key" class="grid grid-cols-[1fr_auto] gap-1 text-[12px]">
         <span class="truncate text-[var(--foreground)]">{{ t.direction === 'upload' ? '↑' : '↓' }} {{ t.name }}</span>
         <span class="flex items-center gap-2">
@@ -923,7 +923,7 @@ onBeforeUnmount(() => {
           </span>
         </span>
         <div class="prog col-span-2" :class="{indeterminate: !t.done && !t.error && percent(t) === 0}">
-          <i :style="{width: (percent(t) === 0 && !t.done ? 30 : percent(t)) + '%'}"></i>
+          <i :style="{transform: 'scaleX(' + percent(t) / 100 + ')'}"></i>
         </div>
         <div class="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-mist">
           <span>{{ t.total ? `${fmtSize(t.transferred)} / ${fmtSize(t.total)}` : t.done ? translate('完成') : fmtSize(t.transferred) }}</span>
@@ -938,7 +938,7 @@ onBeforeUnmount(() => {
           <Button variant="ghost" size="icon" :aria-label="$t('关闭')" @click="dismissTransfer(t.key)"><Icon name="close" :size="12" /></Button>
         </div>
       </div>
-    </div>
+    </TransitionGroup>
 
     <Teleport to="body">
       <div
@@ -975,6 +975,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.transfer-list:not(:empty) { padding: 12px; border-top: 1px solid var(--border-subtle); max-height: 45%; overflow-y: auto; }
+.transfer-enter-active, .transfer-leave-active { transition: opacity var(--duration-base) ease, transform var(--duration-slow) var(--ease-out); }
+.transfer-enter-from, .transfer-leave-to { opacity: 0; transform: translateY(6px); }
+.transfer-leave-active { pointer-events: none; }
+.transfer-list .prog > i { transform-origin: left; transition: transform var(--duration-slow) linear; }
 .sftp-navigation{gap:2px;padding-top:6px;padding-bottom:2px}
 .sftp-navigation :deep(.ui-button-icon){height:28px;width:28px;color:var(--muted-foreground)}
 .sftp-crumb{flex:0 1 auto;min-width:12px;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 2px;color:var(--muted-foreground)}

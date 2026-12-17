@@ -107,13 +107,10 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
   <div class="tool" data-ui="context-panel">
     <div class="tool-head tool-head-light">
       <div class="flex items-center gap-1.5 font-medium text-xs text-[var(--foreground)]">
-        <Button variant="ghost" size="icon" class="mr-0.5 -ml-1 h-6 w-6" :title="$t('返回 SFTP')" @click="sessions.showRightPanel('sftp')">
-          <Icon name="arrow-left" :size="13" />
-        </Button>
-        <Icon name="history" :size="13" class="text-[var(--primary)]" />
+        <Icon name="clock" :size="14" class="text-[var(--primary)]" />
         <span>{{ $t('文件传输历史') }}</span>
       </div>
-      <Button variant="ghost" size="icon" class="ml-auto" :title="$t('收起')" :aria-label="$t('收起侧栏')" @click="sessions.sftpVisible = false">
+      <Button variant="ghost" size="icon" class="ml-auto" :title="$t('返回 SFTP')" :aria-label="$t('关闭传输历史')" @click="sessions.showRightPanel('sftp')">
         <Icon name="close" :size="14" />
       </Button>
     </div>
@@ -133,7 +130,6 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
         @click="transfers.clear()"
       >
         <Icon name="trash" :size="13" />{{ $t('清空') }}</Button>
-      <Button variant="ghost" size="sm" :class="transfers.records.length ? '' : 'ml-auto'" @click="sessions.showRightPanel('sftp')">{{ $t('返回') }}</Button>
     </div>
 
     <!-- 方向筛选 -->

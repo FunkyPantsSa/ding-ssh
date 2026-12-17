@@ -27,7 +27,9 @@ it('focuses search, moves to results, protects IME Enter, and restores focus aft
   const trigger = document.createElement('button'); document.body.append(trigger); trigger.focus()
   const wrapper = mount(QuickConnectPanel, {attachTo: document.body, global: {plugins: [pinia], stubs: {Transition: false}}})
   try {
-    ui.openTerminalSidebar()
+    ui.showServers()
+    ui.toggleQuickConnect()
+    expect(ui.view).toBe('servers')
     await flushPromises()
     const panel = document.querySelector<HTMLElement>('[data-ui="quick-connect"]')!
     const input = panel.querySelector<HTMLInputElement>('input')!
@@ -45,10 +47,12 @@ it('focuses search, moves to results, protects IME Enter, and restores focus aft
     await press('Escape')
     expect(ui.terminalSidebarOpen).toBe(false)
     expect(document.activeElement).toBe(trigger)
+    expect(ui.view).toBe('servers')
     ui.openTerminalSidebar(); await flushPromises()
     input.value = 'Beta'; input.dispatchEvent(new Event('input', {bubbles: true})); await flushPromises()
     await press('Enter')
     expect(openTab).toHaveBeenCalledTimes(1)
+    expect(ui.view).toBe('workspace')
     expect(openTab).toHaveBeenCalledWith(expect.objectContaining({name: 'Beta'}))
     expect(ui.terminalSidebarOpen).toBe(false)
   } finally { wrapper.unmount() }
