@@ -507,10 +507,21 @@ const hotkeyById = (id: string) => {
   return definition
 }
 
+const closeTabShortcut = {
+  ...hotkeyById('close-tab'),
+  enabled: () => !needsUnlock.value && !workspaceShielded.value && ui.view === 'workspace' && !!sessions.activeId,
+  run(event: KeyboardEvent) {
+    event.preventDefault()
+    if (!event.repeat) sessions.closeTab(sessions.activeId)
+  },
+}
+
 useHotkeys([
   {...hotkeyById('command-palette'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); ui.cmdOpen ? closeCmd() : openCmd() }},
   {...hotkeyById('close-overlay'), run: () => { closeCmd(); ui.closeTerminalSidebar() }},
-  {...hotkeyById('close-tab'), enabled: () => ui.view === 'workspace' && !!sessions.activeId, run: (event) => { event.preventDefault(); sessions.closeTab(sessions.activeId) }},
+  closeTabShortcut,
+  // Keep the previous shortcut when the native window menu doesn't consume it.
+  ...(closeTabShortcut.keys === 'Mod+W' ? [] : [{...closeTabShortcut, keys: 'Mod+W'}]),
   ...Array.from({length: 9}, (_, index) => ({
     ...hotkeyById(`switch-tab-${index + 1}`),
     enabled: () => sessions.tabs.length > index,

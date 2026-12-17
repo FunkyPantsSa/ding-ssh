@@ -57,7 +57,7 @@ describe('sidebar hover preview', () => {
   await management.trigger('click')
   expect(mockUI.showServers).toHaveBeenCalledTimes(1)
   const create = expanded.get('[data-ui="nav-item-new-server"]')
-  expect(create.get('.nav-text').text()).toBe('新建连接')
+  expect(create.get('.nav-text').text()).toBe('新建会话')
   await create.trigger('click')
   expect(mockUI.requestNewServer).toHaveBeenCalledTimes(1)
   expanded.unmount()

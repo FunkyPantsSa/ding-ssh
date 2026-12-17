@@ -54,7 +54,7 @@ const emit = defineEmits<{
         <Icon name="key" :size="14" />{{ $t('保存的凭证') }}
       </Button>
       <Button variant="secondary" size="sm" @click="emit('importConfig')">{{ $t('导入 SSH Config') }}</Button>
-      <Button variant="primary" size="sm" data-testid="server-create" @click="emit('create')"><Icon name="plus" :size="14" />{{ $t('新建连接') }}</Button>
+      <Button variant="primary" size="sm" data-testid="server-create" @click="emit('create')"><Icon name="plus" :size="14" />{{ $t('新建会话') }}</Button>
     </div>
   </div>
 </template>

@@ -182,11 +182,11 @@ function onBrandClick() {
           <button
             class="nav-item"
             data-ui="nav-item-new-server"
-            :title="$t('新建连接')"
+            :title="$t('新建会话')"
             @click="ui.requestNewServer()"
           >
             <Icon name="plus" :size="15" extra-class="nav-ico" />
-            <span class="nav-text">{{ $t('新建连接') }}</span>
+            <span class="nav-text">{{ $t('新建会话') }}</span>
           </button>
         </template>
 

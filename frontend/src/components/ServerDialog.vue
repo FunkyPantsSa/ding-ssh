@@ -10,6 +10,7 @@ import {t} from '../i18n'
 
 import {computed, onMounted, reactive, ref, watch} from 'vue'
 import Icon from './Icon.vue'
+import {KeyRound, Route, Server} from 'lucide-vue-next'
 import {sshService} from '../services/ssh'
 import {useCredentialsStore} from '../stores/credentials'
 import {useServersStore} from '../stores/servers'
@@ -101,6 +102,21 @@ const form = reactive<ServerNode>({
   envVars: {},
 })
 
+const jumpOptions = computed(() => [
+  {value: '', label: t('请选择跳板机')},
+  ...servers.servers.filter(s => s.id !== form.id).map(s => ({
+    value: s.id, label: `${s.name} · ${s.host}`, keywords: `${s.user} ${s.group}`,
+  })),
+])
+
+function moveHopUp(index: number) {
+  const items = form.jumpServerIds
+  if (!items || index < 1 || index >= items.length) return
+  const previous = items[index - 1]!
+  items[index - 1] = items[index]!
+  items[index] = previous
+}
+
 const suggestSudo = computed(() => {
   const user = form.user.trim()
   return !!user && user !== 'root' && !form.sudoAutoFill && !form.jumpServerMode
@@ -110,7 +126,7 @@ const configuredAdvanced = computed(() => !!(
   form.jumpServerMode ||
   form.jumpServerIds?.length ||
   form.hostKeyAlias?.trim() ||
-  form.knownHostsSources?.length
+  form.knownHostsSources?.some(Boolean)
 ))
 
 function syncGroupFromForm(group: string) {
@@ -283,7 +299,11 @@ function buildPayload(requireName: boolean): ServerNode | null {
     }
     form.group = groupPath
   }
-  const node: ServerNode = {...form, sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(form.sudoAutoSubmitDelaySeconds)}
+  const node: ServerNode = {
+    ...form,
+    knownHostsSources: form.knownHostsSources?.filter(Boolean),
+    sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(form.sudoAutoSubmitDelaySeconds),
+  }
   if (form.authType === 'password' && !form.password) {
     errorMsg.value = t("请填写密码")
     return null
@@ -495,7 +515,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑连接') : t('新建连接')" :width="560" :close-disabled="saving || testing">
+  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑连接') : t('新建会话')" :width="560" :close-disabled="saving || testing">
     <div class="flex flex-col gap-4">
       <fieldset v-if="serial.enabled && !serialIntent">
         <legend class="field-label">{{ t('连接类型') }}</legend>
@@ -686,32 +706,65 @@ onMounted(() => {
       </div>
 
       <div class="server-advanced">
-        <button type="button" class="server-advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+        <button type="button" class="server-advanced-toggle" aria-controls="ssh-advanced" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
           <Icon name="chevron-down" :size="14" extra-class="advanced-chevron" />
           <span>{{ $t('高级设置') }}</span>
-          <span class="server-advanced-hint">{{ $t('跳板机 · 主机密钥') }}</span>
+          <span v-if="!advancedOpen" class="server-advanced-hint">{{ $t('跳板机 · 主机密钥') }}</span>
           <span v-if="!advancedOpen && configuredAdvanced" class="server-advanced-badge">{{ $t('已配置') }}</span>
         </button>
-        <div v-show="advancedOpen" class="server-advanced-body space-y-3">
-          <label class="flex items-center gap-2 text-sm"><input v-model="form.jumpServerMode" type="checkbox" data-testid="jumpserver-mode" />{{ $t('JumpServer 模式') }}</label>
-          <p class="text-xs text-mist">{{ $t('连接 JumpServer 堡垒机时开启：终端与 SFTP 目录独立，请在 SFTP 中选择资产和账号后上传。与 SSH 跳板机配置独立，保存后重新连接生效。') }}</p>
-          <Field :label="$t('跳板机连接路径（最多 5 级）')">
-            <div v-for="(jump, index) in form.jumpServerIds" :key="index" class="flex flex-wrap items-center gap-2 mb-2">
+        <div id="ssh-advanced" v-show="advancedOpen" class="server-advanced-body">
+          <section class="advanced-group" aria-labelledby="jumpserver-title">
+            <div class="advanced-header">
+              <label id="jumpserver-title" for="server-jumpserver" class="advanced-title cursor-pointer">
+                <Server :size="16" aria-hidden="true" />{{ t('JumpServer 模式') }}
+              </label>
+              <Switch id="server-jumpserver" v-model="form.jumpServerMode" data-testid="jumpserver-mode"
+                :label="t('JumpServer 模式')" aria-describedby="jumpserver-help" />
+            </div>
+            <p id="jumpserver-help" class="advanced-note">
+              {{ t('连接 JumpServer 堡垒机时开启。与 SSH 跳板机独立，保存并重连后生效。') }}
+              <span v-if="form.jumpServerMode" class="block">{{ t('终端与 SFTP 目录独立。上传前，请在 SFTP 中选择资产和账号。') }}</span>
+            </p>
+          </section>
+
+          <section class="advanced-group" aria-labelledby="jump-chain-title">
+            <div class="advanced-header">
+              <h3 id="jump-chain-title" class="advanced-title">
+                <Route :size="16" aria-hidden="true" />{{ t('SSH 跳板机连接路径') }}
+                <span class="advanced-limit">{{ t('最多 5 级') }}</span>
+              </h3>
+              <Button size="sm" class="add-hop" :disabled="(form.jumpServerIds?.length ?? 0) >= 5"
+                @click="(form.jumpServerIds ??= []).push('')">
+                <Icon name="plus" :size="13" />{{ t('添加下一跳') }}
+              </Button>
+            </div>
+            <div v-for="(jump, index) in form.jumpServerIds" :key="index" class="hop-row">
+              <span class="hop-index" aria-hidden="true">{{ index + 1 }}</span>
               <SearchSelect
-                class="flex-1 basis-40"
+                class="min-w-0 flex-1"
                 :model-value="jump"
                 :aria-label="t('第 {0} 级跳板机', [index + 1])"
-                :options="[{value: '', label: t('请选择跳板机')}, ...servers.servers.filter(s => s.id !== form.id).map(s => ({value: s.id, label: `${s.name} · ${s.host}`, keywords: `${s.user} ${s.group}`}))]"
+                :options="jumpOptions"
                 @update:model-value="value => { if (form.jumpServerIds) form.jumpServerIds[index] = value }"
               />
-              <Button size="sm" :disabled="index === 0" @click="() => { const items = form.jumpServerIds!; [items[index - 1], items[index]] = [items[index]!, items[index - 1]!] }">{{ $t('上移') }}</Button>
-              <Button size="sm" @click="form.jumpServerIds?.splice(index, 1)">{{ $t('删除') }}</Button>
+              <Button variant="ghost" size="sm" :disabled="index === 0" @click="moveHopUp(index)">{{ t('上移') }}</Button>
+              <Button variant="ghost" size="sm" @click="form.jumpServerIds?.splice(index, 1)">{{ t('删除') }}</Button>
             </div>
-            <Button size="sm" :disabled="(form.jumpServerIds?.length ?? 0) >= 5" @click="(form.jumpServerIds ??= []).push('')">{{ $t('添加下一跳') }}</Button>
-            <p class="text-xs text-mist mt-2">{{ $t('本机 →') }} {{ (form.jumpServerIds ?? []).map(id => servers.servers.find(s => s.id === id)?.name ?? t('请选择')).concat(form.name || t('目标服务器')).join(' → ') }}</p>
-          </Field>
-          <Field :label="$t('主机密钥别名（可选）')"><Input v-model="form.hostKeyAlias" /></Field>
-          <Field v-if="!isWebMode()" :label="$t('额外 known_hosts 文件（每行一个，只读）')"><Textarea :model-value="(form.knownHostsSources ?? []).join('\n')" @update:model-value="value => form.knownHostsSources = String(value).split('\n').filter(Boolean)" /></Field>
+            <p class="advanced-note hop-preview">{{ t('本机 →') }} {{ (form.jumpServerIds ?? []).map(id => servers.servers.find(s => s.id === id)?.name ?? t('请选择')).concat(form.name || t('目标服务器')).join(' → ') }}</p>
+          </section>
+
+          <section class="advanced-group host-keys" aria-labelledby="host-keys-title">
+            <h3 id="host-keys-title" class="advanced-title">
+              <KeyRound :size="16" aria-hidden="true" />{{ t('主机密钥验证') }}
+            </h3>
+            <Field :label="t('主机密钥别名（可选）')" html-for="server-key-alias">
+              <Input id="server-key-alias" v-model="form.hostKeyAlias" />
+            </Field>
+            <Field v-if="!isWebMode()" :label="t('额外 known_hosts 文件（每行一个，只读）')" html-for="server-known-hosts">
+              <Textarea id="server-known-hosts" :model-value="(form.knownHostsSources ?? []).join('\n')"
+                @update:model-value="value => form.knownHostsSources = String(value).split('\n')" />
+            </Field>
+          </section>
         </div>
       </div>
 
@@ -768,5 +821,34 @@ onMounted(() => {
   color: var(--accent-bg);
   background: var(--primary-weak);
 }
-.server-advanced-body { padding-bottom: 4px; }
+.server-advanced-body { display: grid; gap: 12px; padding: 2px 0 4px; }
+.advanced-group {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  padding: 14px 16px;
+  border-radius: var(--radius-window);
+  border: 1px solid color-mix(in srgb, var(--foreground) 17%, transparent);
+  background: color-mix(in srgb, var(--surface-raised-bg) 60%, transparent);
+}
+.advanced-header, .advanced-title, .hop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.advanced-header { justify-content: space-between; flex-wrap: wrap; }
+.advanced-title { color: var(--foreground); font-size: 13px; font-weight: 600; flex-wrap: wrap; }
+.advanced-title svg { color: var(--primary); flex: none; }
+.advanced-note, .advanced-limit { color: var(--foreground-secondary); font-size: 12px; line-height: 1.6; }
+.advanced-limit { font-size: 11px; font-weight: 400; }
+.add-hop { border-color: var(--accent-border); background: var(--primary-weak); color: var(--foreground); }
+.hop-index {
+  display: grid; place-items: center; width: 20px; height: 20px; flex: none;
+  background: var(--primary-weak); color: var(--foreground); border-radius: var(--radius-pill);
+  font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.hop-row button { padding-inline: 6px; }
+.hop-preview { overflow-wrap: anywhere; }
+.hop-row + .hop-preview { border-top: 1px solid var(--line); padding-top: 8px; }
+.host-keys { gap: 12px; }
 </style>

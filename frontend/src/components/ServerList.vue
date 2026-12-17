@@ -136,7 +136,7 @@ async function confirmDeleteGroup() {
               <template #icon><Icon name="server" :size="32" extra-class="text-mist/40" /></template>
               <template v-if="!allCount" #actions>
                 <Button variant="primary" size="sm" data-testid="server-create-empty" @click="openNew">
-                  <Icon name="plus" :size="14" />{{ $t('新建连接') }}</Button>
+                  <Icon name="plus" :size="14" />{{ $t('新建会话') }}</Button>
               </template>
             </EmptyState>
 

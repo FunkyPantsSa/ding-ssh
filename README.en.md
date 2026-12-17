@@ -67,7 +67,7 @@ The Windows installer supports a custom directory and provides an uninstall entr
 
 ### First connection
 
-1. Open **Session management → New connection** and choose SSH. Enter a name, address, port, and username.
+1. Open **Session management → New session** and choose SSH. Enter a name, address, port, and username.
 2. Choose password, private key, SSH Agent, or automatic authentication; optionally configure a group, jump hosts, and saved credentials.
 3. On first connection, verify the SHA256 host fingerprint through a trusted channel before choosing Trust and connect. A changed host key interrupts the connection and requires confirmation.
 4. Double-click the server to open a terminal. Use the right panel for SFTP and remote status; expand connection progress to diagnose a slow connection.
@@ -77,7 +77,7 @@ The desktop app can preview and import `~/.ssh/config`. It saves a snapshot, doe
 
 ### Serial consoles
 
-On desktop, choose **Session management → New connection → Serial** and select a local port. The default is **115200 8N1, CR on Enter, and no flow control**. Use **Connect only** for a temporary session, or **Save and connect** to keep a profile in the selected group and find it later in Quick Connect. Enter credentials at the device prompt. Opening a port can change control line states and reset some devices.
+On desktop, choose **Session management → New session → Serial** and select a local port. The default is **115200 8N1, CR on Enter, and no flow control**. Use **Connect only** for a temporary session, or **Save and connect** to keep a profile in the selected group and find it later in Quick Connect. Enter credentials at the device prompt. Opening a port can change control line states and reset some devices.
 
 On Windows, use the device manufacturer's driver if needed. On Linux, check the device's group or ACL if access is denied. After reconnecting the adapter, verify the device and port in the same tab, then choose **Reopen** or **Edit serial parameters**. Ports stay closed when ding-ssh starts.
 
@@ -193,7 +193,7 @@ For development/automation, set the absolute-path environment variable `DING_SSH
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl/Cmd+K` | Command palette |
-| `Ctrl/Cmd+W` | Close the current workspace tab |
+| `Command+D` (macOS) / `Ctrl+W` (Windows, Linux) | Close the current workspace tab |
 | `Ctrl+1` … `Ctrl+9` | Switch tabs |
 | `Ctrl/Cmd+B` | Toggle left navigation |
 | `Ctrl/Cmd+Shift+B` | Toggle right tool panel |

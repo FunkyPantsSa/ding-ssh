@@ -8,12 +8,16 @@ export interface HotkeyDefinition {
   label: string
 }
 
+export function usesCommandKey(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform)
+}
+
 /** Display and matching metadata share this single registry. */
 export const HOTKEYS: readonly HotkeyDefinition[] = [
   {id: 'command-palette', keys: 'Mod+K', scope: 'global', get label() { return t("打开或关闭命令面板") }},
   {id: 'close-overlay', keys: 'Escape', scope: 'global', get label() { return t("关闭当前浮层") }},
   {id: 'terminal-search', keys: 'Mod+F', scope: 'terminal', get label() { return t('搜索终端输出') }},
-  {id: 'close-tab', keys: 'Mod+W', scope: 'workspace', get label() { return t("关闭当前标签") }},
+  {id: 'close-tab', get keys() { return usesCommandKey() ? 'Command+D' : 'Mod+W' }, scope: 'workspace', get label() { return t("关闭当前标签") }},
   ...Array.from({length: 9}, (_, index): HotkeyDefinition => ({
     id: `switch-tab-${index + 1}`,
     keys: `Mod+${index + 1}`,
@@ -28,6 +32,6 @@ export const HOTKEYS: readonly HotkeyDefinition[] = [
 ]
 
 export function hotkeyLabel(keys: string): string {
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  const mod = usesCommandKey() ? 'Command' : 'Ctrl'
   return keys.replace('Mod', mod).replaceAll('+', ' + ')
 }

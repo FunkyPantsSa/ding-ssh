@@ -185,6 +185,44 @@ describe('server dialog', () => {
     expect(document.body.textContent).toContain('跳板机连接路径')
   })
 
+  it('keeps JumpServer mode, jump host order and host verification independent', async () => {
+    await mountDialog({...node, password: 'secret', jumpServerIds: ['s2', 's3']})
+    const groups = document.querySelectorAll('.server-advanced-body section')
+    expect(groups).toHaveLength(3)
+    const mode = groups[0]!.querySelector<HTMLButtonElement>('[role=switch]')!
+    mode.click()
+    const rows = groups[1]!.querySelectorAll('.hop-row')
+    expect(rows).toHaveLength(2)
+    rows[1]!.querySelector<HTMLButtonElement>('button.ui-button')!.click()
+    const paths = groups[2]!.querySelector('textarea')!
+    paths.value = '/first\n'
+    paths.dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(paths.value).toBe('/first\n')
+    expect(mode.getAttribute('aria-checked')).toBe('true')
+    expect(groups[0]!.textContent).toContain('SFTP')
+    paths.value += '\n/second'
+    paths.dispatchEvent(new Event('input'))
+    Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === '保存')!.click()
+    await flushPromises()
+    expect(sshService.saveServer).toHaveBeenCalledWith(expect.objectContaining({
+      jumpServerMode: true, jumpServerIds: ['s3', 's2'], knownHostsSources: ['/first', '/second'],
+    }))
+  })
+
+  it('limits the numbered jump chain to five and permits deleting a hop', async () => {
+    await mountDialog({...node, jumpServerIds: ['a', 'b', 'c', 'd']})
+    const add = document.querySelector<HTMLButtonElement>('.add-hop')!
+    add.click()
+    await flushPromises()
+    expect(add.disabled).toBe(true)
+    expect(document.querySelectorAll('.hop-index')).toHaveLength(5)
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.hop-row button')).find(button => button.textContent?.trim() === '删除')!.click()
+    await flushPromises()
+    expect(add.disabled).toBe(false)
+    expect(document.querySelectorAll('.hop-index')).toHaveLength(4)
+  })
+
   it('auto-expands advanced settings when the server already uses them', async () => {
     await mountDialog({...node, jumpServerIds: ['s2'], hostKeyAlias: 'jump-alias'})
 

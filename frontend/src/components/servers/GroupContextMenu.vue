@@ -40,7 +40,7 @@ onMounted(() => { void place(props.position.x, props.position.y) })
         <Icon name="folder-plus" :size="13" />{{ $t('新建子分组') }}
       </button>
       <button role="menuitem" class="!flex items-center gap-1.5" type="button" @click="emit('newServer')">
-        <Icon name="server" :size="13" />{{ $t('在此新建连接') }}
+        <Icon name="server" :size="13" />{{ $t('在此新建会话') }}
       </button>
       <button role="menuitem" class="!flex items-center gap-1.5" type="button" @click="emit('rename')">
         <Icon name="pencil" :size="13" />{{ $t('重命名') }}

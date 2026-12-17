@@ -262,6 +262,13 @@ function onContextMenu(event: MouseEvent) {
 .group-tree-count {
   flex: none;
 }
+/* Share the count column so the hidden menu never reserves an extra flex gap. */
+.group-tree-more {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
 .group-tree-more,
 .group-tree-action {
   width: 20px;
@@ -296,7 +303,7 @@ function onContextMenu(event: MouseEvent) {
 }
 .group-tree-row:hover .group-tree-count:has(~ .group-tree-more),
 .group-tree-row:focus-within .group-tree-count:has(~ .group-tree-more) {
-  display: none;
+  visibility: hidden;
 }
 .group-tree-children {
   position: relative;

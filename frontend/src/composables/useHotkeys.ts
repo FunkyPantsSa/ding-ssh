@@ -10,9 +10,9 @@ function editableTarget(target: EventTarget | null): boolean {
   return !!target.closest('input, textarea, select, [contenteditable="true"]')
 }
 
-function normalizeEvent(event: KeyboardEvent): string {
+function normalizeEvent(event: KeyboardEvent, modifier: string): string {
   const parts: string[] = []
-  if (event.metaKey || event.ctrlKey) parts.push('Mod')
+  if (event.metaKey || event.ctrlKey) parts.push(modifier)
   if (event.altKey) parts.push('Alt')
   if (event.shiftKey) parts.push('Shift')
   let key = event.key
@@ -39,9 +39,15 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
     unique.push(binding)
   }
 
-  function onKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.key === 'Process') return
-    const keys = normalizeEvent(event)
+  // Capture Command-only bindings before xterm handles its hidden textarea.
+  // Ctrl+D must always reach the shell, even on a Mac.
+  function onCommandKeydown(event: KeyboardEvent) {
+    if (event.metaKey && !event.ctrlKey) onKeydown(event, 'Command')
+  }
+
+  function onKeydown(event: KeyboardEvent, modifier = 'Mod') {
+    if (event.defaultPrevented || event.isComposing || event.key === 'Process' || event.keyCode === 229) return
+    const keys = normalizeEvent(event, modifier)
     const scope = activeScope()
     const binding = unique.find((item) => item.keys === keys && (
       item.scope === 'global' || item.scope === scope || (scope === 'terminal' && item.scope === 'workspace')
@@ -51,11 +57,24 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
     // editable field has focus. The palette keeps its own toggle shortcut.
     if (hasOpenModal() && !(binding.id === 'command-palette'
       && event.target instanceof HTMLElement && !!event.target.closest('[data-ui="command-palette"]'))) return
-    if (editableTarget(event.target) && binding.id !== 'command-palette' && binding.id !== 'close-overlay') return
+    const terminalInput = modifier === 'Command' && event.target instanceof HTMLElement
+      && event.target.matches('.xterm .xterm-helper-textarea')
+    if (!terminalInput && editableTarget(event.target) && binding.id !== 'command-palette' && binding.id !== 'close-overlay') return
+    if (modifier === 'Command') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.repeat) return
+    }
     binding.run(event)
   }
 
-  onMounted(() => window.addEventListener('keydown', onKeydown))
-  onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+  onMounted(() => {
+    window.addEventListener('keydown', onCommandKeydown, true)
+    window.addEventListener('keydown', onKeydown)
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onCommandKeydown, true)
+    window.removeEventListener('keydown', onKeydown)
+  })
   return {onKeydown}
 }

@@ -34,7 +34,7 @@ onMounted(() => {
     <div class="mb-6 flex items-start justify-between gap-4">
       <div>
         <h3 id="settings-credentials-title" class="text-[18px] font-semibold text-white tracking-tight">{{ $t('保存的凭证') }}</h3>
-        <p class="text-[13px] text-mist mt-1.5">{{ $t('保存常用用户名、密码或私钥，新建 SSH 连接时可选用。') }}</p>
+        <p class="text-[13px] text-mist mt-1.5">{{ $t('保存常用用户名、密码或私钥，新建 SSH 会话时可选用。') }}</p>
       </div>
       <Button variant="primary" size="sm" class="shrink-0" @click="openNew">
         <Icon name="plus" :size="14" />{{ $t('新增凭证') }}</Button>
@@ -42,7 +42,7 @@ onMounted(() => {
 
     <div class="neo">
       <div class="px-5 py-4 space-y-2">
-        <EmptyState v-if="!credentials.list.length" :title="$t('暂无凭证')" :description="$t('点击右上角「新增凭证」，新建 SSH 连接时可选用。')" />
+        <EmptyState v-if="!credentials.list.length" :title="$t('暂无凭证')" :description="$t('点击右上角「新增凭证」，新建 SSH 会话时可选用。')" />
         <template v-else>
         <div
           v-for="c in credentials.list"

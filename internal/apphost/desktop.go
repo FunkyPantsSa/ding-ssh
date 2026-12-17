@@ -116,7 +116,7 @@ func setupApplicationMenu(a *App, desktop *application.App) {
 
 	// File menu
 	fileMenu := menu.AddSubmenu(i18n.T("文件"))
-	fileMenu.Add(i18n.T("新建连接")).SetAccelerator("CmdOrCtrl+N").OnClick(func(ctx *application.Context) {
+	fileMenu.Add(i18n.T("新建会话")).SetAccelerator("CmdOrCtrl+N").OnClick(func(ctx *application.Context) {
 		a.emit("menu:new-connection")
 	})
 	fileMenu.Add(i18n.T("快速连接")).SetAccelerator("CmdOrCtrl+K").OnClick(func(ctx *application.Context) {
