@@ -55,6 +55,7 @@ type Manager struct {
 	mu              sync.RWMutex
 	sessions        map[string]*Session
 	pending         map[string]context.CancelFunc
+	transports      terminalTransportPool
 	tunnels         map[string]*Tunnel
 	sysinfo         map[string]*SysInfoCollector
 	sysInfoRealtime map[string]bool // 会话级实时刷新覆盖；关闭会话即清除，不写全局设置
@@ -182,7 +183,15 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 	ctx, cancel := context.WithCancel(context.Background())
 	m.pending[sessionID] = cancel
 	m.mu.Unlock()
-	defer func() { cancel(); m.mu.Lock(); delete(m.pending, sessionID); m.mu.Unlock() }()
+	registered := false
+	defer func() {
+		cancel()
+		if !registered {
+			m.mu.Lock()
+			delete(m.pending, sessionID)
+			m.mu.Unlock()
+		}
+	}()
 	cfg := m.currentSettings()
 	s, err := newSession(sessionID, node, cols, rows,
 		func(id string, data []byte) {
@@ -226,6 +235,7 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		},
 		cfg.KeepAliveEnabled,
 		ctx,
+		&m.transports,
 	)
 	if err != nil {
 		logx.Errorf("[sshx] SSH 连接失败: session=%s server=%s host=%s:%d user=%s elapsed=%s err=%v",
@@ -239,7 +249,6 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		s.close(models.StatusClosed, i18n.T("连接已取消"))
 		return err
 	}
-	delete(m.pending, sessionID)
 	s.mu.Lock()
 	if s.closed || s.closing {
 		s.mu.Unlock()
@@ -252,6 +261,8 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		}
 	}
 	m.sessions[sessionID] = s
+	delete(m.pending, sessionID)
+	registered = true
 	s.mu.Unlock()
 	sessions := len(m.sessions)
 	m.mu.Unlock()
@@ -295,12 +306,12 @@ func (m *Manager) Resize(sessionID string, cols, rows int) error {
 // Disconnect 主动断开会话。
 func (m *Manager) Disconnect(sessionID string) error {
 	m.mu.Lock()
-	cancel := m.pending[sessionID]
-	m.mu.Unlock()
-	if cancel != nil {
+	if cancel := m.pending[sessionID]; cancel != nil {
 		cancel()
+		m.mu.Unlock()
 		return nil
 	}
+	m.mu.Unlock()
 
 	s, err := m.get(sessionID)
 	if err != nil {
@@ -339,7 +350,14 @@ func (m *Manager) Reconnect(sessionID string, cols, rows int) error {
 func (m *Manager) SetKeepAliveEnabled(enabled bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	logx.Infof("[sshx] 心跳检测开关已更新: enabled=%v sessions=%d", enabled, len(m.sessions))
+	m.transports.mu.Lock()
+	defer m.transports.mu.Unlock()
+	logx.Infof("[sshx] 心跳检测开关已更新: enabled=%v transports=%d", enabled, len(m.transports.items))
+	for _, t := range m.transports.items {
+		t.keepAlive.Store(enabled)
+	}
+	// A trust change can retire a transport from the pool while terminals
+	// on it are still open.
 	for _, s := range m.sessions {
 		s.SetKeepAliveEnabled(enabled)
 	}
@@ -621,6 +639,8 @@ func (m *Manager) SftpUpload(sessionID, localPath, remotePath string) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(s.terminalContext())
+	defer cancel()
 	client, err := s.SftpClient()
 	if err != nil {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
@@ -640,7 +660,6 @@ func (m *Manager) SftpUpload(sessionID, localPath, remotePath string) error {
 	}
 	defer dst.Close()
 	name := filepath.Base(localPath)
-	ctx, cancel := context.WithCancel(context.Background())
 	tr := m.registerTransfer(sessionID, "upload", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)
@@ -678,6 +697,8 @@ func (m *Manager) SftpDownload(sessionID, remotePath, localPath string) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(s.terminalContext())
+	defer cancel()
 	client, err := s.SftpClient()
 	if err != nil {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
@@ -697,7 +718,6 @@ func (m *Manager) SftpDownload(sessionID, remotePath, localPath string) error {
 	}
 	defer dst.Close()
 	name := filepath.Base(remotePath)
-	ctx, cancel := context.WithCancel(context.Background())
 	tr := m.registerTransfer(sessionID, "download", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)
@@ -739,6 +759,8 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots 
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(s.terminalContext())
+	defer cancel()
 	client, err := s.SftpClient()
 	if err != nil {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
@@ -769,7 +791,6 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots 
 		return fmt.Errorf(i18n.T("创建远端目录失败: %w"), err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	tr := m.registerTransfer(sessionID, "upload", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)
@@ -853,6 +874,8 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, root
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(s.terminalContext())
+	defer cancel()
 	client, err := s.SftpClient()
 	if err != nil {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
@@ -896,7 +919,6 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, root
 		return fmt.Errorf(i18n.T("统计远端文件夹字节数失败: %w"), err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	tr := m.registerTransfer(sessionID, "download", name, cancel)
 	defer m.unregisterTransfer(tr)
 	ctx = context.WithValue(ctx, transferContextKey{}, tr.id)

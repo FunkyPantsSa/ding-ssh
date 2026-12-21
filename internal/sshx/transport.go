@@ -39,6 +39,12 @@ func dialNode(node models.ServerNode, report progressFn) (*ssh.Client, error) {
 	return dialNodeContext(context.Background(), node, report)
 }
 func dialNodeContext(ctx context.Context, node models.ServerNode, report progressFn) (*ssh.Client, error) {
+	return dialNodeWithConfig(ctx, node, report, func(_ int, hop models.ServerNode, progress progressFn) (*ssh.ClientConfig, error) {
+		return buildClientConfig(hop, progress)
+	})
+}
+
+func sshChain(node models.ServerNode) ([]models.ServerNode, error) {
 	if len(node.JumpServerIDs) > 0 && len(node.ResolvedJumps) == 0 {
 		logx.Warnf("[sshx] 跳板机配置尚未解析，拒绝直连: server=%s jumpIDs=%d", node.Name, len(node.JumpServerIDs))
 		return nil, fmt.Errorf("%s", i18n.T("跳板机配置尚未解析，拒绝直连"))
@@ -47,7 +53,16 @@ func dialNodeContext(ctx context.Context, node models.ServerNode, report progres
 		logx.Warnf("[sshx] 跳板层级超过上限: jumps=%d limit=5", len(node.ResolvedJumps))
 		return nil, fmt.Errorf("%s", i18n.T("最多支持 5 级跳板机"))
 	}
-	chain := append(append([]models.ServerNode{}, node.ResolvedJumps...), node)
+	return append(append([]models.ServerNode{}, node.ResolvedJumps...), node), nil
+}
+
+func dialNodeWithConfig(ctx context.Context, node models.ServerNode, report progressFn,
+	config func(int, models.ServerNode, progressFn) (*ssh.ClientConfig, error),
+) (*ssh.Client, error) {
+	chain, err := sshChain(node)
+	if err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	clients := []*ssh.Client{}
 	success := false
@@ -72,7 +87,7 @@ func dialNodeContext(ctx context.Context, node models.ServerNode, report progres
 		progress := func(step, status, log, message string) { report(step, status, label+"："+log, message) }
 		logx.Debugf("[sshx] 建立第 %d/%d 跳: server=%s host=%s:%d user=%s auth=%s",
 			i+1, len(chain), label, hop.Host, hop.Port, hop.User, hop.AuthType)
-		cfg, err := buildClientConfig(hop, progress)
+		cfg, err := config(i, hop, progress)
 		if err != nil {
 			logx.Debugf("[sshx] 认证配置失败: hop=%s err=%v", label, err)
 			return nil, fmt.Errorf(i18n.T("%s：认证配置失败: %w"), label, err)

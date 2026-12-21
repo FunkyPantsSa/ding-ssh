@@ -371,6 +371,7 @@
   "连接失败": "Connection failed",
   "监听异常: %v": "Listener error: %v",
   "正在初始化连接…": "Initializing connection…",
+  "复用现有 SSH 连接": "Reusing the existing SSH connection",
   "正在创建 SSH 会话通道…": "Creating SSH session channel…",
   "创建 SSH 会话失败：%v": "Failed to create SSH session: %v",
   "创建 SSH 会话失败": "Failed to create SSH session",

@@ -36,8 +36,9 @@ type ExecResult struct {
 }
 
 type PreparedExec struct {
-	client  *ssh.Client
-	command string
+	client   *ssh.Client
+	command  string
+	lifetime context.Context
 }
 
 // x/crypto/ssh cannot cancel NewSession or a pending exec request without
@@ -120,7 +121,7 @@ func (m *Manager) PrepareExec(req ExecRequest) (*PreparedExec, error) {
 	if s.server.JumpServerMode {
 		return nil, errors.New(i18n.T("JumpServer 交互网关不支持独立 exec；请使用交互终端"))
 	}
-	return &PreparedExec{client: s.client, command: command}, nil
+	return &PreparedExec{client: s.client, command: command, lifetime: s.lifetime}, nil
 }
 
 type execOutput struct {
@@ -154,6 +155,16 @@ func execWaitResult(err error) ExecResult {
 // Run closes only this job's channel on cancellation. Closing an SSH channel does
 // not prove the remote process stopped, so that path explicitly returns unknown.
 func (p *PreparedExec) Run(ctx context.Context, emit func(string, []byte)) ExecResult {
+	if p.lifetime != nil {
+		if p.lifetime.Err() != nil {
+			return ExecResult{Known: true, Cancelled: true, CancelRequested: true, TerminationProven: true, Error: context.Canceled.Error()}
+		}
+		jobCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(p.lifetime, cancel)
+		defer stop()
+		defer cancel()
+		ctx = jobCtx
+	}
 	if err := ctx.Err(); err != nil {
 		return ExecResult{Known: true, Cancelled: true, CancelRequested: true, TerminationProven: true, Error: err.Error()}
 	}

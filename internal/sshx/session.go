@@ -65,6 +65,10 @@ type Session struct {
 	shell  *ssh.Session
 	stdin  io.WriteCloser
 
+	transport      *terminalTransport
+	lifetime       context.Context
+	cancelLifetime context.CancelFunc
+
 	server    models.ServerNode
 	createdAt int64
 
@@ -98,7 +102,6 @@ type Session struct {
 	sftpState *sessionSFTP
 	home      string // 远程 home，用于把提示符里的 ~ 展开成绝对路径
 
-	keepAliveEnabled          bool // 是否发送心跳包（由应用设置控制）
 	sudo                      sudoAssistantState
 	sudoSequence              uint64
 	sudoAccountMayHaveChanged bool
@@ -119,7 +122,7 @@ func noopProgress(step, status, log, message string) {}
 // log 为追加的详细日志行，message 为步骤结束/失败时的摘要。
 type progressFn func(step, status, log, message string)
 
-// newSession 建立 SSH 连接并打开交互式 Shell。
+// newSession adds an interactive Shell to an authenticated SSH transport.
 func newSession(
 	id string,
 	node models.ServerNode,
@@ -130,125 +133,74 @@ func newSession(
 	onDirSync func(string, string), // 终端 cwd 变化（绝对路径）
 	onProgress func(string, string, string, string, string), // 连接进度分步日志
 	keepAliveEnabled bool,
-	contexts ...context.Context,
+	ctx context.Context,
+	pool *terminalTransportPool,
 ) (*Session, error) {
 	report := func(step, status, log, message string) {
-		if onProgress != nil {
+		if onProgress != nil && ctx.Err() == nil {
 			onProgress(id, step, status, log, message)
 		}
 	}
-	start := time.Now()
-	logx.Debugf("[sshx] 新建会话: session=%s server=%s host=%s:%d user=%s auth=%s size=%dx%d jumps=%d keepAlive=%v",
-		id, node.Name, node.Host, node.Port, node.User, node.AuthType, cols, rows, len(node.ResolvedJumps), keepAliveEnabled)
 	report(models.ConnectStepDNS, "running", i18n.T("正在初始化连接…"), "")
-	ctx := context.Background()
-	if len(contexts) > 0 {
-		ctx = contexts[0]
-	}
-	client, err := dialNodeContext(ctx, node, report)
+	transport, pipes, err := pool.open(ctx, id, node, cols, rows, report, keepAliveEnabled)
 	if err != nil {
-		logx.Debugf("[sshx] 会话 SSH 传输层建立失败: session=%s server=%s elapsed=%s err=%v", id, node.Name, time.Since(start), err)
 		return nil, err
 	}
-	stopSetupCancel := context.AfterFunc(ctx, func() { client.Close() })
-	defer stopSetupCancel()
-
-	// 分配 PTY，使用 256 色终端。
-	report(models.ConnectStepPTY, "running", i18n.T("正在创建 SSH 会话通道…"), "")
-	shell, err := client.NewSession()
-	if err != nil {
-		logx.Debugf("[sshx] 创建 SSH 会话通道失败: session=%s err=%v", id, err)
-		client.Close()
-		report(models.ConnectStepPTY, "error", fmt.Sprintf(i18n.T("创建 SSH 会话失败：%v"), err), i18n.T("创建 SSH 会话失败"))
-		return nil, fmt.Errorf(i18n.T("创建 SSH 会话失败: %w"), err)
-	}
-
-	report(models.ConnectStepPTY, "running", fmt.Sprintf(i18n.T("请求 PTY（xterm-256color %d×%d）…"), cols, rows), "")
-	modes := ssh.TerminalModes{
-		ssh.ECHO:          1,
-		ssh.TTY_OP_ISPEED: 14400,
-		ssh.TTY_OP_OSPEED: 14400,
-	}
-	ptyStart := time.Now()
-	if err := shell.RequestPty("xterm-256color", rows, cols, modes); err != nil {
-		logx.Debugf("[sshx] 请求 PTY 失败: session=%s term=xterm-256color size=%dx%d err=%v", id, rows, cols, err)
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepPTY, "error", fmt.Sprintf(i18n.T("请求 PTY 失败：%v"), err), i18n.T("请求 PTY 失败"))
-		return nil, fmt.Errorf(i18n.T("请求 PTY 失败: %w"), err)
-	}
-	logx.Debugf("[sshx] PTY 分配成功: session=%s term=xterm-256color size=%dx%d elapsed=%s", id, rows, cols, time.Since(ptyStart))
-	report(models.ConnectStepPTY, "done", i18n.T("PTY 分配成功"), "")
-
-	report(models.ConnectStepReady, "running", i18n.T("正在获取 IO 管道…"), "")
-	stdin, err := shell.StdinPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stdin 失败：%v"), err), i18n.T("获取 stdin 失败"))
-		return nil, fmt.Errorf(i18n.T("获取 stdin 失败: %w"), err)
-	}
-	stdout, err := shell.StdoutPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stdout 失败：%v"), err), i18n.T("获取 stdout 失败"))
-		return nil, fmt.Errorf(i18n.T("获取 stdout 失败: %w"), err)
-	}
-	stderr, err := shell.StderrPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stderr 失败：%v"), err), i18n.T("获取 stderr 失败"))
-		return nil, fmt.Errorf(i18n.T("获取 stderr 失败: %w"), err)
-	}
-
-	report(models.ConnectStepReady, "running", i18n.T("正在启动 Shell…"), "")
-	shellStart := time.Now()
-	if err := shell.Shell(); err != nil {
-		logx.Debugf("[sshx] 启动 Shell 失败: session=%s err=%v", id, err)
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("启动 Shell 失败：%v"), err), i18n.T("启动 Shell 失败"))
-		return nil, fmt.Errorf(i18n.T("启动 Shell 失败: %w"), err)
-	}
-	logx.Debugf("[sshx] SSH Shell 已就绪: session=%s server=%s shellElapsed=%s totalElapsed=%s", id, node.Name, time.Since(shellStart), time.Since(start))
-	report(models.ConnectStepReady, "done", i18n.T("Shell 已启动，会话就绪"), "")
 
 	s := &Session{
-		ID:               id,
-		client:           client,
-		shell:            shell,
-		stdin:            stdin,
-		server:           node,
-		createdAt:        time.Now().UnixMilli(),
-		onOutput:         onOutput,
-		onStatus:         onStatus,
-		onClosed:         onClosed,
-		onDirSync:        onDirSync,
-		onProgress:       onProgress,
-		keepAliveEnabled: keepAliveEnabled,
-		sftpState:        &sessionSFTP{},
+		ID:         id,
+		server:     node,
+		createdAt:  time.Now().UnixMilli(),
+		onOutput:   onOutput,
+		onStatus:   onStatus,
+		onClosed:   onClosed,
+		onDirSync:  onDirSync,
+		onProgress: onProgress,
 	}
 
-	// 启动 SSH KeepAlive 心跳 Goroutine
-	go s.keepAliveLoop(client)
-
-	// 目录同步解析结果串行处理（含 SFTP 存在性校验），与终端输出读取解耦。
-	if onDirSync != nil && !node.JumpServerMode {
-		s.startDirSync()
-	} else if onDirSync != nil {
-		logx.Debugf("[sshx] JumpServer 模式下跳过终端目录同步: session=%s", id)
-	}
-
-	go s.pump(stdout)
-	go s.pump(stderr)
-	go s.prefetchHomeAndSync()
-
-	// 等待 Shell 退出，统一触发清理。
-	go s.waitForShell(client, shell)
-
+	s.bindTerminal(transport, pipes)
+	s.runTerminal(transport, pipes)
 	return s, nil
+}
+
+// bindTerminal is called with s.mu held when replacing a disconnected shell.
+func (s *Session) bindTerminal(transport *terminalTransport, pipes terminalIO) {
+	s.transport = transport
+	s.client = transport.client
+	s.shell = pipes.shell
+	s.stdin = pipes.stdin
+	s.sftpState = &transport.sftp
+	s.lifetime, s.cancelLifetime = context.WithCancel(context.Background())
+	s.home, s.lastDir = "", ""
+	s.closed = false
+}
+
+func (s *Session) runTerminal(transport *terminalTransport, pipes terminalIO) {
+	lifetime := s.terminalContext()
+	if s.onDirSync != nil && !s.server.JumpServerMode {
+		s.startDirSync()
+	}
+	go s.pump(pipes.stdout)
+	go s.pump(pipes.stderr)
+	go s.prefetchHomeAndSync(lifetime)
+	go s.waitForShell(transport, pipes.shell)
+}
+
+func (s *Session) SetKeepAliveEnabled(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.transport != nil {
+		s.transport.keepAlive.Store(enabled)
+	}
+}
+
+func (s *Session) terminalContext() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lifetime == nil {
+		return context.Background()
+	}
+	return s.lifetime
 }
 
 // pump 持续读取输出流并转发为事件。
@@ -659,27 +611,28 @@ func (s *Session) currentDir() string {
 
 // prefetchHomeAndSync 用 SFTP Getwd 校正 home，并在尚未同步过目录时推一次，
 // 避免登录提示符是 ~ 时 SFTP 停在 /。
-func (s *Session) prefetchHomeAndSync() {
+func (s *Session) prefetchHomeAndSync(lifetime context.Context) {
 	if s.server.JumpServerMode {
 		return
 	}
 	c, err := s.SftpClient()
 	if err == nil && c != nil {
 		if wd, werr := c.Getwd(); werr == nil && strings.HasPrefix(wd, "/") {
+			home := path.Clean(wd)
 			s.mu.Lock()
-			s.home = path.Clean(wd)
+			if lifetime.Err() == nil {
+				s.home = home
+			}
 			s.mu.Unlock()
-			logx.Debugf("[sshx] 远程 home 已探测: session=%s home=%s", s.ID, s.home)
-		} else if werr != nil {
+			logx.Debugf("[sshx] 远程 home 已探测: session=%s home=%s", s.ID, home)
 		}
-	} else if err != nil {
 	}
 	home := s.guessHome()
 	if home == "" || s.onDirSync == nil {
 		return
 	}
 	s.mu.Lock()
-	if s.lastDir != "" {
+	if lifetime.Err() != nil || s.lastDir != "" {
 		s.mu.Unlock()
 		return
 	}
@@ -740,19 +693,19 @@ func (s *Session) close(status models.SessionStatus, message string) {
 	s.closeClient(nil, status, message)
 }
 
-func (s *Session) waitForShell(client *ssh.Client, shell *ssh.Session) {
+func (s *Session) waitForShell(transport *terminalTransport, shell *ssh.Session) {
 	var missing *ssh.ExitMissingError
 	if errors.As(shell.Wait(), &missing) {
-		s.closeClient(client, models.StatusDisconnected, i18n.T("SSH 连接意外中断"))
+		s.closeClient(shell, models.StatusDisconnected, transport.disconnectMessage())
 		return
 	}
-	s.closeClient(client, models.StatusClosed, "")
+	s.closeClient(shell, models.StatusClosed, "")
 }
 
-func (s *Session) closeClient(expected *ssh.Client, status models.SessionStatus, message string) {
+func (s *Session) closeClient(expected *ssh.Session, status models.SessionStatus, message string) {
 	s.mu.Lock()
-	client := s.client
-	if s.closed || s.closing || (expected != nil && (expected != client || s.discarded)) {
+	shell, transport, cancelLifetime := s.shell, s.transport, s.cancelLifetime
+	if s.closed || s.closing || (expected != nil && (expected != shell || s.discarded)) {
 		s.mu.Unlock()
 		return
 	}
@@ -764,8 +717,16 @@ func (s *Session) closeClient(expected *ssh.Client, status models.SessionStatus,
 	}
 	s.mu.Unlock()
 
-	// 先关闭传输，解除等待 SSH 通道读写和回复的操作。
-	_ = client.Close()
+	if cancelLifetime != nil {
+		cancelLifetime()
+	}
+	if transport != nil {
+		// Releasing the last lease closes the socket and wakes blocked channels.
+		transport.release()
+	}
+	if shell != nil {
+		_ = shell.Close()
+	}
 
 	// Stop directory jobs before allowing a replacement transport to start.
 	s.stopDirSync()
@@ -797,6 +758,10 @@ func buildClientConfig(node models.ServerNode, report progressFn) (*ssh.ClientCo
 		logx.Debugf("[sshx] 构造鉴权方式失败: server=%s auth=%s err=%v", node.Name, node.AuthType, err)
 		return nil, err
 	}
+	return clientConfigWithAuth(node, report, auths), nil
+}
+
+func clientConfigWithAuth(node models.ServerNode, report progressFn, auths []ssh.AuthMethod) *ssh.ClientConfig {
 	logx.Debugf("[sshx] 构造 SSH 客户端配置: server=%s host=%s:%d user=%s auth=%s methods=%d hostKeyAlias=%q knownHostSources=%d",
 		node.Name, node.Host, node.Port, node.User, node.AuthType, len(auths), node.HostKeyAlias, len(node.KnownHostsSources))
 	if node.AuthType == "privateKey" {
@@ -843,7 +808,7 @@ func buildClientConfig(node models.ServerNode, report progressFn) (*ssh.ClientCo
 			return nil, nil
 		},
 		Timeout: 0,
-	}, nil
+	}
 }
 
 func buildAuthMethods(node models.ServerNode) ([]ssh.AuthMethod, error) {
@@ -1012,60 +977,6 @@ func parsePrivateKey(data []byte, passphrase string) (ssh.Signer, error) {
 	return key, nil
 }
 
-// keepAliveLoop 定期发送心跳。服务端拒绝请求也表示 SSH 连接仍能收发。
-func (s *Session) keepAliveLoop(client *ssh.Client) {
-	const replyTimeout = 10 * time.Second
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	logx.Debugf("[sshx] 心跳循环已启动: session=%s interval=15s replyTimeout=%s", s.ID, replyTimeout)
-	for range ticker.C {
-		s.mu.Lock()
-		closed := s.closed || s.closing || s.client != client
-		enabled := s.keepAliveEnabled
-		s.mu.Unlock()
-		if closed {
-			return
-		}
-		if !enabled {
-			// 关闭检测时只发不等待回复的 no-op 心跳，避免误断。
-			_, _, _ = client.SendRequest("keepalive@openssh.com", false, nil)
-			logx.DebugSampled(keepAliveLog, "[sshx] 已发送 no-op 心跳(未开启检测): session=%s", s.ID)
-			continue
-		}
-
-		result := make(chan error, 1)
-		go func() {
-			_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
-			result <- err
-		}()
-		timer := time.NewTimer(replyTimeout)
-		select {
-		case err := <-result:
-			timer.Stop()
-			if err == nil {
-				logx.DebugSampled(keepAliveLog, "[sshx] 心跳成功: session=%s", s.ID)
-				continue
-			}
-			logx.Warnf("[sshx] SSH 心跳请求失败: session=%s err=%v", s.ID, err)
-			s.closeClient(client, models.StatusDisconnected, i18n.T("连接已断开（心跳请求失败）"))
-		case <-timer.C:
-			logx.Warnf("[sshx] SSH 心跳未在期限内收到回复: session=%s timeout=%s", s.ID, replyTimeout)
-			s.closeClient(client, models.StatusDisconnected, i18n.T("连接已断开（心跳超时）"))
-		}
-		return
-	}
-}
-
-// SetKeepAliveEnabled 动态更新心跳检测开关（不影响终端 no-op 心跳）。
-func (s *Session) SetKeepAliveEnabled(enabled bool) {
-	s.mu.Lock()
-	prev := s.keepAliveEnabled
-	s.keepAliveEnabled = enabled
-	s.mu.Unlock()
-	if prev != enabled {
-	}
-}
-
 // Reconnect 重新建立 SSH 连接，复用原会话配置。
 // 在心跳断开 (disconnected) 或异常断开 (error) 后调用，保留原有的 onOutput/onStatus 回调。
 // keepAliveEnabled 用于更新心跳开关设置。
@@ -1097,102 +1008,31 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 	}()
 
 	report := func(step, status, log, message string) {
-		if onProgress != nil {
+		if onProgress != nil && ctx.Err() == nil {
 			onProgress(s.ID, step, status, log, message)
 		}
 	}
 	report(models.ConnectStepDNS, "running", i18n.T("正在重新连接…"), "")
 
-	client, err := dialNodeContext(ctx, server, report)
+	transport, pipes, err := s.transport.pool.open(ctx, s.ID, server, cols, rows, report, keepAliveEnabled)
 	if err != nil {
-		logx.Debugf("[sshx] 重连 SSH 传输层失败: session=%s elapsed=%s err=%v", s.ID, time.Since(reconnectStart), err)
 		return err
 	}
-	stopCancel := context.AfterFunc(ctx, func() { client.Close() })
-	defer stopCancel()
-
-	report(models.ConnectStepPTY, "running", i18n.T("正在创建 SSH 会话通道…"), "")
-	shell, err := client.NewSession()
-	if err != nil {
-		client.Close()
-		report(models.ConnectStepPTY, "error", fmt.Sprintf(i18n.T("创建 SSH 会话失败：%v"), err), i18n.T("创建 SSH 会话失败"))
-		return fmt.Errorf(i18n.T("创建 SSH 会话失败: %w"), err)
-	}
-
-	report(models.ConnectStepPTY, "running", fmt.Sprintf(i18n.T("请求 PTY（xterm-256color %d×%d）…"), cols, rows), "")
-	modes := ssh.TerminalModes{
-		ssh.ECHO:          1,
-		ssh.TTY_OP_ISPEED: 14400,
-		ssh.TTY_OP_OSPEED: 14400,
-	}
-	if err := shell.RequestPty("xterm-256color", rows, cols, modes); err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepPTY, "error", fmt.Sprintf(i18n.T("请求 PTY 失败：%v"), err), i18n.T("请求 PTY 失败"))
-		return fmt.Errorf(i18n.T("请求 PTY 失败: %w"), err)
-	}
-	report(models.ConnectStepPTY, "done", i18n.T("PTY 分配成功"), "")
-
-	report(models.ConnectStepReady, "running", i18n.T("正在获取 IO 管道…"), "")
-	stdin, err := shell.StdinPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stdin 失败：%v"), err), i18n.T("获取 stdin 失败"))
-		return fmt.Errorf(i18n.T("获取 stdin 失败: %w"), err)
-	}
-	stdout, err := shell.StdoutPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stdout 失败：%v"), err), i18n.T("获取 stdout 失败"))
-		return fmt.Errorf(i18n.T("获取 stdout 失败: %w"), err)
-	}
-	stderr, err := shell.StderrPipe()
-	if err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("获取 stderr 失败：%v"), err), i18n.T("获取 stderr 失败"))
-		return fmt.Errorf(i18n.T("获取 stderr 失败: %w"), err)
-	}
-
-	report(models.ConnectStepReady, "running", i18n.T("正在启动 Shell…"), "")
-	if err := shell.Shell(); err != nil {
-		shell.Close()
-		client.Close()
-		report(models.ConnectStepReady, "error", fmt.Sprintf(i18n.T("启动 Shell 失败：%v"), err), i18n.T("启动 Shell 失败"))
-		return fmt.Errorf(i18n.T("启动 Shell 失败: %w"), err)
-	}
-	report(models.ConnectStepReady, "done", i18n.T("Shell 已启动，会话就绪"), "")
 
 	s.mu.Lock()
-	if s.discarded || !stopCancel() {
+	if s.discarded || ctx.Err() != nil {
 		s.mu.Unlock()
-		client.Close()
+		transport.release()
+		_ = pipes.shell.Close()
 		return context.Canceled
 	}
-	s.client = client
-	s.shell = shell
-	s.stdin = stdin
-	s.sftpState = &sessionSFTP{}
-	s.lastDir = ""
-	s.closed = false
-	s.keepAliveEnabled = keepAliveEnabled
+	s.bindTerminal(transport, pipes)
 	s.mu.Unlock()
-
-	go s.keepAliveLoop(client)
-	if s.onDirSync != nil && !s.server.JumpServerMode {
-		s.startDirSync()
-	}
-	go s.pump(stdout)
-	go s.pump(stderr)
-	go s.prefetchHomeAndSync()
 
 	logx.Infof("[sshx] 会话已重连: session=%s server=%s elapsed=%s", s.ID, s.server.Name, time.Since(reconnectStart))
 	if onStatus != nil {
 		onStatus(s.ID, models.StatusConnected, i18n.T("已重新连接"))
 	}
-	go s.waitForShell(client, shell)
-
+	s.runTerminal(transport, pipes)
 	return nil
 }

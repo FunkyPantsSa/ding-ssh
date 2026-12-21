@@ -18,5 +18,5 @@ func TestJumpServerDirectorySyncIsolation(t *testing.T) {
 	if notified {
 		t.Fatal("terminal path must not overwrite the asset tree")
 	}
-	m.sessions["jump"].prefetchHomeAndSync() // Must not open SFTP to infer a shell home.
+	m.sessions["jump"].prefetchHomeAndSync(m.sessions["jump"].terminalContext()) // Must not open SFTP to infer a shell home.
 }
