@@ -84,7 +84,18 @@ export interface SudoPromptEvent {
 }
 
 // 前端会话标签（连接建立前尚无后端 sessionId）。
+export interface SSHTarget {
+  key: string
+  scopeId: string
+  host: string
+  port: number
+  user: string
+  jumpIds: readonly string[]
+}
+
 interface SessionTabBase {
+  terminalAlias?: string
+  terminalNumber?: number
   clientId: string
   sessionId: string
   serverName: string
@@ -96,6 +107,9 @@ interface SessionTabBase {
 export type ServerSessionTab = SessionTabBase & {
   kind?: 'ssh' | 'local'
   node: ServerNode
+  sshTarget?: SSHTarget
+  connectionGeneration?: number
+  bindingPending?: boolean
   host: string
   user: string
   securityPrompts?: boolean
@@ -207,6 +221,7 @@ export interface Settings {
   autoLoginLastServer: boolean
   // 上次关闭应用时仍在打开的服务器 ID 列表（按打开顺序，可重复 = 同一服务器开了多个标签）
   lastOpenServers: string[]
+  mergeSameTerminals?: boolean
   tabBarPlacement: TabBarPlacement // 会话标签页位置：top 顶栏横向 | side 左侧导航纵向（默认 side）
   settingsPlacement: SettingsPlacement // 设置按钮位置：sidebar 左侧导航栏（默认） | bottom 左下方底栏
   rightClickAction: RightClickAction // 终端鼠标右键行为：menu 打开选项栏（默认）| paste 直接粘贴

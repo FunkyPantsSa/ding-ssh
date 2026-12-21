@@ -12,9 +12,10 @@ import {useSettingsStore} from '../stores/settings'
 import {Button} from './ui'
 import {onSysInfoSnapshot, setSysInfoRealtime, sysInfoRealtimeFor, sysInfoService} from '../services/sysinfo'
 import {useSessionsStore} from '../stores/sessions'
+import type {WorkspaceMetrics} from '../services/sysinfo'
 import type {SessionTab, SysInfoSnapshot} from '../types'
 
-const props = defineProps<{tab: SessionTab}>()
+const props = defineProps<{tab: SessionTab; metrics?: WorkspaceMetrics | null}>()
 const sessions = useSessionsStore()
 const settings = useSettingsStore()
 const cards = ['cpu', 'memory', 'disk', 'load', 'processes'] as const
@@ -38,12 +39,20 @@ function moveCard(card: Card, direction: number) {
   try { localStorage.setItem('sysinfo-card-order', JSON.stringify(next)) } catch { /* optional preference */ }
 }
 /** 当前会话的实时刷新状态（会话级覆盖，未切换时回落到全局默认）。 */
-const realtime = computed(() => sysInfoRealtimeFor(props.tab.sessionId, settings.sysInfoRealtimeEnabled))
+const realtime = computed(() => props.metrics?.realtime ?? sysInfoRealtimeFor(props.tab.sessionId, settings.sysInfoRealtimeEnabled))
+const canRefresh = computed(() => settings.sysInfoCollectEnabled &&
+  (props.metrics === undefined ? props.tab.status === 'connected' : !!props.metrics))
 const refreshing = ref(false)
 async function refresh() {
-  if (refreshing.value || props.tab.status !== 'connected' || !settings.sysInfoCollectEnabled) return
+  if (refreshing.value || !canRefresh.value) return
   refreshing.value = true
-  try { await sysInfoService.start(props.tab.sessionId) } catch (e) { error.value = errorText(e); refreshing.value = false }
+  try {
+    if (props.metrics) await props.metrics.refresh()
+    else await sysInfoService.start(props.tab.sessionId)
+  } catch (e) {
+    error.value = errorText(e)
+    refreshing.value = false
+  }
 }
 const search = ref('')
 const sort = ref<'cpu' | 'memory'>('cpu')
@@ -111,31 +120,27 @@ function sparkFill(values: number[]): string {
   return `${line} L200 36 L0 36 Z`
 }
 
+function acceptSnapshot(s: SysInfoSnapshot) {
+  refreshing.value = false
+  error.value = s.error ?? ''
+  const empty = !(s.memTotalMb > 0) && !(s.diskUsage?.length > 0) && !(s.netIfaces?.length > 0)
+  if (s.error && empty && snap.value) {
+    snap.value = {...snap.value, error: s.error, collectedAt: s.collectedAt}
+    return
+  }
+  if (snap.value?.collectedAt === s.collectedAt && snap.value === s) return
+  snap.value = s
+  if (empty || s.error || !s.topAvailable) return
+  const mp = s.memTotalMb ? (s.memUsedMb / s.memTotalMb) * 100 : 0
+  history.value = [...history.value, {t: s.collectedAt, cpu: s.cpuUsage, memPct: mp}].slice(-MAX_POINTS)
+}
+
 async function start() {
   if (!props.tab.sessionId || props.tab.status !== 'connected') return
   error.value = ''
   dispose?.()
-  dispose = onSysInfoSnapshot(props.tab.sessionId, (s) => {
-    refreshing.value = false
-    if (s.error) error.value = s.error
-    else error.value = ''
-    // 仅 error、无指标时保留上一帧，避免整页被空包清空
-    const empty =
-      !(s.memTotalMb > 0) && !(s.diskUsage?.length > 0) && !(s.netIfaces?.length > 0)
-    if (s.error && empty && snap.value) {
-      snap.value = {...snap.value, error: s.error, collectedAt: s.collectedAt}
-      return
-    }
-    snap.value = s
-    if (empty || s.error || !s.topAvailable) return
-    const mp = s.memTotalMb ? (s.memUsedMb / s.memTotalMb) * 100 : 0
-    history.value = [...history.value, {t: s.collectedAt, cpu: s.cpuUsage, memPct: mp}].slice(-MAX_POINTS)
-  })
-  try {
-    await refresh()
-  } catch (e) {
-    error.value = errorText(e)
-  }
+  dispose = onSysInfoSnapshot(props.tab.sessionId, acceptSnapshot)
+  await refresh()
 }
 
 async function stop() {
@@ -148,6 +153,7 @@ async function stop() {
 watch(
   () => [props.tab.sessionId, props.tab.status] as const,
   async ([id, status]) => {
+    if (props.metrics !== undefined) return
     await stop()
     snap.value = null
     history.value = []
@@ -155,17 +161,32 @@ watch(
   },
 )
 
+watch(() => props.metrics, () => {
+  if (props.metrics === undefined) return
+  snap.value = null
+  history.value = []
+  error.value = ''
+  refreshing.value = false
+}, {immediate: true})
+watch(() => props.metrics?.snapshot, value => {
+  if (value) acceptSnapshot(value)
+}, {immediate: true})
+
 onMounted(() => {
-  void start()
+  if (props.metrics === undefined) void start()
   document.addEventListener('visibilitychange', onVis)
 })
 
 function onVis() {
-  if (props.tab.sessionId) void sysInfoService.setIdle(props.tab.sessionId, document.hidden)
+  if (props.metrics === undefined && props.tab.sessionId) void sysInfoService.setIdle(props.tab.sessionId, document.hidden)
 }
 
 /** 开启实时刷新时立刻补一帧，不必等下一个 3 秒周期；只作用于当前会话。 */
 function setRealtime(enabled: boolean) {
+  if (props.metrics !== undefined) {
+    void props.metrics?.setRealtime(enabled).catch(() => {})
+    return
+  }
   if (!props.tab.sessionId) return
   void setSysInfoRealtime(props.tab.sessionId, enabled)
     .then(() => {
@@ -201,7 +222,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="status-summary neo-flat p-4 text-xs">
           <div class="flex flex-wrap gap-3 mb-3">
-            <Button size="sm" :loading="refreshing" :disabled="refreshing || tab.status !== 'connected' || !settings.sysInfoCollectEnabled" @click="refresh">{{ refreshing ? t('正在采集…') : t('立即刷新') }}</Button>
+            <Button size="sm" :loading="refreshing" :disabled="refreshing || !canRefresh" @click="refresh">{{ refreshing ? t('正在采集…') : t('立即刷新') }}</Button>
             <Button size="sm" :variant="arranging ? 'primary' : 'secondary'" :aria-expanded="arranging" @click="arranging = !arranging">{{ $t('调整卡片顺序') }}</Button>
           </div>
           <div v-if="arranging" class="card-order mb-3">
@@ -219,7 +240,8 @@ onBeforeUnmount(() => {
             <ToggleSwitch :model-value="realtime" :aria-label="$t('自动刷新')" @update:model-value="setRealtime" />
           </label>
           <p v-if="!settings.sysInfoCollectEnabled" class="text-warn mt-2">{{ $t('系统信息采集已关闭，请在设置中开启。') }}</p>
-          <p v-if="tab.status !== 'connected'" class="text-warn mt-2">{{ $t('连接已断开，当前为最后一次快照。') }}</p>
+          <p v-if="tab.status !== 'connected' && metrics" class="text-mist mt-2">{{ $t('指标来自同组在线连接') }}</p>
+          <p v-else-if="tab.status !== 'connected'" class="text-warn mt-2">{{ $t('连接已断开，当前为最后一次快照。') }}</p>
         </div>
         <div class="sys-card neo-flat p-4 resource-card" :style="{order: order.indexOf('cpu')}">
           <h4 class="text-[12px] font-semibold tracking-widest uppercase text-mist mb-3">CPU</h4>

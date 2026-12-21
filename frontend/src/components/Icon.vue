@@ -30,6 +30,7 @@ import {
   Info,
   KeyRound,
   Lock,
+  LogOut,
   Monitor,
   Maximize2,
   Minimize2,
@@ -57,6 +58,7 @@ import {
 
 const map: Record<string, Component> = {
   terminal: Terminal,
+  'log-out': LogOut,
   maximize: Maximize2,
   minimize: Minimize2,
   tunnel: Waypoints,

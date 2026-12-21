@@ -12,18 +12,21 @@ import {onSysInfoSnapshot, setSysInfoRealtime, sysInfoRealtimeFor, sysInfoServic
 import {getDisplayRect} from '../utils/dom'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
 import {useSettingsStore} from '../stores/settings'
+import type {WorkspaceMetrics} from '../services/sysinfo'
 import type {SessionTab, SysInfoSnapshot} from '../types'
 
-const props = defineProps<{tab?: SessionTab}>()
+const props = defineProps<{tab?: SessionTab; metrics?: WorkspaceMetrics | null}>()
 
 const settings = useSettingsStore()
 
 const remoteId = computed(() => {
+  if (props.metrics !== undefined) return props.metrics?.sessionId ?? ''
   const tab = props.tab
   if (!settings.sysInfoCollectEnabled || tab?.status !== 'connected' || tab.kind === 'local' || tab.kind === 'serial') return ''
   return tab.sessionId
 })
-const snap = ref<SysInfoSnapshot | null>(null)
+const legacySnap = ref<SysInfoSnapshot | null>(null)
+const snap = computed(() => props.metrics === undefined ? legacySnap.value : props.metrics?.snapshot ?? null)
 const snapshotsBySession = new Map<string, SysInfoSnapshot>()
 const diskKey = ref('')
 const netKey = ref('')
@@ -141,7 +144,7 @@ const updatedLabel = computed(() =>
 )
 
 /** 会话级实时刷新状态；未切换过的会话回落到全局默认。 */
-const realtime = computed(() => sysInfoRealtimeFor(remoteId.value, settings.sysInfoRealtimeEnabled))
+const realtime = computed(() => props.metrics?.realtime ?? sysInfoRealtimeFor(remoteId.value, settings.sysInfoRealtimeEnabled))
 
 const updatedSuffix = computed(() =>
   updatedLabel.value ? `\n${t('更新于')} ${updatedLabel.value}` : '',
@@ -158,6 +161,10 @@ function toggleRealtime() {
   const id = remoteId.value
   if (!id) return
   const enabled = !realtime.value
+  if (props.metrics) {
+    void props.metrics.setRealtime(enabled).catch(() => {})
+    return
+  }
   void setSysInfoRealtime(id, enabled)
     .then(() => {
       if (enabled && id === remoteId.value) void sysInfoService.start(id).catch(() => {})
@@ -207,34 +214,32 @@ function bind(sessionId: string) {
   dispose?.()
   dispose = null
   closeMenu()
-  snap.value = snapshotsBySession.get(sessionId) ?? null
+  legacySnap.value = snapshotsBySession.get(sessionId) ?? null
   if (!sessionId) return
   loadPrefs()
+  if (props.metrics !== undefined) return
   dispose = onSysInfoSnapshot(sessionId, (s) => {
     const current = mergeSnap(snapshotsBySession.get(sessionId) ?? null, s)
     snapshotsBySession.set(sessionId, current)
     if (remoteId.value !== sessionId) return
-    snap.value = current
-    if (!diskKey.value && snap.value.diskUsage?.length) {
-      diskKey.value = snap.value.diskUsage[0].mountPoint
-    }
-    const ifaces = snap.value.netIfaces ?? []
-    if (ifaces.length) {
-      const stillValid = netKey.value && ifaces.some((n) => n.name === netKey.value)
-      if (!stillValid) {
-        netKey.value = preferNetName(ifaces)
-      }
-    }
+    legacySnap.value = current
   })
   void sysInfoService.start(sessionId).catch(() => {})
 }
+
+watch(snap, value => {
+  if (!value) return
+  if (!diskKey.value && value.diskUsage?.length) diskKey.value = value.diskUsage[0].mountPoint
+  const ifaces = value.netIfaces ?? []
+  if (ifaces.length && !ifaces.some(n => n.name === netKey.value)) netKey.value = preferNetName(ifaces)
+})
 
 watch(remoteId, bind, {immediate: true})
 
 watch([diskKey, netKey], () => savePrefs())
 
 function onVis() {
-  if (remoteId.value) void sysInfoService.setIdle(remoteId.value, document.hidden)
+  if (props.metrics === undefined && remoteId.value) void sysInfoService.setIdle(remoteId.value, document.hidden)
 }
 
 onMounted(() => {
@@ -266,6 +271,7 @@ function fmtMbps(v: number): string {
       <span v-if="tab.serverName !== $t(localTerminalLabel())" class="font-mono truncate">{{ tab.serverName }}</span>
     </template>
     <template v-else-if="remoteId">
+      <span v-if="metrics && tab?.status !== 'connected'" class="text-mist truncate" :title="$t('指标来自同组在线连接')">{{ $t('指标来自同组在线连接') }}</span>
       <div class="metric">
         <span>CPU</span>
         <strong>{{ hasCPU ? `${(snap?.cpuUsage ?? 0).toFixed(0)}%` : '—' }}</strong>

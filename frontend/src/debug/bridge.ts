@@ -197,6 +197,7 @@ async function handle(req: DebugRequest): Promise<unknown> {
           uiScale: settings.uiScale,
           webGLEnabled: settings.webGLEnabled,
           tabBarPlacement: settings.tabBarPlacement,
+          mergeSameTerminals: settings.mergeSameTerminals,
           settingsPlacement: settings.settingsPlacement,
           navSectionOrder: settings.navSectionOrder,
           rightClickAction: settings.rightClickAction,

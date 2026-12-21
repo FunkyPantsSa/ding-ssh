@@ -8,6 +8,7 @@ import {isWebMode, logoutWeb} from '../services/web-runtime'
 import {useMenuKeyboard} from '../composables/useMenuKeyboard'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
 import {getDisplayRect} from '../utils/dom'
+import {terminalAddress, terminalName} from '../utils/terminal-groups'
 import {serialParameters} from '../utils/serial'
 import type {SessionTab} from '@/types'
 
@@ -21,6 +22,7 @@ const props = withDefaults(defineProps<{
   tab?: SessionTab
   sessionTabs: SessionTab[]
   showSessionContext?: boolean
+  merged?: boolean
   rightPanel?: string
 }>(), {sessionTabs: () => [], showSessionContext: true})
 const emit = defineEmits<{
@@ -82,6 +84,7 @@ onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
 
 function sessionAddress(session: SessionTab): string {
+  if (props.merged) return terminalAddress(session)
   if (session.kind === 'local') return $t('本地终端')
   if (session.kind === 'serial') return serialParameters(session.options)
   const host = session.host || session.node?.host || ''
@@ -101,7 +104,8 @@ function sessionStatusText(session: SessionTab): string {
 }
 
 function sessionDescription(session: SessionTab): string {
-  return `${session.serverName} · ${sessionAddress(session)} · ${sessionStatusText(session)}`
+  const name = props.merged ? `${session.serverName} / ${terminalName(session)}` : session.serverName
+  return `${name} · ${sessionAddress(session)} · ${sessionStatusText(session)}`
 }
 
 function currentSessionDescription(): string {
@@ -207,7 +211,7 @@ function activeSessionStatusClass(): string {
         >
           <Icon name="terminal" :size="13" extra-class="shrink-0 text-[var(--primary)]" />
           <span class="session-switcher-dot" :class="activeSessionStatusClass()" aria-hidden="true"></span>
-          <span class="session-switcher-name">{{ tab?.serverName || sessionTabs[0]?.serverName || $t('会话') }}</span>
+          <span class="session-switcher-name">{{ merged && tab ? terminalName(tab) : tab?.serverName || sessionTabs[0]?.serverName || $t('会话') }}</span>
           <span class="session-switcher-count">{{ sessionTabs.length }}</span>
         </button>
         <button
@@ -252,7 +256,7 @@ function activeSessionStatusClass(): string {
           >
             <span class="session-switcher-dot" :class="sessionStatusClass(session)" aria-hidden="true"></span>
             <span class="session-switcher-item-text">
-              <span class="session-switcher-item-name">{{ session.serverName }}</span>
+              <span class="session-switcher-item-name">{{ merged ? terminalName(session) + ' · ' + session.serverName : session.serverName }}</span>
               <span class="session-switcher-item-address">{{ sessionAddress(session) }}</span>
             </span>
             <Icon v-if="isCurrentSession(session)" name="check" :size="13" extra-class="shrink-0 text-[var(--primary)]" />

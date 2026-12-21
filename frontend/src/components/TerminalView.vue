@@ -30,8 +30,6 @@ import {
   reconnect,
   sshService,
 } from '../services/ssh'
-import {cacheServerSnapshot} from '../services/serverSnapshot'
-import {onSysInfoSnapshot, sysInfoService} from '../services/sysinfo'
 import {attachZmodem, type ZmodemController, type ZmodemProgress} from '../services/zmodem'
 import {Colorizer} from '../utils/output-color'
 import {patchXtermZoomCoords} from '../utils/xterm-zoom'
@@ -908,6 +906,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   resetTransfer()
   disposers.forEach((d) => d())
   disposers.length = 0
+  props.tab.bindingPending = true
   sessions.setStatus(props.tab.clientId, 'connecting')
   props.tab.sftpSyncPath = undefined
   resetSteps()
@@ -1016,30 +1015,23 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
 
   try {
     const isLocal = props.tab.kind === 'local'
+    const node = props.tab.node
+    const target = !attaching && !isLocal ? sessions.targetFor(node, props.tab.sshTarget?.scopeId ?? props.tab.clientId) : undefined
     const result = props.tab.attached ? await AttachDesktopSession(sid) : attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
       ? await sshService.connectLocal(sid, term?.cols ?? 80, term?.rows ?? 24)
-      : await sshService.connect(sid, props.tab.node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
+      : await sshService.connect(sid, node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
     if (disposed) {
       const keepSession = props.tab.attached || (isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId))
       if (!props.tab.attached) void (keepSession ? DetachWebSession(result.sessionId) : sshService.disconnect(result.sessionId)).catch(() => {})
       return false
     }
+    if (target) sessions.updateTarget(props.tab.clientId, target)
     sessions.bindSession(props.tab.clientId, result.sessionId, result.server)
     if (isWebMode()) openStream(result.sessionId)
     // Honor an SSH exit or transport loss delivered before Connect returned.
     if (props.tab.status === 'connecting') sessions.setStatus(props.tab.clientId, 'connected', '')
     if (!attaching) recordConnection()
-    if (!isLocal && !props.tab.attached) {
-      await setupZmodem(result.sessionId)
-      // 「登录后自动采集」开关关闭时，不在远端启动采集（status bar / 看板无数据）。
-      if (!disposed && props.tab.status === 'connected' && settings.sysInfoCollectEnabled) {
-        disposers.push(onSysInfoSnapshot(result.sessionId, snap => cacheServerSnapshot(props.tab.node, snap)))
-        void sysInfoService.start(result.sessionId).catch(() => {})
-        disposers.push(() => {
-          void sysInfoService.stop(result.sessionId).catch(() => {})
-        })
-      }
-    }
+    if (!isLocal && !props.tab.attached) await setupZmodem(result.sessionId)
     fit()
   } catch (e) {
     sessions.setStatus(props.tab.clientId, reconnectMode.value === 'auto' ? 'disconnected' : 'error', errorText(e))
@@ -1125,7 +1117,9 @@ async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean>
   // SSH disconnect must still use Reconnect, which restores the remote PTY.
   if (isWebMode() && prevStatus === 'disconnected' && terminalStream?.wasTakenOver?.()) return connect(true)
   const sessionId = props.tab.sessionId
-  if (mode !== 'restart' && props.tab.kind !== 'local' && prevStatus === 'disconnected' && sessionId) {
+  const targetChanged = props.tab.sshTarget && props.tab.sshTarget.key !==
+    sessions.targetFor(props.tab.node, props.tab.sshTarget.scopeId).key
+  if (mode !== 'restart' && (mode === 'auto' || !targetChanged) && props.tab.kind !== 'local' && prevStatus === 'disconnected' && sessionId) {
     sessions.setStatus(props.tab.clientId, 'connecting', '')
     resetSteps()
     resetInput()

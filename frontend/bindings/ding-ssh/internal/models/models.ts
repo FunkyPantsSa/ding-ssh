@@ -1169,6 +1169,7 @@ export class Settings {
      */
     "autoLoginLastServer": boolean;
     "lastOpenServers": string[];
+    "mergeSameTerminals": boolean;
 
     /**
      * 会话标签页位置：top 顶栏横向 | side 左侧导航纵向（默认 side）
@@ -1290,6 +1291,9 @@ export class Settings {
         if (!("lastOpenServers" in $$source)) {
             this["lastOpenServers"] = [];
         }
+        if (!("mergeSameTerminals" in $$source)) {
+            this["mergeSameTerminals"] = false;
+        }
         if (!("tabBarPlacement" in $$source)) {
             this["tabBarPlacement"] = "";
         }
@@ -1318,7 +1322,7 @@ export class Settings {
         const $$createField22_0 = $$createType7;
         const $$createField23_0 = $$createType8;
         const $$createField30_0 = $$createType0;
-        const $$createField35_0 = $$createType9;
+        const $$createField36_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("logTraceTabs" in $$parsedSource) {
             $$parsedSource["logTraceTabs"] = $$createField11_0($$parsedSource["logTraceTabs"]);
@@ -1336,7 +1340,7 @@ export class Settings {
             $$parsedSource["lastOpenServers"] = $$createField30_0($$parsedSource["lastOpenServers"]);
         }
         if ("debug" in $$parsedSource) {
-            $$parsedSource["debug"] = $$createField35_0($$parsedSource["debug"]);
+            $$parsedSource["debug"] = $$createField36_0($$parsedSource["debug"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

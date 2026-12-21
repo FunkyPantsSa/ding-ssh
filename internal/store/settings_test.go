@@ -1119,3 +1119,49 @@ func TestBehaviorSettingsDefaultsAndRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalGroupingSettingsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"tabBarPlacement":"top"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jsonStore, err := NewJSONSettingsStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenSQLite(filepath.Join(dir, "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for name, settings := range map[string]SettingsStore{
+		"json":   jsonStore,
+		"sqlite": NewSQLiteSettingsStore(db),
+	} {
+		t.Run(name, func(t *testing.T) {
+			initial, err := settings.Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if initial.MergeSameTerminals {
+				t.Fatal("terminal grouping should be off when the setting is missing")
+			}
+			initial.TabBarPlacement = "top"
+			for _, enabled := range []bool{true, false} {
+				initial.MergeSameTerminals = enabled
+				if err := settings.Save(initial); err != nil {
+					t.Fatal(err)
+				}
+				loaded, err := settings.Get()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if loaded.MergeSameTerminals != enabled || loaded.TabBarPlacement != "top" {
+					t.Fatalf("grouping or placement changed after reload: grouping=%v placement=%q", loaded.MergeSameTerminals, loaded.TabBarPlacement)
+				}
+			}
+		})
+	}
+}

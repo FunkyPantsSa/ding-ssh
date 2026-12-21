@@ -5,7 +5,7 @@ import type {PaneLayout} from '../panes/layout'
 import {TAB_CONTEXT_MENU_REQUEST} from '../utils/tab-context-menu'
 
 const sessions = reactive({
-  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false, togglePaneFocus: vi.fn(),
+  draggingTabId: '', draggingSplitGroup: false, paneZoomed: false, togglePaneFocus: vi.fn(), detachTabFromSplit: vi.fn(),
   focusedPaneId: 'left',
   tabs: [{clientId: 'one', serverName: '生产', status: 'connected'}, {clientId: 'two', serverName: '测试', status: 'connected'}],
   findPane: (id: string) => ({paneActiveId: id === 'left' ? 'one' : 'two'}),
@@ -66,5 +66,18 @@ it('drags only the terminal in the selected header and exposes a separate focus 
   expect(sessions.togglePaneFocus).toHaveBeenCalledWith('one')
   await wrapper.get('.split-pane-header').trigger('dragend')
   expect(sessions.draggingTabId).toBe('')
+  wrapper.unmount()
+})
+
+
+it('offers to remove a single grouped pane through its toolbar', async () => {
+  const layout: PaneLayout = {
+    leafRects: new Map([['right', {left: 400, top: 0, width: 400, height: 600, paneId: 'right'}]]),
+    dividers: [],
+  }
+  const wrapper = mount(SplitView, {props: {layout, floating: true, hoveredTab: 'two'}})
+  expect(wrapper.find('.split-pane-focus').exists()).toBe(false)
+  await wrapper.get('button[aria-label="移出分屏 · 保留终端"]').trigger('click')
+  expect(sessions.detachTabFromSplit).toHaveBeenCalledExactlyOnceWith('two')
   wrapper.unmount()
 })

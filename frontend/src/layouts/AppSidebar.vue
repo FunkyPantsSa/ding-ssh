@@ -6,6 +6,7 @@ import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime
 
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import Icon from '@/components/Icon.vue'
+import TerminalGroupList from '@/components/TerminalGroupList.vue'
 import TabBar from '@/components/TabBar.vue'
 import {Button} from '@/components/ui'
 import {useConnectionCatalog} from '@/composables/useConnectionCatalog'
@@ -23,7 +24,7 @@ const {items: connections} = useConnectionCatalog()
 const settings = useSettingsStore()
 const ui = useUIStore()
 
-const sideTabs = computed(() => settings.tabBarPlacement === 'side' && sessions.tabs.length > 0)
+const sideTabs = computed(() => (settings.mergeSameTerminals || settings.tabBarPlacement === 'side') && sessions.tabs.length > 0)
 const settingsPlacement = computed(() => settings.settingsPlacement === 'bottom' ? 'bottom' : 'sidebar')
 // 左侧导航区段（导航 / 会话 / 标签页）按用户配置的顺序渲染；「标签页」仅在侧栏模式下存在
 const navSections = computed<NavSectionKey[]>(() => {
@@ -192,7 +193,8 @@ function onBrandClick() {
 
         <!-- 标签页并入左侧导航：纵向列表，与顶部标签栏互斥 -->
         <template v-else>
-          <TabBar side />
+          <TerminalGroupList v-if="settings.mergeSameTerminals" />
+          <TabBar v-else side />
         </template>
       </section>
     </nav>

@@ -11,3 +11,11 @@ export interface TabContextMenuRequest {
 export function requestTabContextMenu(request: TabContextMenuRequest): void {
   window.dispatchEvent(new CustomEvent<TabContextMenuRequest>(TAB_CONTEXT_MENU_REQUEST, {detail: request}))
 }
+
+export const TERMINAL_GROUP_MENU_REQUEST = 'ding-ssh:terminal-group-menu-request'
+
+export type TerminalGroupMenuRequest = Omit<TabContextMenuRequest, 'clientId'> & {key: string; issues?: boolean}
+
+export function requestTerminalGroupMenu(request: TerminalGroupMenuRequest): void {
+  window.dispatchEvent(new CustomEvent(TERMINAL_GROUP_MENU_REQUEST, {detail: request}))
+}

@@ -367,6 +367,7 @@ onBeforeUnmount(() => {
       <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div class="min-w-0 flex-1 basis-64">
           <p class="text-sm font-medium text-slate-200">{{ $t('会话标签页位置') }}</p>
+          <p v-if="settings.mergeSameTerminals" class="text-xs text-mist mt-1">{{ $t('已由合并模式接管') }}</p>
           <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('默认「左侧导航」：标签并入左侧栏的纵向列表，可留出更多终端高度；「顶栏」为终端上方的横向标签栏。') }}</p>
         </div>
         <div class="seg shrink-0 max-w-full flex-wrap">
@@ -376,12 +377,23 @@ onBeforeUnmount(() => {
             type="button"
             :class="settings.tabBarPlacement === opt.key ? 'active' : ''"
             :aria-pressed="settings.tabBarPlacement === opt.key"
-            :disabled="saving"
+            :disabled="saving || settings.mergeSameTerminals"
             @click="setTabBarPlacement(opt.key)"
           >
             {{ opt.label }}
           </button>
         </div>
+      </div>
+    </div>
+
+    <div class="neo">
+      <div class="flex items-center justify-between gap-4 px-5 py-4">
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-slate-200">{{ $t('合并相同终端') }}</p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('同一连接在左侧只显示一行，在顶部切换终端。关闭后恢复原标签页位置。') }}</p>
+        </div>
+        <ToggleSwitch :model-value="settings.mergeSameTerminals" :aria-label="$t('合并相同终端')"
+          :disabled="saving" @update:model-value="value => set(() => settings.setMergeSameTerminals(value))" />
       </div>
     </div>
 

@@ -1,3 +1,5 @@
+import {sshTarget, terminalGroupKey, terminalGroups, terminalName, type TerminalGroup} from '../utils/terminal-groups'
+import {useServersStore} from './servers'
 import {portKey} from '../utils/serial'
 import type {SerialOptions} from '../services/serial'
 import {confirmTabs, needsTabConfirmation} from '../services/closeConfirmation'
@@ -6,7 +8,7 @@ import {localTerminalLabel, serverTerminalEnabled} from '../services/web-runtime
 import {defineStore} from 'pinia'
 import {layoutPanes, minimumPaneSize, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, DIVIDER_PX} from '../panes/layout'
 import {withoutTab, insertBeside} from '../panes/operations'
-import type {PaneDirection, PaneNode, ServerNode, SessionTab, SerialSessionTab, ServerSessionTab, SplitDirection} from '../types'
+import type {PaneDirection, PaneNode, ServerNode, SessionTab, SSHTarget, SerialSessionTab, ServerSessionTab, SplitDirection} from '../types'
 
 let seq = 0
 
@@ -77,6 +79,15 @@ export function removePaneIn(node: PaneNode, paneId: string): boolean {
   return false
 }
 
+interface SuspendedSplit {
+  panes: PaneNode
+  focusedPaneId: string
+  splitVisible: boolean
+  paneZoomed: boolean
+  sftpVisible: boolean
+  sftpVisibleBeforeSplit: boolean
+}
+
 export const useSessionsStore = defineStore('sessions', {
   state: () => ({
     tabs: [] as SessionTab[],
@@ -84,6 +95,9 @@ export const useSessionsStore = defineStore('sessions', {
     // these states but cannot manufacture an approval.
     closeRequests: {} as Record<string, 'confirmation_required' | 'cancelled'>,
     activeId: '',
+    mergeTerminals: false,
+    groupFocus: {} as Record<string, string>,
+    suspendedSplit: null as SuspendedSplit | null,
     sftpVisible: true, // 右侧 SFTP 面板显隐
     rightPanel: 'sftp' as 'sftp' | 'sysinfo' | 'transfers', // 右侧面板模式
     // 进入分屏前右侧工具面板的显隐状态（取消分屏时自动恢复）。
@@ -94,7 +108,7 @@ export const useSessionsStore = defineStore('sessions', {
     // 分屏布局当前是否显示：false 时工作区显示 activeId 的独立标签，分屏组留在标签栏。
     splitVisible: false,
     paneZoomed: false,
-    paneViewport: {width: 0, height: 0},
+    paneViewport: {width: 0, height: 0, widthWithoutTools: 0},
     splitNotice: 0,
     // 最近一次获得焦点的分屏格（用于右键分屏/拖拽的锚点；未分屏时为空）。
     focusedPaneId: '',
@@ -104,6 +118,11 @@ export const useSessionsStore = defineStore('sessions', {
     draggingSplitGroup: false,
   }),
   getters: {
+    groups: (state) => terminalGroups(state.tabs),
+    activeGroup(): TerminalGroup | undefined {
+      const tab = this.activeTab
+      return tab && this.groups.find(group => group.key === terminalGroupKey(tab))
+    },
     activeTab(): SessionTab | undefined {
       return this.tabs.find((t) => t.clientId === this.activeId)
     },
@@ -130,10 +149,86 @@ export const useSessionsStore = defineStore('sessions', {
     },
   },
   actions: {
-    openTab(node: ServerNode, securityPrompts = true): ServerSessionTab {
+    targetFor(node: ServerNode, clientId: string, isolated = false) {
+      return sshTarget(node, clientId, useServersStore().servers, isolated)
+    },
+    assignTerminalNumber(tab: SessionTab) {
+      const key = terminalGroupKey(tab)
+      const occupied = new Set(this.tabs
+        .filter(member => member.clientId !== tab.clientId && terminalGroupKey(member) === key)
+        .map(member => member.terminalNumber))
+      let number = 1
+      while (occupied.has(number)) number++
+      tab.terminalNumber = number
+    },
+    updateTarget(clientId: string, target: SSHTarget) {
+      const tab = this.tabs.find(item => item.clientId === clientId)
+      if (!tab || tab.kind === 'serial' || tab.kind === 'local' || tab.attached) return
+      const previous = tab.sshTarget?.key
+      tab.sshTarget = target
+      if (previous === target.key) return
+      this.assignTerminalNumber(tab)
+      if (this.activeId === clientId) this.groupFocus[target.key] = clientId
+      if (this.mergeTerminals && this.leafByTabId(clientId)) this.detachTabFromSplit(clientId, this.activeId === clientId)
+      if (previous) this.clearEmptyGroup(previous)
+    },
+    clearEmptyGroup(key: string) {
+      if (this.tabs.some(tab => terminalGroupKey(tab) === key)) return
+      delete this.groupFocus[key]
+    },
+    activateGroup(key: string) {
+      const group = this.groups.find(item => item.key === key)
+      if (!group) return
+      const last = this.groupFocus[key]
+      this.activateTab(group.tabs.find(tab => tab.clientId === last)?.clientId ?? group.tabs[0]!.clientId)
+    },
+    renameTerminal(id: string, value: string) {
+      const tab = this.tabs.find(item => item.clientId === id)
+      if (tab) tab.terminalAlias = Array.from(value.trim()).slice(0, 32).join('') || undefined
+    },
+    canGroupSplit(sourceId: string, targetId: string): boolean {
+      if (!this.mergeTerminals) return true
+      const source = this.tabs.find(tab => tab.clientId === sourceId)
+      const target = this.tabs.find(tab => tab.clientId === targetId)
+      return !!source && !!target && sourceId !== targetId &&
+        source.kind !== 'serial' && source.kind !== 'local' && terminalGroupKey(source) === terminalGroupKey(target)
+    },
+    singlePaneSplitTarget(sourceId: string) {
+      if (sourceId !== this.activeId) return this.activeId
+      return this.tabs.find(tab => tab.clientId !== sourceId && this.canGroupSplit(sourceId, tab.clientId))?.clientId ?? ''
+    },
+    setMergeTerminals(enabled: boolean) {
+      if (this.mergeTerminals === enabled) return
+      this.mergeTerminals = enabled
+      if (this.activeTab) this.groupFocus[terminalGroupKey(this.activeTab)] = this.activeId
+      if (enabled && this.panes) {
+        const ids = collectLeaves(this.panes).map(leaf => leaf.paneActiveId!)
+        if (!ids.slice(1).every(id => this.canGroupSplit(id, ids[0]!))) {
+          const {panes, focusedPaneId, splitVisible, paneZoomed, sftpVisible, sftpVisibleBeforeSplit} = this
+          this.suspendedSplit = {panes, focusedPaneId, splitVisible, paneZoomed, sftpVisible, sftpVisibleBeforeSplit}
+          this.cancelSplit()
+        }
+      } else if (!enabled && this.suspendedSplit) {
+        const saved = this.suspendedSplit
+        this.suspendedSplit = null
+        const activeId = this.activeId
+        this.$patch({...saved, splitVisible: false})
+        this.normalizeTree()
+        const activeLeaf = this.leafByTabId(activeId)
+        if (activeLeaf) {
+          this.splitVisible = true
+          this.setFocusedPane(activeLeaf.id)
+          this.paneZoomed = saved.paneZoomed && activeLeaf.id === saved.focusedPaneId
+        } else {
+          this.paneZoomed = false
+        }
+      }
+    },
+    openTab(node: ServerNode, securityPrompts = true, sourceTarget?: SSHTarget, clientId = `tab-${Date.now()}-${seq++}`): ServerSessionTab {
       const tab: ServerSessionTab = {
         securityPrompts,
-        clientId: `tab-${Date.now()}-${seq++}`,
+        clientId,
+        sshTarget: sourceTarget ?? this.targetFor(node, clientId),
         sessionId: '',
         serverName: node.name || `${node.user}@${node.host}`,
         host: node.host,
@@ -144,11 +239,12 @@ export const useSessionsStore = defineStore('sessions', {
         sftpPath: '/',
         kind: 'ssh',
       }
+      this.assignTerminalNumber(tab)
       this.tabs.push(tab)
       this.activateTab(tab.clientId)
       return tab
     },
-    openLocalTab(shellLabel = ''): ServerSessionTab {
+    openLocalTab(shellLabel = '', clientId = `tab-${Date.now()}-${seq++}`): ServerSessionTab {
       if (!serverTerminalEnabled()) throw new Error(t('服务端终端未启用'))
       shellLabel = shellLabel.trim() || t(localTerminalLabel())
       const node: ServerNode = {
@@ -164,7 +260,7 @@ export const useSessionsStore = defineStore('sessions', {
         envVars: {},
       }
       const tab: ServerSessionTab = {
-        clientId: `tab-${Date.now()}-${seq++}`,
+        clientId,
         sessionId: '',
         serverName: shellLabel,
         host: 'localhost',
@@ -175,6 +271,7 @@ export const useSessionsStore = defineStore('sessions', {
         sftpPath: '/',
         kind: 'local',
       }
+      this.assignTerminalNumber(tab)
       this.tabs.push(tab)
       this.activateTab(tab.clientId)
       return tab
@@ -199,6 +296,7 @@ export const useSessionsStore = defineStore('sessions', {
         options: {...options, deviceHint: {...options.deviceHint}}, serverName: name.trim() || options.portName,
         status: 'connecting', createdAt: Date.now(),
       }
+      this.assignTerminalNumber(tab)
       this.tabs.push(tab)
       this.activateTab(tab.clientId)
       return tab
@@ -207,6 +305,10 @@ export const useSessionsStore = defineStore('sessions', {
       const tab = this.tabs.find((t) => t.clientId === clientId)
       if (!tab) return
       tab.sessionId = sessionId
+      if (tab.kind !== 'serial') {
+        tab.connectionGeneration = (tab.connectionGeneration ?? 0) + 1
+        tab.bindingPending = false
+      }
       if (tab.kind === 'local') {
         tab.serverName = serverName?.trim() || t(localTerminalLabel())
         tab.node.name = tab.serverName
@@ -218,7 +320,9 @@ export const useSessionsStore = defineStore('sessions', {
      * - 否则（含分屏时新开的终端）→ 作为独立标签全屏展示，分屏布局保留在分屏组标签里。
      */
     activateTab(clientId: string) {
-      if (!this.tabs.some((t) => t.clientId === clientId)) return
+      const tab = this.tabs.find(t => t.clientId === clientId)
+      if (!tab) return
+      this.groupFocus[terminalGroupKey(tab)] = clientId
       if (this.panes) {
         const bound = this.findLeafByTab(this.panes, clientId)
         if (bound) {
@@ -275,7 +379,8 @@ export const useSessionsStore = defineStore('sessions', {
       if (!confirmed && needsTabConfirmation()) {
         if (this.closeRequests[clientId] === 'confirmation_required') return
         this.closeRequests[clientId] = 'confirmation_required'
-        const targetName = this.tabs.find(tab => tab.clientId === clientId)?.serverName || clientId
+        const tab = this.tabs.find(tab => tab.clientId === clientId)!
+        const targetName = this.mergeTerminals ? `${tab.serverName} / ${terminalName(tab)}` : tab.serverName || clientId
         void confirmTabs(1, [targetName]).then(ok => {
           if (ok) this.closeTab(clientId, true)
           else if (this.tabs.some(tab => tab.clientId === clientId)) this.closeRequests[clientId] = 'cancelled'
@@ -285,9 +390,25 @@ export const useSessionsStore = defineStore('sessions', {
       const idx = this.tabs.findIndex((t) => t.clientId === clientId)
       if (idx < 0) return
       delete this.closeRequests[clientId]
+      const key = terminalGroupKey(this.tabs[idx]!)
+      const group = this.groups.find(group => group.key === key)
+      const memberIndex = group?.tabs.findIndex(tab => tab.clientId === clientId) ?? -1
+      const nextMember = group?.tabs[memberIndex + 1] ?? group?.tabs[memberIndex - 1]
+      const groupIndex = group ? this.groups.indexOf(group) : -1
+      const adjacentGroup = this.groups[groupIndex + 1] ?? this.groups[groupIndex - 1]
       this.tabs.splice(idx, 1)
+      if (this.groupFocus[key] === clientId) delete this.groupFocus[key]
+      if (nextMember && !this.groupFocus[key]) this.groupFocus[key] = nextMember.clientId
+      this.clearEmptyGroup(key)
       if (this.activeId === clientId) {
-        this.activeId = this.tabs[idx]?.clientId ?? this.tabs[idx - 1]?.clientId ?? ''
+        this.activeId = this.mergeTerminals
+          ? nextMember?.clientId ?? adjacentGroup?.tabs.find(tab => tab.clientId === this.groupFocus[adjacentGroup.key])?.clientId ?? adjacentGroup?.tabs[0]?.clientId ?? ''
+          : this.tabs[idx]?.clientId ?? this.tabs[idx - 1]?.clientId ?? ''
+      }
+      if (this.suspendedSplit) {
+        const tree = withoutTab(this.suspendedSplit.panes, clientId)
+        if (tree) this.suspendedSplit.panes = tree
+        else this.suspendedSplit = null
       }
       // Remove the closed tab from its pane without pulling in independent tabs.
       if (this.panes) {
@@ -298,6 +419,7 @@ export const useSessionsStore = defineStore('sessions', {
         this.normalizeTree()
         this.syncActiveAfterClose()
       }
+      if (this.activeTab) this.groupFocus[terminalGroupKey(this.activeTab)] = this.activeId
     },
 
     /** 关闭标签后校正：分屏显示态下活跃标签须落在某格内；隐藏态下若活跃标签属于分屏则回到分屏。 */
@@ -322,11 +444,11 @@ export const useSessionsStore = defineStore('sessions', {
       }
     },
 
-    closeTabs(ids: string[], confirmed = false): void {
-      const targets = ids.filter(id => this.tabs.some(tab => tab.clientId === id))
+    closeTabs(ids: string[], confirmed = false, names: string[] = []): void {
+      const targets = [...new Set(ids)].filter(id => this.tabs.some(tab => tab.clientId === id))
       if (!targets.length) return
       if (!confirmed && needsTabConfirmation()) {
-        void confirmTabs(targets.length).then(ok => { if (ok) this.closeTabs(targets, true) })
+        void (names.length ? confirmTabs(targets.length, names) : confirmTabs(targets.length)).then(ok => { if (ok) this.closeTabs(targets, true) })
         return
       }
       for (const id of targets) this.closeTab(id, true)
@@ -340,6 +462,8 @@ export const useSessionsStore = defineStore('sessions', {
       if (this.panes) this.sftpVisible = this.sftpVisibleBeforeSplit
       this.tabs = []
       this.closeRequests = {}
+      this.groupFocus = {}
+      this.suspendedSplit = null
       this.activeId = ''
       this.panes = null
       this.paneZoomed = false
@@ -358,6 +482,16 @@ export const useSessionsStore = defineStore('sessions', {
       if (fromIndex < targetIndex) insertIndex -= 1
       if (position === 'after') insertIndex += 1
       this.tabs.splice(Math.max(0, Math.min(insertIndex, this.tabs.length)), 0, tab)
+    },
+    moveGroupTab(clientId: string, targetId: string, position: 'before' | 'after') {
+      const group = this.groups.find(group => group.tabs.some(tab => tab.clientId === clientId))
+      if (!group || clientId === targetId || !group.tabs.some(tab => tab.clientId === targetId)) return
+      const ids = new Set(group.tabs.map(tab => tab.clientId))
+      const ordered = group.tabs.filter(tab => tab.clientId !== clientId)
+      const destination = ordered.findIndex(tab => tab.clientId === targetId) + (position === 'after' ? 1 : 0)
+      ordered.splice(destination, 0, group.tabs.find(tab => tab.clientId === clientId)!)
+      let index = 0
+      this.tabs = this.tabs.map(tab => ids.has(tab.clientId) ? ordered[index++]! : tab)
     },
     moveTabToEnd(clientId: string) {
       const fromIndex = this.tabs.findIndex((t) => t.clientId === clientId)
@@ -449,7 +583,10 @@ export const useSessionsStore = defineStore('sessions', {
     setFocusedPane(paneId: string) {
       this.focusedPaneId = paneId
       const leaf = this.findPane(paneId)
-      if (leaf?.paneActiveId) this.activeId = leaf.paneActiveId
+      if (leaf?.paneActiveId) {
+        this.activeId = leaf.paneActiveId
+        if (this.activeTab) this.groupFocus[terminalGroupKey(this.activeTab)] = this.activeId
+      }
     },
 
     /** 关闭一个分屏格（叶子）。布局回退：父节点只剩 1 子则上提，整树只剩 1 叶则 panes=null。 */
@@ -513,6 +650,8 @@ export const useSessionsStore = defineStore('sessions', {
     /** 拖拽标签到指定格：drop 到内部 = 切换该格会话；drop 到边缘 = 分屏。 */
     dropTabOnPane(tabId: string, paneId: string, edge: SplitDirection | null) {
       if (!this.panes) return
+      const targetId = this.findPane(paneId)?.paneActiveId
+      if (this.mergeTerminals && (!targetId || !this.canGroupSplit(tabId, targetId))) return
       if (edge) {
         // 分屏：锚点为该格，被拖标签放边缘方向
         const leaf = this.findPane(paneId)
@@ -537,9 +676,10 @@ export const useSessionsStore = defineStore('sessions', {
      * - 已分屏：以 targetTabId 所在叶子为锚点，把 source 拆到 direction 方向。
      * - 分屏期间自动隐藏右侧工具面板，并在取消分屏时恢复。
      */
-    mergeTabsForSplit(sourceTabId: string, targetTabId: string, direction: SplitDirection) {
-      const plan = this.planSplit(sourceTabId, targetTabId, direction, true)
+    mergeTabsForSplit(sourceTabId: string, targetTabId: string, direction: SplitDirection, replace = false) {
+      const plan = this.planSplit(sourceTabId, targetTabId, direction, true, replace)
       if (!plan) { this.splitNotice++; return false }
+      if (replace) this.cancelSplit()
       const wasSplit = !!this.panes
       if (!wasSplit) {
         this.sftpVisibleBeforeSplit = this.sftpVisible
@@ -549,17 +689,18 @@ export const useSessionsStore = defineStore('sessions', {
       this.paneZoomed = false
       this.splitVisible = true
       const leaf = findLeafByTab(plan, wasSplit ? sourceTabId : targetTabId) ?? collectLeaves(plan)[0]!
-      this.focusedPaneId = leaf.id
-      this.activeId = leaf.paneActiveId!
+      this.setFocusedPane(leaf.id)
       return true
     },
 
     /** Build a candidate without touching the live tree; shared by preview and commit. */
-    planSplit(sourceId: string, targetId: string, direction: SplitDirection, commit = false): PaneNode | null {
+    planSplit(sourceId: string, targetId: string, direction: SplitDirection, commit = false, replace = false): PaneNode | null {
       if (sourceId === targetId || !this.tabs.some(tab => tab.clientId === sourceId) || !this.tabs.some(tab => tab.clientId === targetId)) return null
+      if (!this.canGroupSplit(sourceId, targetId)) return null
+      if (this.mergeTerminals && this.panes && !replace && !this.leafByTabId(targetId)) return null
       let sequence = 0
       const nextId = () => commit ? paneId() : `preview-${sequence++}`
-      const original = this.panes ?? {id: nextId(), direction: 'row' as const, children: [], paneActiveId: targetId}
+      const original = (replace ? null : this.panes) ?? {id: nextId(), direction: 'row' as const, children: [], paneActiveId: targetId}
       const target = findLeafByTab(original, targetId)
         ?? collectLeaves(original).find(leaf => leaf.id === this.focusedPaneId && leaf.paneActiveId !== sourceId)
         ?? collectLeaves(original).find(leaf => leaf.paneActiveId !== sourceId)
@@ -568,7 +709,8 @@ export const useSessionsStore = defineStore('sessions', {
       if (!base) return null
       const plan = insertBeside(original, sourceId, target.paneActiveId, direction, nextId)
       if (!plan) return null
-      const {width, height} = this.paneViewport
+      const {height, width: visibleWidth, widthWithoutTools} = this.paneViewport
+      const width = replace || !this.panes ? Math.max(visibleWidth, widthWithoutTools) : visibleWidth
       if (width > 0 && height > 0) {
         const minimum = minimumPaneSize(plan)
         if (minimum.width > width || minimum.height > height) return null
@@ -580,17 +722,21 @@ export const useSessionsStore = defineStore('sessions', {
       return plan
     },
 
-    setPaneViewport(width: number, height: number) {
-      if (width > 0 && height > 0 && (width !== this.paneViewport.width || height !== this.paneViewport.height)) this.paneViewport = {width, height}
+    setPaneViewport(width: number, height: number, widthWithoutTools = width) {
+      if (width <= 0 || height <= 0) return
+      const viewport = this.paneViewport
+      if (width !== viewport.width || height !== viewport.height || widthWithoutTools !== viewport.widthWithoutTools) {
+        this.paneViewport = {width, height, widthWithoutTools}
+      }
     },
 
     /** Detach a terminal without closing its session or rebuilding the other branches. */
-    detachTabFromSplit(tabId: string) {
+    detachTabFromSplit(tabId: string, activate = true) {
       if (!this.panes || !findLeafByTab(this.panes, tabId)) return
       this.panes = withoutTab(this.panes, tabId)
       this.paneZoomed = false
       this.normalizeTree()
-      this.activateTab(tabId)
+      if (activate) this.activateTab(tabId)
     },
 
     togglePaneFocus(tabId: string) {

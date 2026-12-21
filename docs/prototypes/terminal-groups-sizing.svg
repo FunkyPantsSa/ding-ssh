@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 982 212" width="982" height="212" role="img" aria-labelledby="title desc">
+  <title id="title">相同窗口宽度下的 3、8、12、20 个标签</title>
+  <desc id="desc">四种数量下，工具说明逐步折叠，所有标签等宽收窄并保留可点击位置。</desc>
+  <defs>
+    <linearGradient id="sidebar" x2=".4" y2="1">
+      <stop stop-color="#584357"/><stop offset="1" stop-color="#49394c"/>
+    </linearGradient>
+    <linearGradient id="terminal" x2=".6" y2=".95">
+      <stop stop-color="#322735"/><stop offset="1" stop-color="#211d24"/>
+    </linearGradient>
+    <clipPath id="window"><rect width="982" height="212" rx="14"/></clipPath>
+    <g id="dot"><circle r="4" fill="#30d7a6"/></g>
+    <g id="plus" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M-6 0H6M0-6V6"/></g>
+    <g id="x"><path d="M-4-4 4 4M4-4-4 4" stroke="#d6c5d6" stroke-width="1.4" stroke-linecap="round"/></g>
+    <g id="shell" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m-7-6 6 6-6 6M1 6H8"/></g>
+  </defs>
+  <g fill="#f6edf7" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="13" color="#e6d9e9">
+    <g transform="translate(-218,-32)"><rect x="218" y="32" width="982" height="50" rx="6" fill="#392d3b"/>
+    <rect x="228" y="39" width="154" height="32" rx="7" fill="#6a5169"/>
+    <rect x="386" y="39" width="154" height="32" rx="7" fill="#423546"/>
+    <rect x="544" y="39" width="154" height="32" rx="7" fill="#423546"/>
+    <use xlink:href="#dot" x="244" y="55"/><text x="257" y="60" font-weight="600">终端 1</text><use xlink:href="#x" x="365" y="55"/>
+    <use xlink:href="#dot" x="402" y="55"/><text x="415" y="60">服务日志</text><use xlink:href="#x" x="523" y="55"/>
+    <use xlink:href="#dot" x="560" y="55"/><text x="573" y="60">资源监控</text><use xlink:href="#x" x="681" y="55"/>
+    <text x="332" y="59" font-size="11" fill="#eed8ea">左</text><text x="490" y="59" font-size="11" fill="#c6b5ca">右</text>
+    <use xlink:href="#plus" x="718" y="55"/>
+    <g transform="translate(0,0)">
+      <path d="M746 43v24" stroke="#685468"/>
+      <text x="760" y="60" font-family="Menlo, Consolas, monospace" font-size="12">root@172.20.50.120:22</text>
+      <rect x="920" y="44" width="65" height="22" rx="6" fill="#314b47"/><use xlink:href="#dot" x="932" y="55"/><text x="942" y="59" fill="#53ddba" font-size="12">已连接</text>
+      <g stroke="#e1d0e4" stroke-width="1.6" fill="none"><circle cx="1006" cy="54" r="6"/><path d="m1010 58 5 5"/></g>
+      <text x="1021" y="60" font-size="13">查找</text>
+      <path d="M1064 49h6l3 3h7v10h-16zM1135 56h5l3-7 4 13 3-6h5" stroke="#e1d0e4" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+      <text x="1087" y="60" font-size="13">SFTP</text><text x="1161" y="60" font-size="13">监控</text>
+    </g>
+    </g>
+    <g transform="translate(-218,22)"><rect x="218" y="32" width="982" height="50" rx="6" fill="#392d3b"/>
+      <rect x="228.00" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="238.00" y="55"/><text x="246.00" y="60" font-size="12">终端 1</text>
+      <rect x="318.25" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="328.25" y="55"/><text x="336.25" y="60" font-size="12">服务日志</text>
+      <rect x="408.50" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="418.50" y="55"/><text x="426.50" y="60" font-size="12">资源监控</text>
+      <rect x="498.75" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="508.75" y="55"/><text x="516.75" y="60" font-size="12">终端 4</text>
+      <rect x="589.00" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="599.00" y="55"/><text x="607.00" y="60" font-size="12">终端 5</text>
+      <rect x="679.25" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="689.25" y="55"/><text x="697.25" y="60" font-size="12">终端 6</text>
+      <rect x="769.50" y="40" width="88.25" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="779.50" y="55"/><text x="787.50" y="60" font-size="12">终端 7</text>
+      <rect x="859.75" y="40" width="88.25" height="31" rx="5" fill="#6a5169"/>
+      <use xlink:href="#dot" x="869.75" y="55"/><text x="877.75" y="60" font-size="12">终端 8</text>
+      <use xlink:href="#plus" x="969" y="55"/><path d="M992 43v24" stroke="#685468"/>
+      <text x="1004" y="60" font-size="12">172.20.50.120</text><use xlink:href="#dot" x="1093" y="55"/>
+      <g stroke="#e1d0e4" stroke-width="1.6" fill="none"><circle cx="1119" cy="54" r="6"/><path d="m1123 58 5 5M1140 49h6l3 3h7v10h-16zM1168 56h5l3-7 4 13 3-6h5"/></g>
+    </g>
+    <g transform="translate(-218,76)"><rect x="218" y="32" width="982" height="50" rx="6" fill="#392d3b"/>
+      <rect x="228.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="238.00" y="55"/><text x="246.00" y="60" font-size="12">终端 1</text>
+      <rect x="294.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="304.00" y="55"/><text x="312.00" y="60" font-size="12">服务…</text>
+      <rect x="360.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="370.00" y="55"/><text x="378.00" y="60" font-size="12">资源…</text>
+      <rect x="426.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="436.00" y="55"/><text x="444.00" y="60" font-size="12">终端 4</text>
+      <rect x="492.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="502.00" y="55"/><text x="510.00" y="60" font-size="12">终端 5</text>
+      <rect x="558.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="568.00" y="55"/><text x="576.00" y="60" font-size="12">终端 6</text>
+      <rect x="624.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="634.00" y="55"/><text x="642.00" y="60" font-size="12">终端 7</text>
+      <rect x="690.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="700.00" y="55"/><text x="708.00" y="60" font-size="12">终端 8</text>
+      <rect x="756.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="766.00" y="55"/><text x="774.00" y="60" font-size="12">终端 9</text>
+      <rect x="822.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="832.00" y="55"/><text x="840.00" y="60" font-size="12">终端 10</text>
+      <rect x="888.00" y="40" width="64.00" height="31" rx="5" fill="#47384a"/>
+      <use xlink:href="#dot" x="898.00" y="55"/><text x="906.00" y="60" font-size="12">终端 11</text>
+      <rect x="954.00" y="40" width="64.00" height="31" rx="5" fill="#6a5169"/>
+      <use xlink:href="#dot" x="964.00" y="55"/><text x="972.00" y="60" font-size="12">终端 12</text>
+      <use xlink:href="#plus" x="1039" y="55"/><path d="M1062 43v24" stroke="#685468"/>
+      <path d="M1076 48h16v5h-16zM1076 56h16v5h-16z" fill="none" stroke="#e1d0e4" stroke-width="1.4"/><use xlink:href="#dot" x="1093" y="61"/>
+      <g stroke="#e1d0e4" stroke-width="1.6" fill="none"><circle cx="1119" cy="54" r="6"/><path d="m1123 58 5 5M1140 49h6l3 3h7v10h-16zM1168 56h5l3-7 4 13 3-6h5"/></g>
+    </g>
+    <g transform="translate(-218,130)"><rect x="218" y="32" width="982" height="50" rx="6" fill="#392d3b"/>
+      <rect x="228.00" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="246.80" y="60" text-anchor="middle">1</text>
+      <rect x="267.60" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="286.40" y="60" text-anchor="middle">2</text>
+      <rect x="307.20" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="326.00" y="60" text-anchor="middle">3</text>
+      <rect x="346.80" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="365.60" y="60" text-anchor="middle">4</text>
+      <rect x="386.40" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="405.20" y="60" text-anchor="middle">5</text>
+      <rect x="426.00" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="444.80" y="60" text-anchor="middle">6</text>
+      <rect x="465.60" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="484.40" y="60" text-anchor="middle">7</text>
+      <rect x="505.20" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="524.00" y="60" text-anchor="middle">8</text>
+      <rect x="544.80" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="563.60" y="60" text-anchor="middle">9</text>
+      <rect x="584.40" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="603.20" y="60" text-anchor="middle">10</text>
+      <rect x="624.00" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="642.80" y="60" text-anchor="middle">11</text>
+      <rect x="663.60" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="682.40" y="60" text-anchor="middle">12</text>
+      <rect x="703.20" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="722.00" y="60" text-anchor="middle">13</text>
+      <rect x="742.80" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="761.60" y="60" text-anchor="middle">14</text>
+      <rect x="782.40" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="801.20" y="60" text-anchor="middle">15</text>
+      <rect x="822.00" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="840.80" y="60" text-anchor="middle">16</text>
+      <rect x="861.60" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="880.40" y="60" text-anchor="middle">17</text>
+      <rect x="901.20" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="920.00" y="60" text-anchor="middle">18</text>
+      <rect x="940.80" y="40" width="37.60" height="31" rx="5" fill="#47384a"/>
+      <text x="959.60" y="60" text-anchor="middle">19</text>
+      <rect x="980.40" y="40" width="37.60" height="31" rx="5" fill="#6a5169"/>
+      <text x="999.20" y="60" text-anchor="middle">20</text>
+      <use xlink:href="#plus" x="1039" y="55"/><path d="M1062 43v24" stroke="#685468"/>
+      <path d="M1076 48h16v5h-16zM1076 56h16v5h-16z" fill="none" stroke="#e1d0e4" stroke-width="1.4"/><use xlink:href="#dot" x="1093" y="61"/>
+      <g stroke="#e1d0e4" stroke-width="1.6" fill="none"><circle cx="1119" cy="54" r="6"/><path d="m1123 58 5 5M1140 49h6l3 3h7v10h-16zM1168 56h5l3-7 4 13 3-6h5"/></g>
+    </g>
+  </g>
+</svg>

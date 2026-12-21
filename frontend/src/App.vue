@@ -15,6 +15,7 @@ import {confirmAppClose} from './services/closeConfirmation'
 import {EventsOn} from './services/desktop'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from './components/Icon.vue'
+import {createWorkspaceCollectors, sysInfoService} from './services/sysinfo'
 import {useWorkspaceLayout} from './composables/useWorkspaceLayout'
 import {usePageMeta} from './composables/usePageMeta'
 import SftpPanel from './components/SftpPanel.vue'
@@ -22,6 +23,9 @@ import SysInfoPanel from './components/SysInfoPanel.vue'
 import TransferHistoryPanel from './components/TransferHistoryPanel.vue'
 import ServerStatusBar from './components/ServerStatusBar.vue'
 import TabBar from './components/TabBar.vue'
+import GroupedTerminalBar from './components/GroupedTerminalBar.vue'
+import TerminalGroupMenu from './components/TerminalGroupMenu.vue'
+import {terminalAddress, terminalName, terminalStatus} from './utils/terminal-groups'
 import TerminalView from './components/TerminalView.vue'
 import SerialTerminalView from './components/terminal/SerialTerminalView.vue'
 import {useSerialProfilesStore} from './stores/serialProfiles'
@@ -240,7 +244,17 @@ watch(navCollapsed, (v) => {
 
 // 顶栏标签模式下，工作区临时收窄主导航，让会话标签成为主要切换入口。
 // 临时状态不写入用户的持久折叠偏好，离开该模式后自然恢复。
-const showTopTabs = computed(() => settings.tabBarPlacement === 'top' && sessions.tabs.length > 0)
+const mergedTerminals = computed(() => settings.mergeSameTerminals && !detachedMode.value)
+const groupedWorkspace = computed(() => mergedTerminals.value && ui.view === 'workspace' && !!sessions.activeGroup)
+const groupMenu = ref<InstanceType<typeof TerminalGroupMenu>>()
+const renameId = ref('')
+const hoveredTab = ref('')
+watch(mergedTerminals, enabled => {
+  sessions.setMergeTerminals(enabled)
+  renameId.value = ''
+}, {immediate: true})
+watch(groupedWorkspace, visible => { if (!visible) renameId.value = '' })
+const showTopTabs = computed(() => !mergedTerminals.value && settings.tabBarPlacement === 'top' && sessions.tabs.length > 0)
 const topTabWorkspace = computed(() => showTopTabs.value && ui.view === 'workspace')
 const topWorkspaceNavExpanded = ref(false)
 // 切换标签位置时同步主导航；首次载入设置仍保留用户的手动折叠偏好。
@@ -267,7 +281,10 @@ const unlockPassword = ref('')
 const unlockError = ref('')
 const unlocking = ref(false)
 
-watch(() => sessions.activeId, id => { if (id) ui.showWorkspace() })
+watch(() => sessions.activeId, id => {
+  if (id) ui.showWorkspace()
+  else if (mergedTerminals.value && ui.view === 'workspace') ui.showHome()
+})
 
 const {pageTitle, pageSub} = usePageMeta(() => ui.view)
 
@@ -280,7 +297,29 @@ const activeConnected = computed(() => {
   return tab
 })
 
-const {shellEl, toolRowEl, resizing, effectiveNavW, navMaxW, effectiveToolW, toolMaxW, toolVisible, NAV_W_MIN, TOOL_W_MIN, onNavResize, onToolResize, onNavDrag, onToolDrag, resetNavWidth, resetToolWidth} = useWorkspaceLayout(effectiveNavCollapsed, activeConnected, computed(() => sessions.sftpVisible))
+const collectors = createWorkspaceCollectors()
+watch(() => [
+  mergedTerminals.value, settings.sysInfoCollectEnabled, settings.sysInfoRealtimeEnabled,
+  sessions.tabs.map(tab => [tab.clientId, tab.status, tab.sessionId, tab.node, tab.kind === 'serial' ? undefined : [tab.connectionGeneration, tab.bindingPending, tab.sshTarget]]),
+  servers.servers.slice(),
+], () => {
+  if (detachedMode.value) return
+  void collectors.setSessions(sessions.tabs, mergedTerminals.value, settings.sysInfoCollectEnabled, settings.sysInfoRealtimeEnabled,
+    tab => !tab.sshTarget || tab.sshTarget.key === sessions.targetFor(
+      servers.servers.find(server => server.id === tab.node.id) ?? tab.node, tab.sshTarget.scopeId).key)
+}, {immediate: true})
+const activeMetrics = computed(() => collectors.metricsFor(sessions.activeTab, mergedTerminals.value))
+const monitorTab = computed(() => sessions.activeTab?.kind !== 'local' && sessions.activeTab?.kind !== 'serial' &&
+  (mergedTerminals.value || activeConnected.value) ? sessions.activeTab : undefined)
+const contextTab = computed(() => sessions.rightPanel === 'sysinfo' ? monitorTab.value : activeConnected.value)
+const updateCollectorVisibility = () => { void collectors.visibilityChanged() }
+onMounted(() => document.addEventListener('visibilitychange', updateCollectorVisibility))
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', updateCollectorVisibility)
+  void collectors.setSessions([], false, false, false, () => false)
+})
+
+const {shellEl, toolRowEl, resizing, effectiveNavW, navMaxW, effectiveToolW, toolMaxW, toolVisible, NAV_W_MIN, TOOL_W_MIN, onNavResize, onToolResize, onNavDrag, onToolDrag, resetNavWidth, resetToolWidth} = useWorkspaceLayout(effectiveNavCollapsed, contextTab, computed(() => sessions.sftpVisible))
 
 // ---- 分屏：槽位显隐与定位 ----
 // 所有标签的 TerminalView 常驻（不随分屏卸载/重挂，避免重连/断会话）。
@@ -297,7 +336,7 @@ function measurePanes() {
   const height = el.clientHeight
   if (width <= 0 || height <= 0) return
   paneSize.value = {w: width, h: height}
-  sessions.setPaneViewport(width, height)
+  sessions.setPaneViewport(width, height, toolRowEl.value?.clientWidth ?? width)
 }
 
 // 分屏 / 右侧工具面板切换会改变终端区宽度，等 DOM 更新后强制重测，避免布局沿用旧尺寸。
@@ -382,11 +421,12 @@ function slotStyle(tabId: string) {
   if (!leaf) return {display: 'none'}
   const rect = paneLayout.value.leafRects.get(leaf.id)
   if (!rect) return {display: 'none'}
+  const headerHeight = mergedTerminals.value ? 0 : PANE_HEADER_H
   return {
     left: rect.left + 'px',
-    top: (rect.top + PANE_HEADER_H) + 'px',
+    top: (rect.top + headerHeight) + 'px',
     width: rect.width + 'px',
-    height: Math.max(0, rect.height - PANE_HEADER_H) + 'px',
+    height: Math.max(0, rect.height - headerHeight) + 'px',
   }
 }
 
@@ -398,6 +438,7 @@ function onPaneMousedown(tabId: string) {
 }
 
 /** Shared target resolution keeps the preview and committed action consistent. */
+const removeDropZone = ref('')
 const terminalDropPreview = ref<{left: number; top: number; width: number; height: number; valid: boolean; label: string} | null>(null)
 
 function terminalDropTarget(e: DragEvent) {
@@ -406,12 +447,15 @@ function terminalDropTarget(e: DragEvent) {
   if (!el || !sourceId) return null
   const display = getDisplayRect(el)
   if (!display.width || !display.height) return null
-  const x = (e.clientX - display.left) / display.width * paneCanvasSize.value.width
-  const y = (e.clientY - display.top) / display.height * paneCanvasSize.value.height
+  const relativeX = (e.clientX - display.left) / display.width
+  const relativeY = (e.clientY - display.top) / display.height
+  if (relativeX < 0 || relativeX > 1 || relativeY < 0 || relativeY > 1) return null
+  const x = relativeX * paneCanvasSize.value.width
+  const y = relativeY * paneCanvasSize.value.height
   let direction: SplitDirection | null
   let paneId = ''
   let rect = {left: 0, top: 0, width: paneSize.value.w, height: paneSize.value.h}
-  let targetId = sessions.activeId
+  let targetId: string
   if (sessions.splitShown && paneLayout.value) {
     const target = paneDropTarget(paneLayout.value, x, y)
     if (!target) return null
@@ -423,19 +467,25 @@ function terminalDropTarget(e: DragEvent) {
     const dx = x / rect.width - 0.5
     const dy = y / rect.height - 0.5
     direction = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down')
-    if (sourceId === targetId) targetId = sessions.tabs.find(tab => tab.clientId !== sourceId)?.clientId ?? ''
+    targetId = sessions.singlePaneSplitTarget(sourceId)
   }
   // Returning a pane to itself never changes its branch or its saved proportions.
   if (!targetId || (paneId && sourceId === targetId)) return null
-  const valid = direction === null || !!sessions.planSplit(sourceId, targetId, direction)
-  return {sourceId, targetId, paneId, direction, rect, valid}
+  if (!sessions.canGroupSplit(sourceId, targetId)) return null
+  const replace = mergedTerminals.value && !!sessions.panes && !sessions.leafByTabId(targetId)
+  const valid = direction === null || !!sessions.planSplit(sourceId, targetId, direction, false, replace)
+  return {sourceId, targetId, paneId, direction, rect, valid, replace}
 }
 
 function onTerminalDragOver(e: DragEvent) {
   if (!sessions.draggingTabId) return
   e.preventDefault()
   const target = terminalDropTarget(e)
-  if (!target) { terminalDropPreview.value = null; return }
+  if (!target) {
+    terminalDropPreview.value = null
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+    return
+  }
   const rect = {...target.rect}
   if (target.direction === 'left' || target.direction === 'right') {
     rect.width /= 2
@@ -457,6 +507,7 @@ function onTerminalDragLeave(e: DragEvent) {
 
 function clearTerminalDrag() {
   terminalDropPreview.value = null
+  removeDropZone.value = ''
   sessions.draggingTabId = ''
   sessions.draggingSplitGroup = false
 }
@@ -467,9 +518,10 @@ function onTerminalDrop(e: DragEvent) {
   const target = terminalDropTarget(e)
   if (target) {
     if (!target.valid) sessions.splitNotice++
+    else if (target.replace && target.direction) groupMenu.value?.requestSplit(target.sourceId, target.targetId, target.direction)
     else if (target.paneId) sessions.dropTabOnPane(target.sourceId, target.paneId, target.direction)
     else if (target.direction) sessions.mergeTabsForSplit(target.sourceId, target.targetId, target.direction)
-    if (target.valid) {
+    if (target.valid && !target.replace) {
       droppedTabId.value = target.sourceId
       clearTimeout(dropHighlightTimer)
       dropHighlightTimer = setTimeout(() => { droppedTabId.value = '' }, 650)
@@ -478,10 +530,60 @@ function onTerminalDrop(e: DragEvent) {
   clearTerminalDrag()
 }
 
-onMounted(() => window.addEventListener('dragend', clearTerminalDrag))
-onBeforeUnmount(() => window.removeEventListener('dragend', clearTerminalDrag))
+const showRemoveDrop = computed(() => groupedWorkspace.value && !!sessions.panes &&
+  (sessions.draggingSplitGroup || !!sessions.leafByTabId(sessions.draggingTabId)))
+const removeDropLabel = computed(() => sessions.draggingSplitGroup ? t('取消分屏（保留终端）') : t('移出分屏 · 保留终端'))
+function onRemoveDragOver(event: DragEvent) {
+  if (!showRemoveDrop.value) return
+  event.preventDefault()
+  terminalDropPreview.value = null
+  removeDropZone.value = (event.currentTarget as HTMLElement).dataset.groupDrop ?? ''
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+function onRemoveDragLeave(event: DragEvent) {
+  const zone = event.currentTarget as HTMLElement
+  if (zone.dataset.groupDrop !== removeDropZone.value) return
+  if (event.relatedTarget instanceof Node && zone.contains(event.relatedTarget)) return
+  removeDropZone.value = ''
+}
+function onRemoveDrop(event: DragEvent) {
+  if (!showRemoveDrop.value || (event.currentTarget as HTMLElement).dataset.groupDrop !== removeDropZone.value) return
+  event.preventDefault()
+  if (sessions.draggingSplitGroup) sessions.cancelSplit()
+  else sessions.detachTabFromSplit(sessions.draggingTabId)
+  clearTerminalDrag()
+}
+function cancelDragOnEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && (sessions.draggingTabId || sessions.draggingSplitGroup)) clearTerminalDrag()
+}
+onMounted(() => {
+  window.addEventListener('dragend', clearTerminalDrag)
+  window.addEventListener('blur', clearTerminalDrag)
+  window.addEventListener('keydown', cancelDragOnEscape)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('dragend', clearTerminalDrag)
+  window.removeEventListener('blur', clearTerminalDrag)
+  window.removeEventListener('keydown', cancelDragOnEscape)
+})
+watch(mergedTerminals, clearTerminalDrag)
+watch(() => ui.view, clearTerminalDrag)
 
-const commands = computed(() => buildCommands({sessions, servers, ui, serialProfiles: useSerialProfilesStore()}))
+const commands = computed<AppCommand[]>(() => {
+  const available = buildCommands({sessions, servers, ui, serialProfiles: useSerialProfilesStore()})
+  if (!mergedTerminals.value) return available
+  return [...available, ...sessions.tabs.map<AppCommand>(tab => ({
+    id: 'terminal-' + tab.clientId,
+    title: `${tab.serverName} / ${terminalName(tab)}`,
+    subtitle: `${terminalAddress(tab)} · ${terminalStatus(tab)}`,
+    section: t('会话'),
+    cap: '', confirm: false, note: t('切换会话'),
+    run: () => {
+      if (sessions.tabs.some(item => item.clientId === tab.clientId)) selectSession(tab.clientId)
+      return {ok: true, view: ui.view}
+    },
+  }))]
+})
 
 function openCmd() {
   ui.openCommandPalette()
@@ -585,12 +687,25 @@ async function maybeRestoreLastServers() {
     lastServersSyncTimer = null
   }
   if (isWebMode()) {
-    for (const session of await GetWebSessions()) {
+    const webSessions = await GetWebSessions()
+    if (mergedTerminals.value) {
+      // A reloaded page can choose a different source from the unbound sessions.
+      // Retire the previous page's collectors before attaching those sessions.
+      await Promise.allSettled(webSessions.filter(session => session.kind !== 'local')
+        .map(session => sysInfoService.stop(session.sessionId)))
+    }
+    for (const session of webSessions) {
       if (sessions.tabs.some(tab => tab.sessionId === session.sessionId)) continue
       const node = session.node ?? servers.servers.find(server => server.host === session.host && server.user === session.user)
       if (session.kind !== 'local' && !node) continue
-      const tab = session.kind === 'local' ? sessions.openLocalTab(session.serverName) : sessions.openTab(node!)
-      tab.clientId = session.sessionId
+      const saved = node && servers.servers.find(server => server.id === node.id)
+      // Web metadata is redacted. The original credentials and resolved jump
+      // targets of an attached connection cannot be reconstructed safely.
+      const isolated = !session.node || !saved || !!node?.jumpServerIds?.length || !!node?.jumpServerMode
+      const target = node && sessions.targetFor(node, session.sessionId, isolated)
+      const tab = session.kind === 'local' ? sessions.openLocalTab(session.serverName, session.sessionId)
+        : sessions.openTab(saved ?? node!, true, target, session.sessionId)
+      tab.bindingPending = true
       tab.sessionId = session.sessionId
       tab.serverName = session.serverName
       tab.status = 'connected'
@@ -749,12 +864,19 @@ onBeforeUnmount(() => {
       <template #topbar>
         <!-- 顶栏模式：工作区会话标签优先于工具栏，工具栏不再重复会话名和状态。 -->
         <TabBar v-if="showTopTabs" />
-        <AppTopBar
+        <GroupedTerminalBar v-if="groupedWorkspace && sessions.activeTab && sessions.activeGroup"
+          :tab="sessions.activeTab" :tabs="sessions.activeGroup.tabs" :nav-collapsed="effectiveNavCollapsed" :rename-id="renameId"
+          @command="openCmd" @toggle-panel="handleTogglePanel" @expand-nav="effectiveNavCollapsed = false"
+          :show-remove-drop="showRemoveDrop" :strip-drop-active="removeDropZone === 'strip'"
+          @add="groupMenu?.addTerminal($event)" @rename="renameId = $event"
+          @remove-drag-over="onRemoveDragOver" @remove-drag-leave="onRemoveDragLeave" @remove-drop="onRemoveDrop" />
+        <AppTopBar v-else
+          :merged="mergedTerminals"
           :title="pageTitle"
           :subtitle="topTabWorkspace ? '' : pageSub"
           :nav-collapsed="effectiveNavCollapsed"
           :workspace="ui.view === 'workspace'"
-          :show-session-context="settings.tabBarPlacement === 'side'"
+          :show-session-context="mergedTerminals || settings.tabBarPlacement === 'side'"
           :online-count="onlineCount"
           :context-visible="sessions.sftpVisible"
           :tab="sessions.activeTab"
@@ -785,6 +907,7 @@ onBeforeUnmount(() => {
                 <div
                   ref="terminalArea"
                   class="relative terminal-drop"
+                  :data-group-drop="mergedTerminals ? 'canvas' : undefined"
                   :class="{'pane-layout-animating': layoutAnimating}"
                   :style="{width: paneCanvasSize.width + 'px', height: paneCanvasSize.height + 'px'}"
                   @dragover="onTerminalDragOver"
@@ -796,11 +919,14 @@ onBeforeUnmount(() => {
                     <div
                       v-show="tabVisible(tab.clientId)"
                       class="terminal-slot"
+                      :id="mergedTerminals ? 'terminal-panel-' + tab.clientId : undefined"
+                      :role="mergedTerminals ? 'tabpanel' : undefined"
                       :data-tab-id="tab.clientId"
                       :data-state="tab.status"
                       :class="{split: !!paneIdForTab(tab.clientId), 'pane-drop-landed': droppedTabId === tab.clientId}"
                       :style="slotStyle(tab.clientId)"
                       @mousedown="onPaneMousedown(tab.clientId)"
+                      @pointerenter="hoveredTab = tab.clientId" @pointerleave="hoveredTab = ''"
                     >
                       <SerialTerminalView v-if="tab.kind === 'serial'" :tab="tab" :pane-id="paneIdForTab(tab.clientId)" />
                       <TerminalView v-else :tab="tab" :pane-id="paneIdForTab(tab.clientId)" />
@@ -808,7 +934,7 @@ onBeforeUnmount(() => {
                   </template>
 
                   <!-- 分屏覆盖层：格头 + 分隔条 + 拖放热区 -->
-                  <SplitView v-if="sessions.splitShown" :layout="paneLayout!" />
+                  <SplitView v-if="sessions.splitShown" :layout="paneLayout!" :floating="mergedTerminals" :hovered-tab="hoveredTab" />
                   <Transition name="pane-preview">
                   <div v-if="terminalDropPreview" class="pane-drop-preview" :class="{'is-blocked': !terminalDropPreview.valid}"
                     :style="{left: terminalDropPreview.left + 'px', top: terminalDropPreview.top + 'px', width: terminalDropPreview.width + 'px', height: terminalDropPreview.height + 'px'}"
@@ -824,8 +950,8 @@ onBeforeUnmount(() => {
                   :tab="activeConnected"
                 />
                 <SysInfoPanel
-                  v-if="activeConnected && sessions.sftpVisible && sessions.rightPanel === 'sysinfo'"
-                  :tab="activeConnected"
+                  v-if="monitorTab && sessions.sftpVisible && sessions.rightPanel === 'sysinfo'"
+                  :tab="monitorTab" :metrics="activeMetrics"
                 />
                 <!-- 传输记录：上传 / 下载历史（下载可从记录里直接打开本地文件夹）。
                      与 SFTP 面板同为常驻挂载 + v-show 切换，避免切换页签时重建面板
@@ -854,15 +980,21 @@ onBeforeUnmount(() => {
       </div>
 
       <template #statusbar>
+        <div class="workspace-status" :data-group-drop="showRemoveDrop ? 'statusbar' : undefined"
+          @dragover="onRemoveDragOver" @dragleave="onRemoveDragLeave" @drop="onRemoveDrop">
         <footer v-if="sessions.activeTab?.kind === 'serial'" class="status-bar flex items-center gap-2 px-3" data-ui="statusbar">
           <Icon name="terminal" :size="13" />
           <span>{{ $t(sessions.activeTab.status === 'connected' ? '串口已打开' : sessions.activeTab.status === 'connecting' ? '正在打开串口' : '串口已断开') }}</span>
           <span class="font-mono truncate">{{ serialParameters(sessions.activeTab.options) }}</span>
         </footer>
-        <ServerStatusBar v-else :tab="sessions.activeTab" />
+        <ServerStatusBar v-else :tab="sessions.activeTab" :metrics="activeMetrics" />
+        <div v-if="showRemoveDrop" class="remove-drop" :class="{active: removeDropZone === 'statusbar'}"
+          role="status">{{ removeDropLabel }}</div>
+        </div>
       </template>
     </AppLayout>
 
+    <TerminalGroupMenu v-if="mergedTerminals && !needsUnlock" ref="groupMenu" @rename="renameId = $event" />
     <QuickConnectPanel v-if="!needsUnlock" />
 
     <!-- 启动恢复确认框 -->
@@ -887,3 +1019,9 @@ onBeforeUnmount(() => {
     <ToastProvider />
   </div>
 </template>
+
+<style scoped>
+.workspace-status { position:relative; flex-shrink:0; }
+.remove-drop { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; background:var(--toolbar-bg); border:1px dashed var(--primary-border); color:var(--foreground); font-size:12px; }
+.remove-drop.active { background:var(--hover-strong); border-color:var(--primary); }
+</style>

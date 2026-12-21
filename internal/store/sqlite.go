@@ -510,6 +510,7 @@ func (s *SQLiteSettingsStore) Get() (models.Settings, error) {
 	if v, ok := values["localShell"]; ok {
 		st.LocalShell = v
 	}
+	st.MergeSameTerminals = values["mergeSameTerminals"] == "true"
 	// 标签页位置：旧库没有该键 → 保持默认「左侧导航」；非法值同样回落默认
 	if v, ok := values["tabBarPlacement"]; ok {
 		if v == "top" || v == "side" {
@@ -714,6 +715,7 @@ func (s *SQLiteSettingsStore) Save(st models.Settings) error {
 		{"lastOpenServers", string(openServersJSON)},
 		{"localShell", st.LocalShell},
 		{"tabBarPlacement", st.TabBarPlacement},
+		{"mergeSameTerminals", boolStr(st.MergeSameTerminals)},
 		{"settingsPlacement", st.SettingsPlacement},
 		{"rightClickAction", st.RightClickAction},
 		{"navSectionOrder", st.NavSectionOrder},

@@ -153,3 +153,38 @@ it('preserves independently granted credential use and write permissions without
  const store=useSettingsStore();await store.load();await store.setCopyOnSelect(true)
  expect(settingsService.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({debug:expect.objectContaining({capCredentialUse:true,capSecretWrite:true,allowSecrets:false,capTerminalRead:true,auditPersistent:true})}))
 })
+
+it('defaults terminal grouping off and rolls back a failed save without changing tab placement', async () => {
+  vi.mocked(settingsService.getSettings).mockResolvedValue({uiSchema: 4, tabBarPlacement: 'top'} as never)
+  vi.mocked(settingsService.saveSettings).mockResolvedValue(undefined)
+  const store = useSettingsStore()
+  await store.load()
+  expect(store.mergeSameTerminals).toBe(false)
+  vi.mocked(settingsService.saveSettings).mockRejectedValueOnce(new Error('disk full'))
+  await expect(store.setMergeSameTerminals(true)).rejects.toThrow('disk full')
+  expect(store.mergeSameTerminals).toBe(false)
+  await store.setMergeSameTerminals(true)
+  expect(settingsService.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({mergeSameTerminals: true, tabBarPlacement: 'top'}))
+  expect(store.tabBarPlacement).toBe('top')
+})
+
+it('waits for the backend collection gate and retains it in a queued settings save', async () => {
+  const store = useSettingsStore()
+  store.sysInfoCollectEnabled = false
+  let commit!: () => void
+  vi.mocked(settingsService.saveSettings).mockImplementationOnce(() => new Promise<void>(resolve => { commit = resolve }))
+  vi.mocked(settingsService.saveSettings).mockResolvedValue(undefined)
+  const enabling = store.setSysInfoCollectEnabled(true)
+  const anotherSave = store.setLastOpenServers(['server'])
+  await vi.waitFor(() => expect(settingsService.saveSettings).toHaveBeenCalledTimes(1))
+  expect(store.sysInfoCollectEnabled).toBe(false)
+  commit()
+  await Promise.all([enabling, anotherSave])
+  expect(store.sysInfoCollectEnabled).toBe(true)
+  expect(settingsService.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+    sysInfoCollectEnabled: true, lastOpenServers: ['server'],
+  }))
+  vi.mocked(settingsService.saveSettings).mockRejectedValueOnce(new Error('disk full'))
+  await expect(store.setSysInfoCollectEnabled(false)).rejects.toThrow('disk full')
+  expect(store.sysInfoCollectEnabled).toBe(true)
+})

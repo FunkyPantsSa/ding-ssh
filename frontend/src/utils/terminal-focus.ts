@@ -31,7 +31,8 @@ export function shouldFocusTerminal(context: TerminalFocusContext): boolean {
   if (!root || !active || !workspace || overlayOpen || !visible(root) || hasOpenModal()) return false
   const focused = document.activeElement
   if (!focused || focused === document.body || focused === document.documentElement) return true
-  if (intent === 'activate') return true
+  if (focused.hasAttribute('data-terminal-rename')) return false
+  if (intent === 'activate') return !focused.matches('[data-terminal-tab]:focus-visible')
   if (focused === terminal || (root.contains(focused) && focused.closest('.xterm'))) return true
   if (root.contains(focused) && focused.hasAttribute('data-terminal-focus-surface')) return true
   if (intent === 'restore' && context.restoreFrom?.some(surface => surface?.contains(focused))) return true

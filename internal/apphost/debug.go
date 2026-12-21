@@ -3090,6 +3090,7 @@ func ctlSettingsFieldMeta() map[string]any {
 	capRisky := "这是 MCP 能力位：打开等于给 AI 扩权（见 设置 → 调试模式 → MCP 能力）"
 	return map[string]any{
 		"logLevel":                 map[string]any{"enum": []any{"debug", "info", "warn", "error"}, "note": "只有 debug 才会记录终端跟踪等细粒度信息"},
+		"mergeSameTerminals":       map[string]any{"type": "boolean", "note": "同一连接的终端合并显示"},
 		"tabBarPlacement":          map[string]any{"enum": []any{"top", "side"}, "note": "会话标签页位置：顶栏横向 / 左侧导航纵向"},
 		"settingsPlacement":        map[string]any{"enum": []any{"sidebar", "bottom"}, "note": "设置按钮位置：左侧导航栏 / 左下方底栏"},
 		"rightClickAction":         map[string]any{"enum": []any{"menu", "paste"}, "note": "终端鼠标右键行为"},

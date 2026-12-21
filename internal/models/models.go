@@ -157,6 +157,7 @@ type Settings struct {
 	// 由前端在标签页增删时写入，启动时据此提示并恢复会话。
 	AutoLoginLastServer bool          `json:"autoLoginLastServer"`
 	LastOpenServers     []string      `json:"lastOpenServers"`
+	MergeSameTerminals  bool          `json:"mergeSameTerminals"`
 	TabBarPlacement     string        `json:"tabBarPlacement"`   // 会话标签页位置：top 顶栏横向 | side 左侧导航纵向（默认 side）
 	SettingsPlacement   string        `json:"settingsPlacement"` // 设置按钮位置：sidebar 左侧导航栏（默认） | bottom 左下方底栏
 	RightClickAction    string        `json:"rightClickAction"`  // 终端鼠标右键行为：menu 打开选项栏（默认）| paste 直接粘贴

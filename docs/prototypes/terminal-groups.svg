@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 608" width="1200" height="608" role="img" aria-labelledby="title desc">
+  <title id="title">DING-SSH 合并相同终端 · 左右分屏</title>
+  <desc id="desc">左侧五个终端归为三个连接。172.20.50.120 下有三个标签，终端 1 和服务日志左右分屏。右侧依次为完整服务器信息、查找、SFTP 和监控。底部共用一条状态栏。</desc>
+  <defs>
+    <linearGradient id="sidebar" x2=".4" y2="1">
+      <stop stop-color="#584357"/><stop offset="1" stop-color="#49394c"/>
+    </linearGradient>
+    <linearGradient id="terminal" x2=".6" y2=".95">
+      <stop stop-color="#322735"/><stop offset="1" stop-color="#211d24"/>
+    </linearGradient>
+    <clipPath id="window"><rect width="1200" height="608" rx="14"/></clipPath>
+    <g id="dot"><circle r="4" fill="#30d7a6"/></g>
+    <g id="plus" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M-6 0H6M0-6V6"/></g>
+    <g id="x"><path d="M-4-4 4 4M4-4-4 4" stroke="#d6c5d6" stroke-width="1.4" stroke-linecap="round"/></g>
+    <g id="shell" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m-7-6 6 6-6 6M1 6H8"/></g>
+  </defs>
+  <g fill="#f6edf7" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="14" clip-path="url(#window)" color="#e6d9e9">
+    <rect width="1200" height="608" fill="#392d3b"/>
+    <rect width="1200" height="32" fill="#433546"/>
+    <circle cx="18" cy="16" r="6.5" fill="#ff605d"/><circle cx="39" cy="16" r="6.5" fill="#ffc230"/><circle cx="60" cy="16" r="6.5" fill="#2bce51"/>
+    <text x="83" y="20" font-family="Menlo, Consolas, monospace" font-size="13" fill="#b8aabe">ding-ssh</text>
+    <rect y="32" width="218" height="576" fill="url(#sidebar)"/>
+    <rect x="18" y="43" width="28" height="24" rx="6" fill="#382b3a" stroke="#b9a0b7"/>
+    <use xlink:href="#shell" x="32" y="55"/>
+    <text x="58" y="60" font-weight="600" font-size="16">DING-SSH</text>
+    <path d="m191 50-5 5 5 5m7-10-5 5 5 5" fill="none" stroke="#d9c2d6" stroke-width="1.6"/>
+    <g fill="#e0d5e2" font-size="15">
+      <use xlink:href="#shell" x="32" y="105"/><text x="54" y="110">首页</text>
+      <g fill="none" stroke="#dfd2df" stroke-width="1.5" stroke-linejoin="round">
+        <rect x="24" y="138" width="16" height="12" rx="2"/><path d="M32 150v4m-5 0h10"/>
+        <rect x="24" y="177" width="16" height="6" rx="1.5"/><rect x="24" y="186" width="16" height="6" rx="1.5"/>
+        <path d="m27 222 5-6m0 16 5-6m-8-2h6"/><circle cx="26" cy="224" r="2"/><circle cx="38" cy="224" r="2"/>
+        <circle cx="32" cy="264" r="7"/><circle cx="32" cy="264" r="2.6"/><path d="M32 254v3m0 14v3m-10-10h3m14 0h3m-17-7 2 2m10 10 2 2m-14 0 2-2m10-10 2-2"/>
+        <rect x="24" y="311" width="16" height="14" rx="2"/><path d="M30 311v14"/>
+      </g>
+      <text x="54" y="150">本地终端</text><text x="54" y="190">会话管理</text><text x="54" y="230">隧道</text><text x="54" y="270">设置</text>
+      <text x="54" y="323">快速连接</text><use xlink:href="#plus" x="32" y="358"/><text x="54" y="363">新建会话</text>
+      <text x="49" y="448">jumpserver</text><text x="49" y="532">机柜串口</text>
+    </g>
+    <text x="23" y="406" fill="#c6b5ca" font-size="12" font-weight="600">会话　5</text><use xlink:href="#plus" x="188" y="401"/>
+    <rect x="10" y="467" width="198" height="36" rx="9" fill="#745871" stroke="#aa81a0"/>
+    <text x="49" y="490" font-weight="600" font-size="15">172.20.50.120</text>
+    <use xlink:href="#dot" x="31" y="443"/><use xlink:href="#dot" x="31" y="485"/><use xlink:href="#dot" x="31" y="527"/>
+    <g fill="#423344"><rect x="176" y="94" width="24" height="21" rx="10"/><rect x="170" y="174" width="30" height="21" rx="10"/>
+      <rect x="176" y="432" width="24" height="21" rx="10"/><rect x="176" y="474" width="24" height="21" rx="10"/><rect x="176" y="516" width="24" height="21" rx="10"/></g>
+    <text x="188" y="109" fill="#f9f2fa" font-size="13" text-anchor="middle">5</text><text x="185" y="189" fill="#f9f2fa" font-size="13" text-anchor="middle">87</text>
+    <text x="188" y="447" fill="#f9f2fa" font-size="13" text-anchor="middle">1</text><text x="188" y="489" fill="#f9f2fa" font-size="13" text-anchor="middle">3</text><text x="188" y="531" fill="#f9f2fa" font-size="13" text-anchor="middle">1</text>
+    <path d="M218 32V608M0 78H1200M18 292H200M18 384H200" stroke="#ffffff" stroke-opacity=".12"/>
+    <rect x="228" y="39" width="154" height="32" rx="7" fill="#6a5169"/>
+    <rect x="386" y="39" width="154" height="32" rx="7" fill="#423546"/>
+    <rect x="544" y="39" width="154" height="32" rx="7" fill="#423546"/>
+    <use xlink:href="#dot" x="244" y="55"/><text x="257" y="60" font-weight="600">终端 1</text><use xlink:href="#x" x="365" y="55"/>
+    <use xlink:href="#dot" x="402" y="55"/><text x="415" y="60">服务日志</text><use xlink:href="#x" x="523" y="55"/>
+    <use xlink:href="#dot" x="560" y="55"/><text x="573" y="60">资源监控</text><use xlink:href="#x" x="681" y="55"/>
+    <text x="332" y="59" font-size="11" fill="#eed8ea">左</text><text x="490" y="59" font-size="11" fill="#c6b5ca">右</text>
+    <use xlink:href="#plus" x="718" y="55"/>
+    <g transform="translate(0,0)">
+      <path d="M746 43v24" stroke="#685468"/>
+      <text x="760" y="60" font-family="Menlo, Consolas, monospace" font-size="12">root@172.20.50.120:22</text>
+      <rect x="920" y="44" width="65" height="22" rx="6" fill="#314b47"/><use xlink:href="#dot" x="932" y="55"/><text x="942" y="59" fill="#53ddba" font-size="12">已连接</text>
+      <g stroke="#e1d0e4" stroke-width="1.6" fill="none"><circle cx="1006" cy="54" r="6"/><path d="m1010 58 5 5"/></g>
+      <text x="1021" y="60" font-size="13">查找</text>
+      <path d="M1064 49h6l3 3h7v10h-16zM1135 56h5l3-7 4 13 3-6h5" stroke="#e1d0e4" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
+      <text x="1087" y="60" font-size="13">SFTP</text><text x="1161" y="60" font-size="13">监控</text>
+    </g>
+    <rect x="218" y="78" width="982" height="500" fill="url(#terminal)"/>
+    <rect x="219" y="79" width="488" height="498" rx="3" fill="none" stroke="#bd94b5" stroke-width="1.2"/>
+    <path d="M710 78V578" stroke="#59465a" stroke-width="4"/>
+    <g transform="translate(0,-76)">
+    <g font-family="Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+      <text x="237" y="179">Welcome to Ubuntu 22.04.5 LTS</text>
+      <text x="237" y="203" fill="#b8aabe">Last login: Mon Dec 21 10:29:51 from 172.25.0.85</text>
+      <text x="237" y="250"><tspan fill="#53ddba">root@server-center</tspan>:<tspan fill="#9bc7ff">~</tspan># df -h / /data</text>
+      <text x="237" y="274" fill="#b8aabe">Filesystem&#160;&#160;&#160;&#160;&#160;&#160;Size&#160;&#160;Used Avail Use% Mounted on</text>
+      <text x="237" y="298">/dev/vda1&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;80G&#160;&#160;&#160;24G&#160;&#160;&#160;56G&#160;&#160;30% /</text>
+      <text x="237" y="322">/dev/vdb1&#160;&#160;&#160;&#160;&#160;&#160;&#160;200G&#160;&#160;&#160;76G&#160;&#160;124G&#160;&#160;38% /data</text>
+      <text x="237" y="369"><tspan fill="#53ddba">root@server-center</tspan>:<tspan fill="#9bc7ff">~</tspan># systemctl is-active api</text>
+      <text x="237" y="393" fill="#53ddba">active</text>
+      <text x="237" y="417"><tspan fill="#53ddba">root@server-center</tspan>:<tspan fill="#9bc7ff">~</tspan># </text><rect x="410" y="404" width="8" height="16" fill="#edc1e4"/>
+      <text x="729" y="179"><tspan fill="#53ddba">root@server-center</tspan>:<tspan fill="#9bc7ff">~</tspan># tail -f /var/log/api.log</text>
+      <text x="729" y="213"><tspan fill="#b8aabe">10:31:04</tspan>&#160;&#160;<tspan fill="#9bc7ff">INFO</tspan>&#160;&#160;Starting worker pool</text>
+      <text x="729" y="237"><tspan fill="#b8aabe">10:31:04</tspan>&#160;&#160;<tspan fill="#9bc7ff">INFO</tspan>&#160;&#160;Listening on :8080</text>
+      <text x="729" y="261"><tspan fill="#b8aabe">10:31:05</tspan>&#160;&#160;<tspan fill="#53ddba">200 </tspan>&#160;&#160;GET&#160;&#160;/health&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;2 ms</text>
+      <text x="729" y="285"><tspan fill="#b8aabe">10:31:08</tspan>&#160;&#160;<tspan fill="#53ddba">200 </tspan>&#160;&#160;GET&#160;&#160;/v1/nodes&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;16 ms</text>
+      <text x="729" y="309"><tspan fill="#b8aabe">10:31:09</tspan>&#160;&#160;<tspan fill="#53ddba">304 </tspan>&#160;&#160;GET&#160;&#160;/assets/app.js&#160;&#160;&#160;&#160;&#160;&#160;&#160;1 ms</text>
+      <text x="729" y="333"><tspan fill="#b8aabe">10:31:10</tspan>&#160;&#160;<tspan fill="#53ddba">200 </tspan>&#160;&#160;GET&#160;&#160;/health&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;3 ms</text>
+      <text x="729" y="357"><tspan fill="#b8aabe">10:31:13</tspan>&#160;&#160;<tspan fill="#9bc7ff">INFO</tspan>&#160;&#160;Cache refreshed</text>
+      <text x="729" y="381"><tspan fill="#b8aabe">10:31:15</tspan>&#160;&#160;<tspan fill="#53ddba">200 </tspan>&#160;&#160;GET&#160;&#160;/health&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;2 ms</text>
+      <text x="729" y="405"><tspan fill="#b8aabe">10:31:18</tspan>&#160;&#160;<tspan fill="#53ddba">200 </tspan>&#160;&#160;GET&#160;&#160;/v1/nodes&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;12 ms</text>
+      <rect x="729" y="418" width="8" height="16" fill="none" stroke="#cdafce"/>
+    </g>
+    </g>
+    <use xlink:href="#dot" x="237" y="593"/><text x="250" y="597" fill="#e0d3df" font-size="12">root@172.20.50.120:22</text>
+    <g font-size="12" fill="#d6c6db"><text x="663" y="597">CPU　12%</text><text x="758" y="597">内存　5 / 16 GB</text><text x="890" y="597">磁盘　30%</text><text x="991" y="597">↑  0.4 Mb/s　↓  2.8 Mb/s</text></g>
+  </g>
+</svg>

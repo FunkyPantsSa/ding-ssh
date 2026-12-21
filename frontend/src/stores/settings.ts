@@ -4,9 +4,11 @@ import {settingsService} from '../services/settings'
 import {paletteToTheme, defaultPreset, presetById, resolveActiveTerminalPalette} from '../theme/presets'
 import {DEFAULT_TERMINAL_FONT} from '../theme/font-catalog'
 import {migrateUiSettings, normalizeAppearance, UI_SCHEMA, UI2_MIGRATION_BACKUP_KEY, THEME_V4_MIGRATION_BACKUP_KEY} from '../theme/migrate'
-import type {DebugSettings, Fonts, LogLevel, NavSectionOrder, RightClickAction, SettingsPlacement, TabBarPlacement, TerminalColorMode, Theme, UIAppearance} from '../types'
+import type {DebugSettings, Fonts, LogLevel, NavSectionOrder, RightClickAction, Settings, SettingsPlacement, TabBarPlacement, TerminalColorMode, Theme, UIAppearance} from '../types'
 
 const settingsLoadInFlight = new WeakMap<object, Promise<void>>()
+const settingsSaveInFlight = new WeakMap<object, Promise<void>>()
+type ConfirmedSettingsChange = Partial<Pick<Settings, 'mergeSameTerminals' | 'sysInfoCollectEnabled'>>
 
 // 默认终端主题（与 Go 端 models.DefaultTheme 保持一致，含 ANSI 16 色）。
 export function defaultTheme(): Theme {
@@ -104,6 +106,7 @@ export const useSettingsStore = defineStore('settings', {
     autoLoginLastServer: false,
     // 上次关闭应用时打开的服务器 ID 列表（由工作区在标签增删时写入）
     lastOpenServers: [] as string[],
+    mergeSameTerminals: false,
     tabBarPlacement: 'side' as TabBarPlacement,
     settingsPlacement: 'sidebar' as SettingsPlacement,
     rightClickAction: 'menu' as RightClickAction,
@@ -185,6 +188,7 @@ export const useSettingsStore = defineStore('settings', {
       this.autoLoginLastServer = settings.autoLoginLastServer ?? false
       this.lastOpenServers = normalizeLastOpenServers(settings.lastOpenServers)
       // 缺省 / 非法值一律回落「左侧导航」（新默认）
+      this.mergeSameTerminals = settings.mergeSameTerminals === true
       this.tabBarPlacement = settings.tabBarPlacement === 'top' ? 'top' : 'side'
       // 默认放在左侧导航，保留用户明确选择的底部位置。
       this.settingsPlacement = settings.settingsPlacement === 'bottom' ? 'bottom' : 'sidebar'
@@ -271,9 +275,8 @@ export const useSettingsStore = defineStore('settings', {
       this.sysInfoRealtimeEnabled = v
       await this.save()
     },
-    async setSysInfoCollectEnabled(v: boolean) {
-      this.sysInfoCollectEnabled = v
-      await this.save()
+    async setSysInfoCollectEnabled(sysInfoCollectEnabled: boolean) {
+      await this.save({sysInfoCollectEnabled})
     },
     async setLocalShell(v: string) {
       this.localShell = v
@@ -287,6 +290,9 @@ export const useSettingsStore = defineStore('settings', {
     async setLastOpenServers(ids: string[]) {
       this.lastOpenServers = normalizeLastOpenServers(ids)
       await this.save()
+    },
+    async setMergeSameTerminals(mergeSameTerminals: boolean) {
+      await this.save({mergeSameTerminals})
     },
     async setTabBarPlacement(v: TabBarPlacement) {
       this.tabBarPlacement = v === 'top' ? 'top' : 'side'
@@ -329,45 +335,59 @@ export const useSettingsStore = defineStore('settings', {
       this[key] = value
       try { await this.save() } catch (error) { this[key] = previous; throw error }
     },
-    async save() {
-      await settingsService.saveSettings({
-        uiSchema: UI_SCHEMA,
-        logEnabled: this.logEnabled,
-        copyOnSelect: this.copyOnSelect,
-        webGLEnabled: this.webGLEnabled,
-        completionEnabled: this.completionEnabled,
-        completionNavHotkey: this.completionNavHotkey || DEFAULT_COMPLETION_NAV_HOTKEY,
-        completionPanelLimit: clampPanelLimit(this.completionPanelLimit),
-        sftpToTerminalSync: this.sftpToTerminalSync,
-        terminalToSftpSync: this.terminalToSftpSync,
-        uiScale: clampUIScale(this.uiScale),
-        theme: this.theme,
-        appearance: normalizeAppearance(this.appearance),
-        fonts: this.fonts,
-        autoStart: this.autoStart,
-        trayIconEnabled: this.trayIconEnabled,
-        confirmTerminalUpload: this.confirmTerminalUpload,
-        confirmCloseTab: this.confirmCloseTab,
-        confirmCloseApp: this.confirmCloseApp,
-        smoothAnimations: this.smoothAnimations,
-        autoReconnect: this.autoReconnect,
-        keepAliveEnabled: this.keepAliveEnabled,
-        sysInfoRealtimeEnabled: this.sysInfoRealtimeEnabled,
-        sysInfoCollectEnabled: this.sysInfoCollectEnabled,
-        localShell: this.localShell,
-        autoLoginLastServer: this.autoLoginLastServer,
-        lastOpenServers: normalizeLastOpenServers(this.lastOpenServers),
-        tabBarPlacement: this.tabBarPlacement,
-        settingsPlacement: this.settingsPlacement,
-        rightClickAction: this.rightClickAction,
-        navSectionOrder: this.navSectionOrder,
-        terminalColorMode: normalizeTerminalColorMode(this.terminalColorMode),
-        debug: this.debug,
-        logToFile: this.logToFile,
-        logLevel: normalizeLogLevel(this.logLevel),
-        logApiCalls: this.logApiCalls,
-        logTraceTabs: normalizeLogTraceTabs(this.logTraceTabs),
+    async save(change: ConfirmedSettingsChange = {}) {
+      // The backend sees whole settings snapshots. Commit changes that gate
+      // workspace side effects before the next queued snapshot is written.
+      const previous = settingsSaveInFlight.get(this) ?? Promise.resolve()
+      const pending = previous.catch(() => {}).then(async () => {
+        await settingsService.saveSettings({
+          uiSchema: UI_SCHEMA,
+          logEnabled: this.logEnabled,
+          copyOnSelect: this.copyOnSelect,
+          webGLEnabled: this.webGLEnabled,
+          completionEnabled: this.completionEnabled,
+          completionNavHotkey: this.completionNavHotkey || DEFAULT_COMPLETION_NAV_HOTKEY,
+          completionPanelLimit: clampPanelLimit(this.completionPanelLimit),
+          sftpToTerminalSync: this.sftpToTerminalSync,
+          terminalToSftpSync: this.terminalToSftpSync,
+          uiScale: clampUIScale(this.uiScale),
+          theme: this.theme,
+          appearance: normalizeAppearance(this.appearance),
+          fonts: this.fonts,
+          autoStart: this.autoStart,
+          trayIconEnabled: this.trayIconEnabled,
+          confirmTerminalUpload: this.confirmTerminalUpload,
+          confirmCloseTab: this.confirmCloseTab,
+          confirmCloseApp: this.confirmCloseApp,
+          smoothAnimations: this.smoothAnimations,
+          autoReconnect: this.autoReconnect,
+          keepAliveEnabled: this.keepAliveEnabled,
+          sysInfoRealtimeEnabled: this.sysInfoRealtimeEnabled,
+          sysInfoCollectEnabled: this.sysInfoCollectEnabled,
+          localShell: this.localShell,
+          autoLoginLastServer: this.autoLoginLastServer,
+          lastOpenServers: normalizeLastOpenServers(this.lastOpenServers),
+          tabBarPlacement: this.tabBarPlacement,
+          mergeSameTerminals: this.mergeSameTerminals,
+          settingsPlacement: this.settingsPlacement,
+          rightClickAction: this.rightClickAction,
+          navSectionOrder: this.navSectionOrder,
+          terminalColorMode: normalizeTerminalColorMode(this.terminalColorMode),
+          debug: this.debug,
+          logToFile: this.logToFile,
+          logLevel: normalizeLogLevel(this.logLevel),
+          logApiCalls: this.logApiCalls,
+          logTraceTabs: normalizeLogTraceTabs(this.logTraceTabs),
+          ...change,
+        })
+        Object.assign(this, change)
       })
+      settingsSaveInFlight.set(this, pending)
+      try {
+        await pending
+      } finally {
+        if (settingsSaveInFlight.get(this) === pending) settingsSaveInFlight.delete(this)
+      }
     },
   },
 })
