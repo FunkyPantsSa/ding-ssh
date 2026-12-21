@@ -63,7 +63,9 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   dispose() {}
   clearTextureAtlas() {}
   attachCustomKeyEventHandler() {}
-  onData() {return {dispose() {}}}
+  private dataHandler?: (data: string) => void
+  input(data: string) { this.dataHandler?.(data) }
+  onData(handler: (data: string) => void) {this.dataHandler = handler; return {dispose() {}}}
   onWriteParsed() {return {dispose() {}}}
   onRender() {return {dispose() {}}}
   onScroll() {return {dispose() {}}}
@@ -158,6 +160,50 @@ it('jumps to the command line on Enter after the terminal loses keyboard focus',
   const nextEnter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
   expect(surface.dispatchEvent(nextEnter)).toBe(true)
   expect(terminalKeydown).toHaveBeenCalledExactlyOnceWith(nextEnter)
+})
+
+it.each([false, true])('returns to the cursor without dropping or duplicating the first character, local=%s', async local => {
+  useUIStore().showWorkspace()
+  const {tab} = await setup(local)
+  const {term} = getDebugTerminal(tab.clientId)!
+  expect(term.options.scrollOnUserInput).toBe(true)
+  Object.assign(term.buffer.active, {baseY: 100, viewportY: 0})
+  ;(document.activeElement as HTMLElement)?.blur()
+  const focus = vi.spyOn(term, 'focus')
+  const key = new KeyboardEvent('keydown', {key: 'A', shiftKey: true, bubbles: true, cancelable: true})
+  expect(document.body.dispatchEvent(key)).toBe(false)
+  expect(term.buffer.active.viewportY).toBe(100)
+  expect(focus).toHaveBeenCalledOnce()
+  expect(mocks.stream.send).toHaveBeenCalledExactlyOnceWith('A')
+})
+
+it('leaves focused xterm input, shortcuts, IME and other fields to their native handlers', async () => {
+  useUIStore().showWorkspace()
+  const {tab} = await setup()
+  const {term} = getDebugTerminal(tab.clientId)!
+  Object.assign(term.buffer.active, {baseY: 100, viewportY: 20})
+  const terminalInput = document.createElement('textarea')
+  terminalInput.className = 'xterm-helper-textarea'
+  const xterm = document.createElement('div')
+  xterm.className = 'xterm'
+  xterm.appendChild(terminalInput)
+  wrapper!.get('[data-keyboard-native]').element.appendChild(xterm)
+  Object.assign(term, {textarea: terminalInput})
+  const press = (target: HTMLElement, options: KeyboardEventInit = {}) => {
+    target.focus()
+    expect(target.dispatchEvent(new KeyboardEvent('keydown', {key: 'i', bubbles: true, cancelable: true, ...options}))).toBe(true)
+  }
+  press(terminalInput)
+  terminalInput.blur()
+  press(document.body, {metaKey: true})
+  press(document.body, {ctrlKey: true})
+  press(document.body, {isComposing: true})
+  press(document.body, {key: 'PageUp'})
+  const field = document.createElement('input')
+  wrapper!.element.appendChild(field)
+  press(field)
+  expect(term.buffer.active.viewportY).toBe(20)
+  expect(mocks.stream.send).not.toHaveBeenCalled()
 })
 
 it('leaves Enter to a focused input outside the terminal and to the IME', async () => {

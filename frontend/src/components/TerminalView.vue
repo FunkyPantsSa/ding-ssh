@@ -711,23 +711,25 @@ function doSelectAll() {
 
 let jumpedOnEnter = false
 
-function onScrollbackEnter(e: KeyboardEvent) {
-  if (e.key !== 'Enter') return
-  if (!e.repeat) jumpedOnEnter = false
-  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
-    e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-  if (!term || !canSendInput() || sudoPrompt.value || !terminalFocusAllowed()) return
-
+function onScrollbackKeydown(e: KeyboardEvent) {
+  const enter = e.key === 'Enter'
+  if (enter && !e.repeat) jumpedOnEnter = false
+  if (!term || e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
+    e.ctrlKey || e.metaKey || e.altKey || (enter && e.shiftKey)) return
+  // 正常输入（含输入法）由 xterm 处理。只补接拖动滚动条后焦点丢失的首个字符。
+  if (!enter && (e.target === term.textarea || [...e.key].length !== 1)) return
   const {baseY, viewportY} = term.buffer.active
-  if (!jumpedOnEnter && viewportY >= baseY) return
+  if (viewportY >= baseY && !(enter && jumpedOnEnter)) return
+  if (!canSendInput() || sudoPrompt.value || !terminalFocusAllowed()) return
 
   e.preventDefault()
   e.stopPropagation()
   // 按住回车时，后续的重复按键也只用于跳转，避免提交正在编辑的命令。
-  if (jumpedOnEnter) return
-  jumpedOnEnter = true
+  if (enter && jumpedOnEnter) return
+  jumpedOnEnter = enter
   term.scrollToBottom()
   term.focus()
+  if (!enter) term.input(e.key, true)
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -1249,9 +1251,8 @@ onMounted(() => {
       selectionBackground: followsAppTheme.value ? rgba(terminalAccent.value, 0.28) : settings.theme.selection,
     },
     scrollback: 5000,
-    // 关闭「用户输入时强制滚到底部」：浏览历史时按普通键/粘贴不再跳转；
-    // 需要回到底部时按 Enter 即可（见 onScrollbackEnter）。
-    scrollOnUserInput: false,
+    // 输入文字、提交输入法或粘贴时跟随光标，浏览历史时的回车由 onScrollbackKeydown 拦截。
+    scrollOnUserInput: true,
   })
   fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
@@ -1346,9 +1347,9 @@ onMounted(() => {
   resizeObserver.observe(container.value!)
   applyTheme()
   applyFontSettings()
-  // 拖动滚动条后焦点可能离开 xterm 的输入框，在窗口捕获回车。
-  window.addEventListener('keydown', onScrollbackEnter, true)
-  terminalDisposers.push(() => window.removeEventListener('keydown', onScrollbackEnter, true))
+  // 拖动滚动条后焦点可能离开 xterm 的输入框，在窗口捕获回车和首个输入字符。
+  window.addEventListener('keydown', onScrollbackKeydown, true)
+  terminalDisposers.push(() => window.removeEventListener('keydown', onScrollbackKeydown, true))
   container.value?.addEventListener('keydown', onKeydown, true)
   container.value?.addEventListener('compositionstart', () => {
     composing = true
