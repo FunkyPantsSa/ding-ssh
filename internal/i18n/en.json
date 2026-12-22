@@ -82,6 +82,7 @@
   "读取远程文件信息失败: %w": "Failed to read remote file information: %w",
   "创建本地文件失败: %w": "Failed to create local file: %w",
   "下载失败: %w": "Download failed: %w",
+  "保留本地修改时间失败: %w": "Failed to preserve the local modification time: %w",
   "读取本地文件夹失败: %w": "Failed to read local folder: %w",
   "本地路径不是文件夹: %s": "Local path is not a folder: %s",
   "统计文件夹字节数失败: %w": "Failed to calculate folder size: %w",

@@ -6,13 +6,14 @@ import {t as $t} from '../i18n'
 import {t as translate} from '../i18n'
 
 import {copyText as ClipboardSetText} from '../utils/clipboard'
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import Icon from './Icon.vue'
 import {normalizeRemotePath, withinRemoteRoot} from '../utils/sftp-path'
 import {onSftpTransfer, onSftpDirUpdated, sshService} from '../services/ssh'
 import {useSessionsStore} from '../stores/sessions'
 import {useMenuPlacement} from '../composables/useMenuPlacement'
 import {useMenuKeyboard} from '../composables/useMenuKeyboard'
+import {useToast} from '../composables/useToast'
 import {focusControl, navigateKeyboardFocus} from '../utils/keyboard-navigation'
 import {useSettingsStore} from '../stores/settings'
 import {useTransfersStore} from '../stores/transfers'
@@ -26,6 +27,8 @@ const props = defineProps<{tab: ServerSessionTab}>()
 const sessions = useSessionsStore()
 const settings = useSettingsStore()
 const transfersStore = useTransfersStore()
+const toast = useToast()
+const DOWNLOAD_NOTICE_MS = 10_000
 
 function sftpError(e: unknown): string {
   const message = errorText(e)
@@ -527,6 +530,7 @@ function recordHistory(t: TransferItem, cancelled: boolean) {
     error: t.error,
   }
   transfersStore.add(record)
+  return record.id
 }
 
 async function runTransfer(
@@ -536,7 +540,7 @@ async function runTransfer(
   task: () => Promise<void>,
 ) {
   if (transfers.value.some((t) => t.direction === direction && t.name === name && !t.done)) return
-  const t = newTransferItem(direction, name)
+  const t = reactive(newTransferItem(direction, name))
   t.remotePath = paths.remotePath
   t.localPath = paths.localPath
   transfers.value.push(t)
@@ -558,7 +562,24 @@ async function runTransfer(
   }
   // 取消的判定：错误文案由后端在取消时给出「已取消」
   if (t.error && t.error.includes(translate("已取消"))) cancelled = true
-  recordHistory(t, cancelled)
+  const recordId = recordHistory(t, cancelled)
+  if (direction === 'download' && !t.error && t.localPath && !isWebMode()) {
+    const target = t.localPath
+    toast.show(translate('下载完成'), {
+      tone: 'success',
+      detail: name,
+      key: `sftp-download:${recordId}`,
+      duration: DOWNLOAD_NOTICE_MS,
+      action: {
+        label: translate('打开所在文件夹'),
+        run: () => {
+          void sshService.revealLocalPath(target).catch(e => {
+            toast.error(translate('打开 {0} 失败', [name]), errorText(e))
+          })
+        },
+      },
+    })
+  }
   if (disposed) return
   // 完成的行保留一小会儿再移除，让用户看到「完成 / 失败」状态；
   // 记录本身已经进入「传输记录」页签，不会丢。
@@ -658,7 +679,11 @@ async function downloadFolder(entry: SFTPEntry) {
   if (isWebMode()) { error.value = translate('浏览器模式暂不支持下载整个文件夹，请选择文件下载。'); return }
   const localDir = await sshService.selectSaveFolder()
   if (!localDir) return
-  await runTransfer('download', entry.name, {remotePath: entry.path, localPath: localDir}, () =>
+  const windowsPath = /^[a-z]:|^\\\\/i.test(localDir)
+  const separator = windowsPath ? '\\' : '/'
+  const base = windowsPath ? localDir.replaceAll('/', '\\') : localDir
+  const localPath = base.endsWith(separator) ? base + entry.name : base + separator + entry.name
+  await runTransfer('download', entry.name, {remotePath: entry.path, localPath}, () =>
     sshService.sftpDownloadFolder(props.tab.sessionId, entry.path, localDir),
   )
 }

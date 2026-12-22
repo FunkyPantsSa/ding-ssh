@@ -6,7 +6,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"time"
 
+	"ding-ssh/internal/i18n"
 	"ding-ssh/internal/logx"
 
 	"github.com/google/uuid"
@@ -99,6 +101,21 @@ func (files localFileOps) openTemp(target string) (string, *os.File, error) {
 		}
 	}
 	return "", nil, fmt.Errorf("could not create a unique local temporary file beside %q", target)
+}
+
+func preserveDownloadMtime(localPath string, remote os.FileInfo, chtimes func(string, time.Time, time.Time) error) error {
+	modTime := remote.ModTime()
+	if modTime.IsZero() {
+		return nil
+	}
+	// pkg/sftp decodes a missing SFTP v3 time pair as two zero Unix timestamps.
+	if stat, ok := remote.Sys().(*sftp.FileStat); ok && stat.Atime == 0 && stat.Mtime == 0 {
+		return nil
+	}
+	if err := chtimes(localPath, time.Time{}, modTime); err != nil {
+		return fmt.Errorf(i18n.T("保留本地修改时间失败: %w"), err)
+	}
+	return nil
 }
 
 func replaceLocalFile(temp, target string) error {

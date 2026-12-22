@@ -29,5 +29,6 @@ function runAction(item: typeof toast.items[number]) {
 </template>
 <style scoped>
 .toast-item .toast-action { margin-top: 5px; color: var(--foreground); font-size: var(--text-xs); text-decoration: underline; }
+.toast-item p { overflow-wrap: anywhere; }
 .toast-region{position:fixed;right:16px;bottom:42px;z-index:200;display:grid;gap:8px;width:min(360px,calc(100vw - 32px));pointer-events:none}.toast-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px;border:1px solid color-mix(in srgb,var(--accent-border) 32%,var(--border-default));border-radius:var(--radius-lg);background:var(--surface-overlay-bg);box-shadow:var(--shadow-floating);color:var(--foreground-secondary);pointer-events:auto}.toast-item[data-state=success]>:first-child{color:var(--success)}.toast-item[data-state=error]>:first-child{color:var(--destructive)}.toast-item strong{display:block;color:var(--foreground);font-size:var(--text-sm);font-weight:600}.toast-item p{margin:3px 0 0;font-size:var(--text-xs);line-height:var(--leading-normal)}.toast-item button{color:var(--muted-foreground)}.toast-enter-active,.toast-leave-active{transition:opacity var(--duration-base),transform var(--duration-base)}.toast-enter-from,.toast-leave-to{opacity:0;transform:translateY(4px)}
 </style>

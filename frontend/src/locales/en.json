@@ -570,6 +570,7 @@
   "还没有上传 / 下载记录，传输完成后会自动出现在这里。": "No uploads or downloads yet. Completed transfers appear here automatically.",
   "在系统文件管理器中打开（Windows 会选中该文件）": "Open in the system file manager (selects the file on Windows)",
   "打开所在文件夹": "Show in folder",
+  "下载完成": "Download complete",
   "复制路径：{0}": "Copy path: {0}",
   "复制路径": "Copy path",
   "从记录中移除": "Remove from history",

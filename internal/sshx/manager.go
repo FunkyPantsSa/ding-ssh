@@ -737,6 +737,10 @@ func (m *Manager) SftpDownload(sessionID, remotePath, localPath string) error {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf(i18n.T("下载失败: %w"), err)
 	}
+	if err := preserveDownloadMtime(tempPath, fi, os.Chtimes); err != nil {
+		_ = os.Remove(tempPath)
+		return err
+	}
 	if err := replaceLocalFile(tempPath, localPath); err != nil {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf(i18n.T("下载失败: %w"), err)
@@ -996,16 +1000,16 @@ func remoteDirBytes(client *sftp.Client, root string, roots ...string) (int64, e
 			total += fi.Size()
 		}
 		return nil
-	}, roots...)
+	}, nil, roots...)
 	if err != nil {
 		return total, err
 	}
 	return total, err
 }
 
-// walkRemote 深度优先遍历远端目录树（目录本身与其子项都访问，目录先于子项），
-// 对每个条目调用 fn(path, fi)。符号链接一律跳过，避免跟随链接造成循环或意外访问。
-func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.FileInfo) error, roots ...string) error {
+// walkRemote visits each entry before its children and optionally visits
+// directories again after their descendants. Symlinks are skipped.
+func walkRemote(client *sftp.Client, root string, visit, afterDir func(string, os.FileInfo) error, roots ...string) error {
 	if len(roots) > 0 {
 		if err := ValidateRemoteReadPath(client, roots, root); err != nil {
 			return err
@@ -1016,9 +1020,9 @@ func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.Fil
 		return err
 	}
 	if !fi.IsDir() {
-		return fn(root, fi)
+		return visit(root, fi)
 	}
-	if err := fn(root, fi); err != nil {
+	if err := visit(root, fi); err != nil {
 		return err
 	}
 	children, err := client.ReadDir(root)
@@ -1031,7 +1035,7 @@ func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.Fil
 		}
 		child := joinRemote(root, c.Name())
 		if c.IsDir() {
-			if err := walkRemote(client, child, fn, roots...); err != nil {
+			if err := walkRemote(client, child, visit, afterDir, roots...); err != nil {
 				return err
 			}
 			continue
@@ -1041,9 +1045,12 @@ func walkRemote(client *sftp.Client, root string, fn func(path string, fi os.Fil
 				return err
 			}
 		}
-		if err := fn(child, c); err != nil {
+		if err := visit(child, c); err != nil {
 			return err
 		}
+	}
+	if afterDir != nil {
+		return afterDir(root, fi)
 	}
 	return nil
 }
@@ -1068,20 +1075,26 @@ func (m *Manager) downloadFolderTree(ctx context.Context, client *sftp.Client, r
 func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Client, remoteRoot string, localRoot *os.Root, transferred *atomic.Int64) error {
 	files := rootedLocalFiles(localRoot)
 	roots, _ := ctx.Value(sftpScopeKey{}).([]string)
-	return walkRemote(client, remoteRoot, func(path string, fi os.FileInfo) error {
-		if err := ctx.Err(); err != nil {
-			return ErrTransferCancelled
+	localPathFor := func(remotePath string) (string, error) {
+		if ctx.Err() != nil {
+			return "", ErrTransferCancelled
 		}
-		rel, err := filepath.Rel(remoteRoot, path)
+		rel, err := filepath.Rel(remoteRoot, remotePath)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsLocal(rel) {
+			return "", fmt.Errorf("remote entry escapes download directory: %q", remotePath)
+		}
+		return rel, nil
+	}
+	return walkRemote(client, remoteRoot, func(remotePath string, fi os.FileInfo) error {
+		localPath, err := localPathFor(remotePath)
 		if err != nil {
 			return err
 		}
-		if !filepath.IsLocal(rel) {
-			return fmt.Errorf("remote entry escapes download directory: %q", path)
-		}
-		localPath := rel
 		if fi.IsDir() {
-			if rel == "." {
+			if localPath == "." {
 				return nil // 本地根目录已由 SftpDownloadFolder 创建
 			}
 			return localRoot.MkdirAll(localPath, 0o755)
@@ -1089,8 +1102,8 @@ func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Cli
 		if !fi.Mode().IsRegular() {
 			return nil
 		}
-		logx.Debugf("[sshx] 下载文件夹: 下载文件 remote=%s local=%s size=%d", path, localPath, fi.Size())
-		src, err := client.Open(path)
+		logx.Debugf("[sshx] 下载文件夹: 下载文件 remote=%s local=%s size=%d", remotePath, localPath, fi.Size())
+		src, err := client.Open(remotePath)
 		if err != nil {
 			return fmt.Errorf(i18n.T("打开远端文件失败: %w"), err)
 		}
@@ -1117,11 +1130,23 @@ func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Cli
 			_ = localRoot.Remove(tempPath)
 			return fmt.Errorf(i18n.T("关闭本地文件失败: %w"), closeDstErr)
 		}
+		if err := preserveDownloadMtime(tempPath, fi, localRoot.Chtimes); err != nil {
+			_ = localRoot.Remove(tempPath)
+			return err
+		}
 		if err := files.replace(tempPath, localPath); err != nil {
 			_ = localRoot.Remove(tempPath)
 			return fmt.Errorf(i18n.T("发布本地文件失败: %w"), err)
 		}
 		return nil
+	}, func(remotePath string, fi os.FileInfo) error {
+		localPath, err := localPathFor(remotePath)
+		if err != nil {
+			return err
+		}
+		// Creating children changes the parent's mtime, so restore it after
+		// writing the entire subtree, including for the download root.
+		return preserveDownloadMtime(localPath, fi, localRoot.Chtimes)
 	}, roots...)
 }
 

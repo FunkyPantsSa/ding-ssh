@@ -37,11 +37,11 @@ func TestScopedRemoteTraversalRejectsSymlinkRootAndSkipsNestedLinks(t *testing.T
 	}
 	client := startInProcessSFTP(t, remote)
 	roots := []string{remoteTestPath(remote)}
-	if err := walkRemote(client, remoteTestPath(filepath.Join(remote, "escape")), func(string, os.FileInfo) error { return nil }, roots...); err == nil {
+	if err := walkRemote(client, remoteTestPath(filepath.Join(remote, "escape")), func(string, os.FileInfo) error { return nil }, nil, roots...); err == nil {
 		t.Fatal("download traversal followed out-of-scope root")
 	}
 	visited := 0
-	if err := walkRemote(client, remoteTestPath(remote), func(string, os.FileInfo) error { visited++; return nil }, roots...); err != nil {
+	if err := walkRemote(client, remoteTestPath(remote), func(string, os.FileInfo) error { visited++; return nil }, nil, roots...); err != nil {
 		t.Fatal(err)
 	}
 	if visited != 1 {

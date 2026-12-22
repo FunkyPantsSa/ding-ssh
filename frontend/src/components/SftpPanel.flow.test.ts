@@ -4,6 +4,8 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {useSessionsStore} from '../stores/sessions'
 import TransferHistoryPanel from './TransferHistoryPanel.vue'
 import SftpPanel from './SftpPanel.vue'
+import ToastProvider from './ui/toast/ToastProvider.vue'
+import {useToast} from '../composables/useToast'
 import {useSettingsStore} from '../stores/settings'
 import {EventsOn} from '../services/desktop'
 import {useTransfersStore} from '../stores/transfers'
@@ -18,6 +20,11 @@ vi.mock('../services/ssh', () => ({
     sftpCancelTransfer: vi.fn().mockResolvedValue(undefined),
     selectLocalFiles: vi.fn(),
     sftpUpload: vi.fn(),
+    sftpDownload: vi.fn(),
+    sftpDownloadFolder: vi.fn(),
+    selectSavePath: vi.fn(),
+    selectSaveFolder: vi.fn(),
+    revealLocalPath: vi.fn(),
     localPathIsDir: vi.fn(),
     syncSftpToTerminal: vi.fn(),
   },
@@ -110,6 +117,69 @@ describe('SFTP flow', () => {
     expect(tab.sftpPath).toBe('/home/logs')
     wrapper.unmount()
   })
+})
+
+it.each([
+  {name: 'report.txt', isDir: false, destination: '/Downloads/renamed.txt', target: '/Downloads/renamed.txt'},
+  {name: 'logs', isDir: true, destination: 'C:\\Downloads\\', target: 'C:\\Downloads\\logs'},
+])('shows a download action for $name after the download finishes', async ({name, isDir, destination, target}) => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  localStorage.removeItem('ding-ssh:sftp-transfer-history')
+  const pinia = createPinia()
+  const remotePath = `/home/${name}`
+  vi.mocked(sshService.sftpList).mockResolvedValue([{name, path: remotePath, isDir, size: 12, modTime: 0}])
+  vi.mocked(isDir ? sshService.selectSaveFolder : sshService.selectSavePath).mockResolvedValueOnce(destination)
+  vi.mocked(sshService.revealLocalPath).mockResolvedValueOnce(undefined)
+  const transfer = vi.mocked(isDir ? sshService.sftpDownloadFolder : sshService.sftpDownload)
+  let finishDownload!: () => void
+  transfer.mockImplementationOnce(() => new Promise(resolve => { finishDownload = resolve }))
+  const panel = mount(SftpPanel, {attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
+  const provider = mount(ToastProvider)
+  try {
+    await flushPromises()
+    await panel.get('[data-testid="sftp-entry"]').trigger('contextmenu')
+    const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent === (isDir ? '下载文件夹到本地' : '下载到本地'))!
+    option.click()
+    await flushPromises()
+    expect(transfer).toHaveBeenCalledExactlyOnceWith('sess-1', remotePath, destination)
+    const notice = () => document.querySelector('[data-ui="toast"] article')
+    expect(notice()).toBeNull()
+
+    // A progress event can arrive before the staged file has been saved.
+    vi.mocked(onSftpTransfer).mock.calls.at(-1)![1]({
+      sessionId: 'sess-1', direction: 'download', name, transferred: 12, total: 12, done: true,
+    })
+    await flushPromises()
+    expect(notice()).toBeNull()
+    finishDownload()
+    await flushPromises()
+    expect(notice()?.textContent).toContain('下载完成')
+    expect(notice()?.textContent).toContain(name)
+    expect(useTransfersStore(pinia).records[0]).toMatchObject({status: 'done', localPath: target})
+    expect(sshService.revealLocalPath).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(9_500)
+    const action = notice()?.querySelector<HTMLButtonElement>('.toast-action')
+    expect(action?.textContent).toBe('打开所在文件夹')
+    if (isDir) {
+      await vi.advanceTimersByTimeAsync(500)
+      expect(notice()).toBeNull()
+      const history = mount(TransferHistoryPanel, {global: {plugins: [pinia]}})
+      const historyAction = history.findAll('button').find(button => button.text() === '打开所在文件夹')!
+      await historyAction.trigger('click')
+      history.unmount()
+    } else {
+      action!.click()
+    }
+    expect(sshService.revealLocalPath).toHaveBeenCalledExactlyOnceWith(target)
+  } finally {
+    const toast = useToast()
+    for (const item of [...toast.items]) toast.dismiss(item.id)
+    provider.unmount()
+    panel.unmount()
+    vi.useRealTimers()
+  }
 })
 
 it('offers directory actions on blank space and refresh on entries', async () => {

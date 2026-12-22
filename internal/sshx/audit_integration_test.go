@@ -126,9 +126,16 @@ func TestSFTPManagerCRUDAndBinaryTransfers(t *testing.T) {
 	if err := m.SftpUpload("audit", source, target); err != nil {
 		t.Fatal(err)
 	}
+	remoteTime := time.Date(2020, time.April, 16, 11, 25, 34, 0, time.UTC)
+	if err := client.Chtimes(target, remoteTime, remoteTime); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, download, []byte("old local file"))
 	if err := m.SftpDownload("audit", target, download); err != nil {
 		t.Fatal(err)
 	}
+	assertModificationTime(t, download, remoteTime)
+	assertModificationTime(t, filepath.Join(root, "目录-é", "文件.bin"), remoteTime)
 	got, err := os.ReadFile(download)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatal("binary roundtrip", err)

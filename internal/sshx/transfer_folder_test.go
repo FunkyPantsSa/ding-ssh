@@ -10,7 +10,9 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"ding-ssh/internal/models"
 	"github.com/pkg/sftp"
 )
 
@@ -242,19 +244,33 @@ func TestDownloadFolderTreeRecursesFromServerFS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := startInProcessSFTP(t, serverRoot)
-
-	localTarget := t.TempDir()
-	// 与 SftpDownloadFolder 的真实流程一致：先创建本地根目录。
-	if err := os.MkdirAll(filepath.Join(localTarget, "myfolder"), 0o755); err != nil {
-		t.Fatal(err)
+	oldTime := time.Date(2021, time.July, 13, 14, 25, 36, 0, time.UTC)
+	times := map[string]time.Time{
+		".":         oldTime,
+		"empty":     oldTime.Add(time.Hour),
+		"sub":       oldTime.Add(2 * time.Hour),
+		"sub/a.txt": oldTime.Add(3 * time.Hour),
+		"sub/b.txt": oldTime.Add(4 * time.Hour),
+		"top.bin":   oldTime.Add(5 * time.Hour),
+	}
+	for rel, want := range times {
+		if err := os.Chtimes(filepath.Join(serverRoot, "myfolder", rel), want, want); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	m := NewManager(nil)
-	var transferred atomic.Int64
-	err := m.downloadFolderTree(context.Background(), client, "myfolder", filepath.Join(localTarget, "myfolder"), &transferred)
-	if err != nil {
-		t.Fatalf("downloadFolderTree: %v", err)
+	var completed models.SFTPTransferEvent
+	m := NewManager(func(_ string, payload interface{}) {
+		if event, ok := payload.(models.SFTPTransferEvent); ok && event.Done {
+			completed = event
+		}
+	})
+	state := &sessionSFTP{client: startInProcessSFTP(t, serverRoot)}
+	state.once.Do(func() {})
+	m.sessions["download"] = &Session{ID: "download", sftpState: state}
+	localTarget := t.TempDir()
+	if err := m.SftpDownloadFolder("download", "myfolder", localTarget); err != nil {
+		t.Fatal(err)
 	}
 
 	assertFileContent(t, filepath.Join(localTarget, "myfolder", "sub", "a.txt"), []byte("alpha"))
@@ -263,10 +279,13 @@ func TestDownloadFolderTreeRecursesFromServerFS(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(localTarget, "myfolder", "empty")); err != nil || !fi.IsDir() {
 		t.Fatalf("本地空目录应存在且为目录: err=%v fi=%v", err, fi)
 	}
+	for rel, want := range times {
+		assertModificationTime(t, filepath.Join(localTarget, "myfolder", rel), want)
+	}
 
 	want := int64(5 + 4 + 3000)
-	if transferred.Load() != want {
-		t.Fatalf("transferred = %d, want %d", transferred.Load(), want)
+	if !completed.Done || completed.Error != "" || completed.Transferred != want {
+		t.Fatalf("completion = %+v, want %d bytes transferred", completed, want)
 	}
 }
 
@@ -289,6 +308,17 @@ func TestDownloadFolderTreeCancelled(t *testing.T) {
 }
 
 // ---- helpers ----
+
+func assertModificationTime(t *testing.T, path string, want time.Time) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(want) {
+		t.Errorf("modification time for %q = %v, want %v", path, info.ModTime(), want)
+	}
+}
 
 func writeFile(t *testing.T, path string, content []byte) {
 	t.Helper()
