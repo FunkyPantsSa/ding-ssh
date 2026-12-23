@@ -3,13 +3,17 @@ import {defineStore} from 'pinia'
 
 export type ViewName = 'home' | 'workspace' | 'servers' | 'tunnel' | 'settings'
 
-export type SettingsSection = 'general' | 'hotkeys' | 'connectionInfo' | 'theme' | 'credentials' | 'security' | 'performance' | 'debug' | 'logs' | 'audit' | 'migrate' | 'about'
+export type SettingsSection = 'general' | 'hotkeys' | 'connectionInfo' | 'theme' | 'credentials' | 'security' | 'performance' | 'debug' | 'logs' | 'recording' | 'audit' | 'migrate' | 'about'
 
 // 主导航视图切换（左侧导航轨）。
 export const useUIStore = defineStore('ui', {
   state: () => ({
     view: 'home' as ViewName,
     cmdOpen: false,
+    recordingPanel: 'settings',
+    recordingSelection: '',
+    recordingFormat: '',
+    recordingVisit: 0,
     settingsSection: 'general' as SettingsSection,
     newServerTick: 0,
     // 从任意页面请求编辑某台服务器：ServerList 常驻，由其打开编辑弹窗
@@ -35,8 +39,16 @@ export const useUIStore = defineStore('ui', {
       this.view = 'tunnel'
       this.terminalSidebarOpen = false
     },
+    showRecordings(id = '', format = '') {
+      this.showSettings('recording')
+      this.recordingPanel = 'playback'
+      this.recordingSelection = id
+      this.recordingFormat = format
+      this.recordingVisit++
+    },
     showSettings(section?: SettingsSection) {
       if (section) this.settingsSection = section
+      if (section === 'recording') this.recordingPanel = 'settings'
       this.view = 'settings'
       this.terminalSidebarOpen = false
     },

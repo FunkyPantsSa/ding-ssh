@@ -806,8 +806,17 @@ export function SftpDownload(sessionID: string, remotePath: string, localPath: s
 /**
  * SftpDownloadFolder 递归下载远端文件夹到本地目录（保留文件夹名与内部结构，整条传输带进度事件）。
  */
-export function SftpDownloadFolder(sessionID: string, remoteDir: string, localDir: string): $CancellablePromise<void> {
-    return $Call.ByID(3214105572, sessionID, remoteDir, localDir);
+export function SftpDownloadFolder(sessionID: string, remoteDir: string, localPath: string, overwrite: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3214105572, sessionID, remoteDir, localPath, overwrite);
+}
+
+/**
+ * SftpFolderDownloadDestination returns the exact target before a folder transfer starts.
+ */
+export function SftpFolderDownloadDestination(remoteDir: string, localDir: string): $CancellablePromise<models$0.SFTPFolderDestination> {
+    return $Call.ByID(2411279596, remoteDir, localDir).then(($result: any) => {
+        return $$createType33($result);
+    });
 }
 
 /**
@@ -815,7 +824,7 @@ export function SftpDownloadFolder(sessionID: string, remoteDir: string, localDi
  */
 export function SftpList(sessionID: string, path: string): $CancellablePromise<models$0.SFTPEntry[]> {
     return $Call.ByID(3744648664, sessionID, path).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
 }
 
@@ -930,7 +939,7 @@ export function TerminalDirectory(sessionID: string): $CancellablePromise<string
  */
 export function TestServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(675809434, node).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType36($result);
     });
 }
 
@@ -940,13 +949,13 @@ export function TestServer(node: models$0.ServerNode): $CancellablePromise<model
  */
 export function TestServerLogin(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(1942956463, node).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType36($result);
     });
 }
 
 export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(392419702, node, phrases).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType36($result);
     });
 }
 
@@ -955,7 +964,7 @@ export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases:
  */
 export function TestServers(nodes: models$0.ServerNode[]): $CancellablePromise<models$0.ServerTestResult[]> {
     return $Call.ByID(1382418123, nodes).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType37($result);
     });
 }
 
@@ -1077,7 +1086,8 @@ const $$createType29 = sshconfig$0.Preview.createFrom;
 const $$createType30 = $Create.Array($$createType29);
 const $$createType31 = models$0.CommandSuggestion.createFrom;
 const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = models$0.SFTPEntry.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = models$0.ServerTestResult.createFrom;
-const $$createType36 = $Create.Array($$createType35);
+const $$createType33 = models$0.SFTPFolderDestination.createFrom;
+const $$createType34 = models$0.SFTPEntry.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = models$0.ServerTestResult.createFrom;
+const $$createType37 = $Create.Array($$createType36);

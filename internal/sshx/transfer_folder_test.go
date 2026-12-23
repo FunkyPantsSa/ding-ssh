@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -269,7 +270,7 @@ func TestDownloadFolderTreeRecursesFromServerFS(t *testing.T) {
 	state.once.Do(func() {})
 	m.sessions["download"] = &Session{ID: "download", sftpState: state}
 	localTarget := t.TempDir()
-	if err := m.SftpDownloadFolder("download", "myfolder", localTarget); err != nil {
+	if err := m.SftpDownloadFolder("download", "myfolder", filepath.Join(localTarget, "myfolder"), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -286,6 +287,72 @@ func TestDownloadFolderTreeRecursesFromServerFS(t *testing.T) {
 	want := int64(5 + 4 + 3000)
 	if !completed.Done || completed.Error != "" || completed.Transferred != want {
 		t.Fatalf("completion = %+v, want %d bytes transferred", completed, want)
+	}
+}
+
+func TestRepeatFolderDownloadUsesTheExistingTarget(t *testing.T) {
+	serverRoot := t.TempDir()
+	remoteFile := filepath.Join(serverRoot, "logs", "nested", "app.log")
+	writeFile(t, remoteFile, []byte("first version"))
+	state := &sessionSFTP{client: startInProcessSFTP(t, serverRoot)}
+	state.once.Do(func() {})
+	m := NewManager(func(string, interface{}) {})
+	m.sessions["download"] = &Session{ID: "download", sftpState: state}
+	parent := t.TempDir()
+	target := filepath.Join(parent, "logs")
+	localFile := filepath.Join(target, "nested", "app.log")
+
+	for _, invalid := range []string{"/", ".", "logs/.."} {
+		if _, err := FolderDownloadDestination(invalid, parent); err == nil {
+			t.Fatalf("preview accepted a folder path without a usable name: %q", invalid)
+		}
+		if err := m.SftpDownloadFolder("download", invalid, target, false); err == nil {
+			t.Fatalf("download accepted a folder path without a usable name: %q", invalid)
+		}
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid download created a local folder: %v", err)
+	}
+
+	checkDestination := func(selectedDir string, exists bool) string {
+		t.Helper()
+		got, err := FolderDownloadDestination("logs", selectedDir)
+		if err != nil || got.LocalPath != target || got.Exists != exists {
+			t.Fatalf("destination for %q = %+v, err = %v", selectedDir, got, err)
+		}
+		return got.LocalPath
+	}
+	destination := checkDestination(parent, false)
+	if err := m.SftpDownloadFolder("download", "logs", destination, false); err != nil {
+		t.Fatal(err)
+	}
+	localOnly := filepath.Join(target, "nested", "local-notes.txt")
+	writeFile(t, localOnly, []byte("local notes"))
+	for i, selectedDir := range []string{parent, target} {
+		destination := checkDestination(selectedDir, true)
+		content := []byte(fmt.Sprintf("download revision %d", i+2))
+		mtime := time.Date(2022, time.August, 12, 13+i, 25, 36, 0, time.UTC)
+		writeFile(t, remoteFile, content)
+		if err := os.Chtimes(remoteFile, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(localFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.SftpDownloadFolder("download", "logs", destination, false); err == nil {
+			t.Fatal("download overwrote a folder without confirmation")
+		}
+		assertFileContent(t, localFile, before)
+		if err := m.SftpDownloadFolder("download", "logs", destination, true); err != nil {
+			t.Fatal(err)
+		}
+		assertFileContent(t, localFile, content)
+		assertModificationTime(t, localFile, mtime)
+		assertFileContent(t, localOnly, []byte("local notes"))
+		if _, err := os.Lstat(filepath.Join(target, "logs")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected nested folder: %v", err)
+		}
 	}
 }
 

@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
+	"ding-ssh/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -298,5 +301,82 @@ func TestSequentialReopenReleasesEverySession(t *testing.T) {
 	defer m.mu.Unlock()
 	if len(m.owners) != 0 || len(m.sessions) != 0 {
 		t.Fatalf("remaining owners=%d sessions=%d", len(m.owners), len(m.sessions))
+	}
+}
+
+func TestSerialDeviceRecordingIsIndependentOfReadRetries(t *testing.T) {
+	root := t.TempDir()
+	prefs, err := store.NewRecordingStore(nil, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder, err := recording.NewService(prefs, filepath.Join(root, "logs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(recorder.Shutdown)
+	const password = "serial-recording-fixture"
+	cfg := recorder.Settings().Config
+	cfg.Enabled, cfg.Directory = true, recording.ChooseDirectory(root)
+	if err := recorder.Change(recording.Change{Config: cfg, Password: password, Confirmation: password}); err != nil {
+		t.Fatal(err)
+	}
+	info, request := fixture(false)
+	port := fakePort()
+	m := New(testDriver{ports: []models.SerialPortInfo{info}, open: func(models.SerialPortInfo) (Port, error) { return port, nil }})
+	m.SetRecorder(recorder)
+	t.Cleanup(func() { m.Shutdown() })
+	waitOpen(t, m, request)
+	const output = "serial device message\r\n"
+	const input = "status"
+	port.input <- readResult{data: []byte(output)}
+	first, serialErr := m.Read(t.Context(), request.SessionID, 0)
+	if serialErr != nil || first.NextOffset != int64(len(output)) {
+		t.Fatalf("device read: %+v %v", first, serialErr)
+	}
+	retry, serialErr := m.Read(t.Context(), request.SessionID, 0)
+	if serialErr != nil || retry.DataBase64 != first.DataBase64 {
+		t.Fatalf("read retry: %+v %v", retry, serialErr)
+	}
+	n, serialErr := m.Write(t.Context(), request.SessionID, []byte(input+"\r"))
+	if serialErr != nil || n != len(input)+1 {
+		t.Fatalf("device write: %d %v", n, serialErr)
+	}
+	if serialErr := m.Disconnect(request.SessionID); serialErr != nil {
+		t.Fatal(serialErr)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var id string
+	for time.Now().Before(deadline) {
+		lib, err := recorder.Library()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(lib.Entries) == 1 && lib.Active == 0 {
+			id = lib.Entries[0].ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if id == "" {
+		t.Fatal("missing serial recording")
+	}
+	playback, err := recorder.Open(id, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recorder.ClosePlayer(playback.Token)
+	page, err := recorder.Read(playback.Token, false)
+	if err != nil || !page.EOF || page.Incomplete {
+		t.Fatalf("serial playback: %+v %v", page, err)
+	}
+	var recorded []byte
+	var wrote bool
+	for _, event := range page.Events {
+		recorded = append(recorded, event.Data...)
+		wrote = wrote || (event.Kind == "input" && event.Text == input)
+	}
+	if string(recorded) != output || !wrote {
+		t.Fatalf("serial recording mismatch: data=%q input=%t", recorded, wrote)
 	}
 }

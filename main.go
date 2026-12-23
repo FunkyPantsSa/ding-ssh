@@ -59,6 +59,7 @@ func main() {
 		application.NewService(settingsSvc),
 		application.NewService(debugSvc),
 		application.NewService(updateSvc),
+		application.NewService(apphost.NewRecordingService(host)),
 	}
 	if serial := apphost.NewSerialService(host); serial != nil {
 		services = append(services, application.NewService(serial))
@@ -68,7 +69,7 @@ func main() {
 		Description:      "Local-first SSH workstation",
 		Assets:           application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
 		Mac:              application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
-		Windows:          apphost.DebugWindowsOptions(boot),
+		Windows:          apphost.WithRecordingWindowsOptions(host, apphost.DebugWindowsOptions(boot)),
 		ShouldQuit:       func() bool { return apphost.ShouldQuit(host) },
 		Services:         services,
 		LogLevel:         slog.LevelInfo,

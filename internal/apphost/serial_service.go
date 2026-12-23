@@ -43,6 +43,7 @@ func NewSerialService(app *App) *SerialService {
 }
 
 func (s *SerialService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.manager.SetRecorder(s.app.recordings)
 	path := filepath.Join(s.app.dataDir, "serial_profiles.json")
 	if s.app.db == nil {
 		s.app.serialProfiles = store.NewJSONSerialProfiles(path)

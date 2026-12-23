@@ -441,6 +441,31 @@ export class SFTPEntry {
     }
 }
 
+export class SFTPFolderDestination {
+    "localPath": string;
+    "exists": boolean;
+
+    /** Creates a new SFTPFolderDestination instance. */
+    constructor($$source: Partial<SFTPFolderDestination> = {}) {
+        if (!("localPath" in $$source)) {
+            this["localPath"] = "";
+        }
+        if (!("exists" in $$source)) {
+            this["exists"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SFTPFolderDestination instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SFTPFolderDestination {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SFTPFolderDestination($$parsedSource as Partial<SFTPFolderDestination>);
+    }
+}
+
 /**
  * SecurityStatus 敏感字段加密 / 主密码状态。
  */

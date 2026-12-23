@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 )
 
 type Port interface {
@@ -33,6 +34,7 @@ func failure(code string) *models.SerialError {
 }
 
 type Manager struct {
+	recorder  *recording.Service
 	driver    Driver
 	mu        sync.Mutex
 	sessions  map[string]*session
@@ -47,6 +49,8 @@ func New(driver Driver) *Manager {
 		owners: make(map[string]string), cancelled: make(map[string]time.Time),
 	}
 }
+
+func (m *Manager) SetRecorder(r *recording.Service) { m.recorder = r }
 
 func (m *Manager) Ports() ([]models.SerialPortInfo, *models.SerialError) {
 	ports, err := m.driver.Enumerate()
@@ -219,6 +223,15 @@ func (m *Manager) run(p *Pending, options models.SerialOptions) {
 		s.mu.Unlock()
 		_ = port.Close()
 		return
+	}
+	if m.recorder != nil {
+		hint := target.DeviceHint
+		identity := hint.VID + "\x00" + hint.PID + "\x00" + hint.SerialNumber
+		if hint.SerialNumber == "" {
+			identity += "\x00" + key
+		}
+		s.capture = m.recorder.Begin(recording.Terminal{SessionID: s.id, Kind: "serial", Target: identity, Name: target.DisplayName + " " + target.PortName, Cols: 80, Rows: 24})
+		defer func() { s.mu.Lock(); normal := s.status == "closed"; s.mu.Unlock(); s.capture.Close(normal) }()
 	}
 	s.port, s.info, s.status = port, target, "connected"
 	s.mu.Unlock()

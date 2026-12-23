@@ -1470,6 +1470,14 @@ func traceSessionID(eventName string, payload any) (string, bool) {
 //
 // 说明：按规格使用 Debugf（需要把日志级别设为 debug 才会输出），
 // 因此「跟踪会话输出」实际上要求：日志级别 debug + 控制台或文件日志至少开启一项。
+func (a *App) recordingOutputProtected(eventName string, payload any) bool {
+	if a.recordings == nil {
+		return false
+	}
+	id, ok := traceSessionID(eventName, payload)
+	return ok && a.recordings.Protects(id)
+}
+
 func (a *App) traceEvent(eventName string, payload any) {
 	// 快速路径：绝大多数事件不是终端输出（状态 / 进度 / SFTP / 隧道），
 	// 先用前缀判断挡掉，避免高频事件都做一次字符串切分。
@@ -1477,7 +1485,7 @@ func (a *App) traceEvent(eventName string, payload any) {
 		return
 	}
 	sessionID, ok := traceSessionID(eventName, payload)
-	if !ok || !a.isTraced(sessionID) {
+	if !ok || !a.isTraced(sessionID) || (a.recordings != nil && a.recordings.Protects(sessionID)) {
 		return
 	}
 	ev, ok := payload.(models.OutputEvent)
@@ -1560,6 +1568,9 @@ func (a *App) SetLogTrace(tabId string, enabled bool) error {
 	if tabId == "" {
 		logx.Warnf("[apphost] 更新终端输出跟踪被拒（标签 id 为空）")
 		return errors.New(i18n.T("标签 id 不能为空"))
+	}
+	if enabled && a.recordings != nil && a.recordings.Protects(tabId) {
+		return errors.New(i18n.T("录制期间已停用会话日志跟踪"))
 	}
 	if a.settings == nil {
 		logx.Errorf("[apphost] 更新终端输出跟踪失败（设置存储未初始化）")

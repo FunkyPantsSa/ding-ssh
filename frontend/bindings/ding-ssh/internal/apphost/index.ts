@@ -3,6 +3,7 @@
 
 import * as App from "./app.js";
 import * as DebugService from "./debugservice.js";
+import * as RecordingService from "./recordingservice.js";
 import * as SFTPService from "./sftpservice.js";
 import * as SerialService from "./serialservice.js";
 import * as SessionService from "./sessionservice.js";
@@ -12,6 +13,7 @@ import * as UpdateService from "./updateservice.js";
 export {
     App,
     DebugService,
+    RecordingService,
     SFTPService,
     SerialService,
     SessionService,

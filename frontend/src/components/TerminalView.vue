@@ -57,7 +57,7 @@ import {useSessionsStore} from '../stores/sessions'
 import {useSettingsStore} from '../stores/settings'
 import {useUIStore} from '../stores/ui'
 import {useTerminalCompletion} from '../composables/useTerminalCompletion'
-import {loadTerminalFonts, terminalFontReadyKeys} from '../theme/terminal-fonts'
+import {loadTerminalFonts, terminalFontReadyKeys, terminalFontWeight} from '../theme/terminal-fonts'
 import {remoteFontStatus} from '../theme/remote-fonts'
 import {systemTone} from '../composables/useSystemTone'
 import {ClipboardGetText} from '../services/desktop'
@@ -294,7 +294,7 @@ function applyTheme() {
   if (!term) return
   const t = settings.theme
   // Windows 透明字形比不透明背景上的字形显细，使用真实 Medium 字重补偿。
-  term.options.fontWeight = terminalFontWeight()
+  term.options.fontWeight = terminalFontWeight(settings.theme.bgImage)
   const background = t.bgImage ? hexToRgba(t.background, 0.85) : terminalBackground.value
   // Readability protection: only a user-provided background image may make the
   // terminal translucent. Glass material never lowers terminal opacity.
@@ -352,7 +352,7 @@ function applyFontSettings() {
   term.options.fontFamily = monoFontStack(settings.fonts.terminalFont)
   term.options.fontSize = effectiveFontSize()
   fit()
-  void loadTerminalFonts(settings.fonts.terminalFont, effectiveFontSize(), terminalFontWeight()).then(() => {
+  void loadTerminalFonts(settings.fonts.terminalFont, effectiveFontSize(), terminalFontWeight(settings.theme.bgImage)).then(() => {
     if (!term || seq !== fontLoadSeq) return
     term.clearTextureAtlas()
     fit()
@@ -365,10 +365,6 @@ function applyFontSettings() {
     resetSharedAtlasTerminals()
     logClient('warn', t("[fonts] 终端字体加载失败，使用回退字体：{0}", [errorText(error)]))
   })
-}
-
-function terminalFontWeight(): 400 | 500 {
-  return navigator.userAgent.includes('Windows') && !!settings.theme.bgImage ? 500 : 400
 }
 
 /**
@@ -1238,7 +1234,7 @@ onMounted(() => {
     allowProposedApi: true,
     allowTransparency: true,
     minimumContrastRatio: 4.5,
-    fontWeight: terminalFontWeight(),
+    fontWeight: terminalFontWeight(settings.theme.bgImage),
     fontWeightBold: 700,
     cursorBlink: true,
     fontSize: effectiveFontSize(),

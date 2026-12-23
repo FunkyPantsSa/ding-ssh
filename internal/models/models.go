@@ -740,6 +740,11 @@ type SFTPEntry struct {
 	ModTime int64  `json:"modTime"`
 }
 
+type SFTPFolderDestination struct {
+	LocalPath string `json:"localPath"`
+	Exists    bool   `json:"exists"`
+}
+
 // SFTPTransferEvent SFTP 传输进度事件。
 type SFTPTransferEvent struct {
 	TransferID  string `json:"transferId,omitempty"`

@@ -213,6 +213,7 @@ export const SetWindowContentProtection = hostMethod('SetWindowContentProtection
 export const SftpCancelTransfer = hostMethod('SftpCancelTransfer')
 export const SftpDownload = hostMethod('SftpDownload')
 export const SftpDownloadFolder = hostMethod('SftpDownloadFolder')
+export const SftpFolderDownloadDestination = hostMethod('SftpFolderDownloadDestination')
 export const SftpList = hostMethod('SftpList')
 export const SftpMkdir = hostMethod('SftpMkdir')
 export const SftpRemove = hostMethod('SftpRemove')

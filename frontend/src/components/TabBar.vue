@@ -8,6 +8,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import {OpenTerminalWindow, OpenSFTPWindow} from '../services/backend'
 import {isWebMode} from '../services/web-runtime'
 import Icon from './Icon.vue'
+import RecordingActions from './recording/RecordingActions.vue'
 import SessionTabLabel from './SessionTabLabel.vue'
 import {useSessionsStore} from '../stores/sessions'
 import {useServersStore} from '../stores/servers'
@@ -682,6 +683,7 @@ onBeforeUnmount(() => {
           </span>
           <small v-if="layoutOption(direction).blocked" class="menu-space-hint">{{ layoutOption(direction).hint }}</small>
         </button>
+        <RecordingActions workspace :tabs="sessions.tabs.filter(tab => splitTabIds.has(tab.clientId))" @done="closeTabMenu" />
         <button @click="equalize">{{ $t('均分面板') }}</button>
         <div class="divider-h my-1"></div>
         <button v-for="action in memberActions" :key="action.key" class="!flex items-center gap-1.5 justify-between w-full" type="button"
@@ -696,6 +698,7 @@ onBeforeUnmount(() => {
         <button class="danger" @click="sessions.closeSplitGroup(); closeTabMenu()">{{ $t('关闭分屏组') }}</button>
       </template>
       <template v-else>
+        <RecordingActions workspace v-if="tabMenuTab" :tabs="[tabMenuTab]" @done="closeTabMenu" />
         <button class="!flex items-center gap-1.5" @click="duplicateTab(tabMenu.clientId)">
           <Icon name="copy" :size="13" />{{ $t(tabMenuTab?.kind === 'serial' ? '复制连接参数' : '复制终端') }}</button>
         <button class="!flex items-center gap-1.5" :disabled="tabMenuTab?.kind === 'local'"

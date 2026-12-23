@@ -22,6 +22,7 @@ vi.mock('../services/ssh', () => ({
     sftpUpload: vi.fn(),
     sftpDownload: vi.fn(),
     sftpDownloadFolder: vi.fn(),
+    sftpFolderDownloadDestination: vi.fn(),
     selectSavePath: vi.fn(),
     selectSaveFolder: vi.fn(),
     revealLocalPath: vi.fn(),
@@ -129,6 +130,7 @@ it.each([
   const remotePath = `/home/${name}`
   vi.mocked(sshService.sftpList).mockResolvedValue([{name, path: remotePath, isDir, size: 12, modTime: 0}])
   vi.mocked(isDir ? sshService.selectSaveFolder : sshService.selectSavePath).mockResolvedValueOnce(destination)
+  if (isDir) vi.mocked(sshService.sftpFolderDownloadDestination).mockResolvedValueOnce({localPath: target, exists: false})
   vi.mocked(sshService.revealLocalPath).mockResolvedValueOnce(undefined)
   const transfer = vi.mocked(isDir ? sshService.sftpDownloadFolder : sshService.sftpDownload)
   let finishDownload!: () => void
@@ -142,7 +144,7 @@ it.each([
       .find(button => button.textContent === (isDir ? '下载文件夹到本地' : '下载到本地'))!
     option.click()
     await flushPromises()
-    expect(transfer).toHaveBeenCalledExactlyOnceWith('sess-1', remotePath, destination)
+    expect(transfer).toHaveBeenCalledExactlyOnceWith('sess-1', remotePath, target, ...(isDir ? [false] : []))
     const notice = () => document.querySelector('[data-ui="toast"] article')
     expect(notice()).toBeNull()
 
@@ -179,6 +181,42 @@ it.each([
     provider.unmount()
     panel.unmount()
     vi.useRealTimers()
+  }
+})
+
+it.each([false, true])('waits for confirmation before downloading to an existing folder (confirm: %s)', async overwrite => {
+  localStorage.removeItem('ding-ssh:sftp-transfer-history')
+  const pinia = createPinia()
+  const destination = '/Downloads/logs'
+  vi.mocked(sshService.selectSaveFolder).mockResolvedValueOnce(destination)
+  vi.mocked(sshService.sftpFolderDownloadDestination).mockResolvedValueOnce({localPath: destination, exists: true})
+  if (overwrite) vi.mocked(sshService.sftpDownloadFolder).mockResolvedValueOnce(undefined)
+  const panel = mount(SftpPanel, {attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
+  try {
+    await flushPromises()
+    await panel.get('[data-path="/home/logs"]').trigger('contextmenu')
+    const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    menuItems.find(button => button.textContent === '下载文件夹到本地')!.click()
+    await flushPromises()
+    expect(sshService.sftpFolderDownloadDestination).toHaveBeenCalledExactlyOnceWith('/home/logs', destination)
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('目标文件夹已存在')
+    expect(dialog.textContent).toContain(destination)
+    expect(sshService.sftpDownloadFolder).not.toHaveBeenCalled()
+    expect(useTransfersStore(pinia).records).toHaveLength(0)
+    const label = overwrite ? '覆盖下载' : '取消'
+    Array.from(dialog.querySelectorAll('button')).find(button => button.textContent === label)!.click()
+    await flushPromises()
+    if (overwrite) {
+      expect(sshService.sftpDownloadFolder).toHaveBeenCalledExactlyOnceWith('sess-1', '/home/logs', destination, true)
+      expect(useTransfersStore(pinia).records[0]).toMatchObject({status: 'done', localPath: destination})
+    } else {
+      expect(sshService.sftpDownloadFolder).not.toHaveBeenCalled()
+      expect(useTransfersStore(pinia).records).toHaveLength(0)
+    }
+  } finally {
+    for (const item of [...useToast().items]) useToast().dismiss(item.id)
+    panel.unmount()
   }
 })
 

@@ -9,6 +9,7 @@ export {
     Fonts,
     ImportConfigResult,
     SFTPEntry,
+    SFTPFolderDestination,
     SecurityStatus,
     SerialConnection,
     SerialDeviceHint,

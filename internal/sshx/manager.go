@@ -18,6 +18,7 @@ import (
 
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 
 	"github.com/google/uuid"
 	"github.com/pkg/sftp"
@@ -52,6 +53,7 @@ type SettingsGetter func() models.Settings
 
 // Manager 会话管理器：维护全部活动的 SSH 会话与隧道。
 type Manager struct {
+	recorder        *recording.Service
 	mu              sync.RWMutex
 	sessions        map[string]*Session
 	pending         map[string]context.CancelFunc
@@ -71,6 +73,9 @@ type Manager struct {
 	rawSubs   map[string]map[uint64]func([]byte)
 	nextSubID uint64
 }
+
+// SetRecorder is called during desktop startup before any connections open.
+func (m *Manager) SetRecorder(r *recording.Service) { m.recorder = r }
 
 // NewManager 创建会话管理器。
 func NewManager(notify Notifier) *Manager {
@@ -236,6 +241,7 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		cfg.KeepAliveEnabled,
 		ctx,
 		&m.transports,
+		m.recorder,
 	)
 	if err != nil {
 		logx.Errorf("[sshx] SSH 连接失败: session=%s server=%s host=%s:%d user=%s elapsed=%s err=%v",
@@ -866,14 +872,19 @@ func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots 
 
 // SftpDownloadFolder 递归下载远端文件夹到本地目录，保留远端文件夹名与内部目录结构。
 //
-// 本地目标为 localDir/<远端文件夹名>/...：与「上传文件夹」对称，远端文件夹整体成为
-// 用户所选本地目录下的一个子目录（目录结构与远端一致）。
+// localPath 是 FolderDownloadDestination 预览的实际目标路径。
+// 已有目录须确认覆盖。同名文件会更新，目录里仅在本地存在的条目会保留。
 //
 // 整个文件夹作为**一条**传输记录（name=远端文件夹名）：进度按全部文件的累计字节上报，
 // 取消即取消整个文件夹（与 SftpUpload / SftpDownload 共用取消表与限速器）。
-func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, roots ...string) error {
+func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localPath string, overwrite bool, roots ...string) error {
 	start := time.Now()
-	logx.Debugf("[sshx] 开始下载文件夹: session=%s remote=%s local=%s", sessionID, remoteDir, localDir)
+	logx.Debugf("[sshx] 开始下载文件夹: session=%s remote=%s local=%s", sessionID, remoteDir, localPath)
+	remoteDir = strings.TrimRight(remoteDir, "/")
+	name, err := folderDownloadName(remoteDir)
+	if err != nil {
+		return err
+	}
 	s, err := m.get(sessionID)
 	if err != nil {
 		return err
@@ -884,7 +895,6 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, root
 	if err != nil {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
 	}
-	remoteDir = strings.TrimRight(remoteDir, "/")
 	if len(roots) > 0 {
 		if err := ValidateRemoteReadPath(client, roots, remoteDir); err != nil {
 			return err
@@ -897,31 +907,16 @@ func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localDir string, root
 	if !fi.IsDir() {
 		return fmt.Errorf(i18n.T("远端路径不是文件夹: %s"), remoteDir)
 	}
-	name := filepath.Base(remoteDir)
-	if name == "" || name == "." || name == "/" {
-		return fmt.Errorf(i18n.T("不支持下载根目录: %s"), remoteDir)
-	}
-	if err := os.MkdirAll(localDir, 0o755); err != nil {
-		return fmt.Errorf(i18n.T("创建本地目录失败: %w"), err)
-	}
-	selected, err := os.OpenRoot(localDir)
-	if err != nil {
-		return err
-	}
-	defer selected.Close()
-	if err := selected.MkdirAll(name, 0o755); err != nil {
-		return fmt.Errorf(i18n.T("创建本地目录失败: %w"), err)
-	}
-	localRoot, err := selected.OpenRoot(name)
-	if err != nil {
-		return err
-	}
-	defer localRoot.Close()
 	// 第一遍统计总字节数，让进度条一开始就有确定的总数。
 	total, err := remoteDirBytes(client, remoteDir, roots...)
 	if err != nil {
 		return fmt.Errorf(i18n.T("统计远端文件夹字节数失败: %w"), err)
 	}
+	localRoot, err := openFolderDownloadDestination(localPath, overwrite)
+	if err != nil {
+		return err
+	}
+	defer localRoot.Close()
 
 	tr := m.registerTransfer(sessionID, "download", name, cancel)
 	defer m.unregisterTransfer(tr)

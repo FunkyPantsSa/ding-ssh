@@ -9,6 +9,8 @@ import (
 
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
+	"os"
 )
 
 // 本地终端输入/输出是逐键、逐块的最高频路径：只采样记录字节数，绝不记录内容。
@@ -27,6 +29,7 @@ type ShellPrefGetter func() string
 
 // Manager 管理本机终端会话。
 type Manager struct {
+	recorder  *recording.Service
 	lifecycle sync.Mutex // Serialize same-ID replacements and shutdown.
 	mu        sync.RWMutex
 	sessions  map[string]*Session
@@ -37,6 +40,9 @@ type Manager struct {
 	rawSubs   map[string]map[uint64]func([]byte)
 	nextSubID uint64
 }
+
+// SetRecorder is called during desktop startup before any connections open.
+func (m *Manager) SetRecorder(r *recording.Service) { m.recorder = r }
 
 // NewManager 创建本地终端管理器。
 func NewManager(notify Notifier) *Manager {
@@ -210,6 +216,10 @@ func (m *Manager) Connect(sessionID string, shellPref string, cols, rows int) er
 		return err
 	}
 
+	if m.recorder != nil {
+		host, _ := os.Hostname()
+		s.capture = m.recorder.Begin(recording.Terminal{SessionID: sessionID, Kind: "local", Target: host, Name: s.Info().ServerName, Cols: cols, Rows: rows})
+	}
 	m.mu.Lock()
 	m.sessions[sessionID] = s
 	count := len(m.sessions)

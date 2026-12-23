@@ -57,6 +57,16 @@ ding-ssh 是基于 Go、Wails v3、Vue 3 和 xterm.js 的 SSH 工作台。桌面
 
 桌面本机终端使用原生 PTY，支持 Windows 的 PowerShell / cmd 和 macOS、Linux 的本机 Shell。浏览器中的服务端终端仅在部署者显式开启后可用。
 
+### 终端录制与回放
+
+桌面版录制默认关闭。在 **设置 → 终端录制 → 录制设置** 打开启用开关，选择 SSH、本机终端或串口，选择记录输入及输出或仅记录输出，再保存。可以按服务器排除 SSH 会话。
+
+- **保存格式**　默认选择加密保存，使用单独的录制密码。明文保存需重新验证身份，会生成可直接阅读的 TXT 和配套回放文件。默认目录为系统文稿目录下的 `DING-SSH/Recordings`，可以更改。在线会话从启用时开始录制，明文切换加密并验证密码后，会自动接续为新的加密录制。
+- **录制状态**　终端底栏右侧可暂停、继续或查看当前录制。开启「精简录制状态栏」后，底栏显示圆点和悬停状态，在「录制设置」的「当前终端」中操作。
+- **回放与清理**　在同页切到「录制回放」，按服务器、日期、格式、状态或终端编号筛选。可以拖动时间轴、逐事件查看终端画面或输入记录，也可导入 `.dingrec`、保护记录和预览清理。打开加密录制需要相应的录制密码。自动清理默认关闭。
+
+可识别的密码提示会触发过滤。自定义提示、命令参数和程序输出仍可能包含敏感内容，处理敏感信息时可先暂停录制。
+
 ## 文件、隧道和远端状态
 
 | 功能 | 用法 |
@@ -65,6 +75,8 @@ ding-ssh 是基于 Go、Wails v3、Vue 3 和 xterm.js 的 SSH 工作台。桌面
 | SSH 隧道 | 支持本地转发、远程转发、动态 SOCKS5 与反向 SOCKS5。可以编辑、启动、停止和重启。SOCKS5 支持 TCP CONNECT，请将无认证的代理限制在可信访问范围内。 |
 | 远端监控 | 从终端底栏或监控面板查看远端 CPU、内存、磁盘、网络和进程。支持单次采集和实时刷新，可关闭登录后自动采集。 |
 | 应用性能 | **设置 → 性能** 展示应用与本机终端任务的 CPU、内存和运行时指标，以及最近五分钟的趋势。GPU 指标随平台能力提供，桌面版可导出诊断。 |
+
+桌面版重复下载文件夹时会显示实际保存位置并请求覆盖确认。同名文件会更新，目录里仅在本地存在的文件会保留。
 
 如需 sudo 自动填写，在服务器编辑页按需启用。助手在识别到支持的 `sudo -i` / `sudo -s` 密码提示后显示倒计时，默认 5 秒，可设为 1–20 秒。可立即提交、手动输入或取消。助手使用保存的登录密码，默认关闭，JumpServer 模式下不可用。
 
@@ -86,7 +98,7 @@ sudo -u ding-ssh ding-ssh-server serve --model web \
 - `admin init` 只初始化一次。重置时先停服务，再用同一数据目录运行 `admin reset`。两条命令也可通过 `--password-file` 读取仅属主可读的文件。
 - 浏览器支持密码和上传或粘贴的私钥内容。SSH Agent、私钥文件路径和附加 `known_hosts` 文件路径属于桌面连接方式。
 - 浏览器里的本地转发发生在服务端主机。服务端 Shell 默认关闭，使用 `--allow-server-terminal` 才会开启。
-- 串口、原生独立窗口、自启动、自动更新和桌面调试接口属于桌面版。
+- 串口、终端录制与回放、原生独立窗口、自启动、自动更新和桌面调试接口属于桌面版。
 
 发行包附带 systemd 单元。[部署与 systemd 说明](build/server/README-server.md)
 
@@ -184,6 +196,7 @@ APP_VERSION=1.2.3 task package:server
 | --- | --- |
 | `frontend/src/`、`frontend/bindings/` | Vue 工作区、终端交互、中英文文案及生成的 Wails 绑定 |
 | `internal/sshx/`、`internal/localterm/`、`internal/serialterm/` | SSH 传输和通道、SFTP、隧道、本机 PTY 及串口 |
+| `internal/recording/` | 本地终端录制、回放、录制库和清理 |
 | `internal/apphost/`、`internal/webserver/`、`internal/servercli/` | 应用服务、浏览器网关和服务端 CLI |
 | `internal/store/`、`internal/cryptox/` | SQLite、配置迁移、导入导出和凭据保险库 |
 | `internal/debugsrv/`、`cmd/ding-ssh-mcp/` | 桌面调试控制面和 MCP stdio 桥 |

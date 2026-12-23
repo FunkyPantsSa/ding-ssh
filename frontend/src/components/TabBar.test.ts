@@ -1,6 +1,7 @@
 import {DOMWrapper, flushPromises, mount} from '@vue/test-utils'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {nextTick, reactive} from 'vue'
+import {createPinia, setActivePinia} from 'pinia'
 import type {ServerSessionTab} from '../types'
 
 const sessions = reactive({
@@ -25,6 +26,7 @@ import {OpenSFTPWindow, OpenTerminalWindow} from '../services/backend'
 import TabBar from './TabBar.vue'
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   ui.view = 'workspace'
   sessions.draggingTabId = ''
   sessions.draggingSplitGroup = false

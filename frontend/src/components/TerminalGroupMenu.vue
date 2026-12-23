@@ -13,6 +13,7 @@ import {copyText} from '../utils/clipboard'
 import {TAB_CONTEXT_MENU_REQUEST, TERMINAL_GROUP_MENU_REQUEST, type TabContextMenuRequest, type TerminalGroupMenuRequest} from '../utils/tab-context-menu'
 import {terminalAddress, terminalGroupKey, terminalName, terminalStatus} from '../utils/terminal-groups'
 import type {SessionTab, SplitDirection} from '../types'
+import RecordingActions from './recording/RecordingActions.vue'
 import {Button, Dialog} from './ui'
 
 const emit = defineEmits<{rename: [id: string]}>()
@@ -219,6 +220,7 @@ defineExpose({addTerminal, requestSplit: (memberId: string, anchor: string, dire
         </button>
       </template>
       <template v-else>
+        <RecordingActions workspace :tabs="member ? [member] : group.tabs" menu-role @done="close" />
         <button type="button" role="menuitem" @click="addTerminal((member ?? group.tabs[0]!).clientId)">{{ t('新建终端') }}</button>
         <button v-if="group.tabs.length > 1" type="button" role="menuitem" @click="showStage('member')">{{ t('选择组内终端') }}</button>
         <button v-if="issues.length && !member" type="button" role="menuitem" @click="showStage('issues')">{{ t('查看异常终端（{0}）', [issues.length]) }}</button>

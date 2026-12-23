@@ -177,10 +177,16 @@ func (s *Session) writeTerminal(data []byte, command string, interactive bool) e
 		e := s.sudoEventLocked(state, sensitive)
 		event = &e
 	}
-	stdin := s.stdin
+	stdin, capture := s.stdin, s.capture
 	s.mu.Unlock()
+	if hadPrompt {
+		capture.ExpectSensitive()
+	}
 	s.notifySudo(event)
 	n, err := stdin.Write(data)
+	if n > 0 {
+		capture.Input(data[:min(n, len(data))])
+	}
 	s.writeMu.Unlock()
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
@@ -214,8 +220,9 @@ func (s *Session) submitSudoPassword(requestID, password string, saved bool) err
 		return sudoExpired()
 	}
 	st.requestID, st.output, st.submitted = "", "", true
-	stdin := s.stdin
+	stdin, capture := s.stdin, s.capture
 	s.mu.Unlock()
+	capture.Sensitive()
 	data := []byte(password + "\r")
 	n, err := stdin.Write(data)
 	clear(data)

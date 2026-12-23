@@ -45,7 +45,12 @@ vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, o
 vi.mock('../services/zmodem', () => ({attachZmodem: () => ({consume: vi.fn(), dispose: vi.fn(), active: () => false})}))
 vi.mock('../services/recent', () => ({recordRecentServer: vi.fn()}))
 vi.mock('../services/desktop', () => ({ClipboardGetText: vi.fn(), EventsOn: () => () => {}}))
-vi.mock('../theme/terminal-fonts', () => ({loadTerminalFonts: () => Promise.resolve(), terminalFontReadyKeys: () => [], terminalFontFamilies: () => ['monospace']}))
+vi.mock('../theme/terminal-fonts', async importOriginal => ({
+  ...await importOriginal<typeof import('../theme/terminal-fonts')>(),
+  loadTerminalFonts: () => Promise.resolve(),
+  terminalFontReadyKeys: () => [],
+  terminalFontFamilies: () => ['monospace'],
+}))
 vi.mock('@xterm/xterm', () => ({Terminal: class {
   options: object
   cols = 80

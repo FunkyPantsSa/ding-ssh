@@ -31,6 +31,7 @@ import {
   SftpCancelTransfer,
   SftpDownload,
   SftpDownloadFolder,
+  SftpFolderDownloadDestination,
   SftpList,
   SftpMkdir,
   SftpRemove,
@@ -91,9 +92,9 @@ export const sshService = {
     SftpUploadFolder(sessionID, localDir, remoteDir),
   sftpDownload: (sessionID: string, remotePath: string, localPath: string): Promise<void> =>
     SftpDownload(sessionID, remotePath, localPath),
-  // 下载文件夹：后端保留远端文件夹名，作为 localDir 下的子目录递归下载。
-  sftpDownloadFolder: (sessionID: string, remoteDir: string, localDir: string): Promise<void> =>
-    SftpDownloadFolder(sessionID, remoteDir, localDir),
+  sftpFolderDownloadDestination: SftpFolderDownloadDestination,
+  sftpDownloadFolder: (sessionID: string, remoteDir: string, localPath: string, overwrite: boolean): Promise<void> =>
+    SftpDownloadFolder(sessionID, remoteDir, localPath, overwrite),
   selectSaveFolder: (): Promise<string> => SelectSaveFolder(),
   sftpMkdir: (sessionID: string, path: string): Promise<void> =>
     SftpMkdir(sessionID, path),

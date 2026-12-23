@@ -25,6 +25,7 @@ import (
 	"ding-ssh/internal/localterm"
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 	"ding-ssh/internal/resourcemonitor"
 	"ding-ssh/internal/sshx"
 	"ding-ssh/internal/store"
@@ -41,11 +42,13 @@ type serialLifecycle interface {
 
 // App 是 Wails 绑定到前端的应用对象。
 type App struct {
-	serial             serialLifecycle
-	serialProfiles     store.SerialProfileStore
-	connectionGroupsMu sync.Mutex
-	serialPrivacyMu    sync.RWMutex
-	serialPrivacy      bool
+	serial               serialLifecycle
+	recordings           *recording.Service
+	stopRecordingMonitor func()
+	serialProfiles       store.SerialProfileStore
+	connectionGroupsMu   sync.Mutex
+	serialPrivacyMu      sync.RWMutex
+	serialPrivacy        bool
 
 	web           *webRuntime
 	desktop       *application.App
@@ -150,7 +153,7 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 		// 调试模式：同一份事件同时投递给 SSE 订阅者（GET /v1/stream）
-		if a.debug != nil && a.debug.hub != nil {
+		if a.debug != nil && a.debug.hub != nil && !a.recordingOutputProtected(eventName, payload) {
 			a.debug.hub.PublishRaw(eventName, payload)
 		}
 		// 日志：命中 LogTraceTabs 的会话，其输出旁路一份到日志（见 debug.go 的 traceEvent）
@@ -183,9 +186,11 @@ func (a *App) startup(ctx context.Context) {
 	if err != nil {
 		logx.Errorf("[apphost] 初始化 SQLite 存储失败，回退 JSON: err=%v", err)
 		a.initJSONStores()
+		a.initRecordings()
 		return
 	}
 	a.db = db
+	a.initRecordings()
 	logx.Debugf("[apphost] SQLite 存储已打开: path=%q elapsed=%s", store.DefaultSQLitePath(), time.Since(start))
 	if err := store.MigrateLegacyJSON(db); err != nil {
 		logx.Errorf("[apphost] 迁移旧版 JSON 数据到 SQLite 失败: err=%v", err)
@@ -331,6 +336,9 @@ func (a *App) initJSONStores() {
 // shutdown 在应用退出时清理资源。
 func (a *App) shutdown() {
 	a.idle.stop()
+	if a.stopRecordingMonitor != nil {
+		a.stopRecordingMonitor()
+	}
 	start := time.Now()
 	logx.Infof("[apphost] 应用开始退出: uptimeSec=%d", (time.Now().UnixMilli()-a.startedAt)/1000)
 	// 完成日志最后执行（LIFO：先跑 installPendingUpdate，再记退出完成）。
@@ -359,6 +367,9 @@ func (a *App) shutdown() {
 	if a.manager != nil {
 		a.manager.CloseAll()
 		logx.Debugf("[apphost] SSH 会话与隧道已全部关闭")
+	}
+	if a.recordings != nil {
+		a.recordings.Shutdown()
 	}
 	if a.db != nil {
 		_ = a.db.Close()
@@ -828,7 +839,7 @@ func (a *App) SelectLocalFolder() (string, error) {
 func (a *App) SelectSaveFolder() (string, error) {
 	logx.Debugf("[apphost] 打开下载保存文件夹选择对话框")
 	dir, err := a.openDirectory(application.OpenFileDialogOptions{
-		Title: i18n.T("选择保存到本地文件夹"),
+		Title: i18n.T("选择下载位置（可选择已有的同名文件夹）"),
 	})
 	if err != nil {
 		logx.Warnf("[apphost] 打开下载保存文件夹选择对话框失败: err=%v", err)
@@ -912,19 +923,24 @@ func (a *App) SftpDownload(ctx context.Context, sessionID, remotePath, localPath
 	return nil
 }
 
+// SftpFolderDownloadDestination returns the exact target before a folder transfer starts.
+func (a *App) SftpFolderDownloadDestination(remoteDir, localDir string) (models.SFTPFolderDestination, error) {
+	return sshx.FolderDownloadDestination(remoteDir, localDir)
+}
+
 // SftpDownloadFolder 递归下载远端文件夹到本地目录（保留文件夹名与内部结构，整条传输带进度事件）。
-func (a *App) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localDir string) error {
+func (a *App) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localPath string, overwrite bool) error {
 	if err := a.validateSFTPWindowPath(ctx, sessionID, remoteDir, false, false); err != nil {
 		return err
 	}
 	start := time.Now()
-	logx.Infof("[apphost] SFTP 下载文件夹开始: session=%s remote=%q local=%q", sessionID, remoteDir, localDir)
-	if err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localDir, scopedSFTPRoot(ctx, sessionID)...); err != nil {
-		logx.Errorf("[apphost] SFTP 下载文件夹失败: session=%s remote=%s local=%s err=%v", sessionID, remoteDir, localDir, err)
+	logx.Infof("[apphost] SFTP 下载文件夹开始: session=%s remote=%q local=%q", sessionID, remoteDir, localPath)
+	if err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localPath, overwrite, scopedSFTPRoot(ctx, sessionID)...); err != nil {
+		logx.Errorf("[apphost] SFTP 下载文件夹失败: session=%s remote=%s local=%s err=%v", sessionID, remoteDir, localPath, err)
 		return err
 	}
 	logx.Infof("[apphost] SFTP 下载文件夹完成: session=%s remote=%q local=%q elapsed=%s",
-		sessionID, remoteDir, localDir, time.Since(start))
+		sessionID, remoteDir, localPath, time.Since(start))
 	return nil
 }
 

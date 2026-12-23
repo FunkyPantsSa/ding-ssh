@@ -5,6 +5,10 @@ import {DEFAULT_TERMINAL_FONT, isRemoteFont, nonCjkUnicodeRange} from './font-ca
 
 const BUILTIN_CJK_CAPABLE = new Set(['Maple Mono NF CN', 'Sarasa Mono SC', 'Noto Sans SC', 'system'])
 
+export function terminalFontWeight(backgroundImage?: string): 400 | 500 {
+  return navigator.userAgent.includes('Windows') && !!backgroundImage ? 500 : 400
+}
+
 export function fontPair(name: string): [string, string] {
   if (name === 'system') return ['system', 'system']
   if (name.startsWith('pair:')) {

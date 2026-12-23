@@ -19,7 +19,7 @@ import {useSettingsStore} from '../stores/settings'
 import {useTransfersStore} from '../stores/transfers'
 import {EventsOn} from '../services/desktop'
 import type {SFTPEntry, ServerSessionTab, TransferRecord} from '../types'
-import {Button, Input} from './ui'
+import {Button, Dialog, Input} from './ui'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles, downloadBrowserFile, uploadBrowserFile} from '../services/browser-files'
 
@@ -673,19 +673,47 @@ async function download(entry: SFTPEntry) {
   )
 }
 
-// 下载文件夹：选择本地保存位置后，远端文件夹整体递归下载到该目录下
-// （后端保留文件夹名：所选目录/<远端文件夹名>/...），整条传输显示一个聚合进度。
+interface FolderDownload {
+  entry: SFTPEntry
+  sessionId: string
+  localPath: string
+}
+
+const folderOverwrite = ref<FolderDownload>()
+let choosingFolderDownload = false
+
 async function downloadFolder(entry: SFTPEntry) {
   if (isWebMode()) { error.value = translate('浏览器模式暂不支持下载整个文件夹，请选择文件下载。'); return }
-  const localDir = await sshService.selectSaveFolder()
-  if (!localDir) return
-  const windowsPath = /^[a-z]:|^\\\\/i.test(localDir)
-  const separator = windowsPath ? '\\' : '/'
-  const base = windowsPath ? localDir.replaceAll('/', '\\') : localDir
-  const localPath = base.endsWith(separator) ? base + entry.name : base + separator + entry.name
+  const sessionId = props.tab.sessionId
+  if (!sessionId || choosingFolderDownload || folderOverwrite.value) return
+  choosingFolderDownload = true
+  try {
+    const localDir = await sshService.selectSaveFolder()
+    if (!localDir || disposed || sessionId !== props.tab.sessionId) return
+    error.value = ''
+    const {localPath, exists} = await sshService.sftpFolderDownloadDestination(entry.path, localDir)
+    if (disposed || sessionId !== props.tab.sessionId) return
+    const request = {entry, sessionId, localPath}
+    if (exists) folderOverwrite.value = request
+    else void downloadFolderTo(request, false)
+  } catch (e) {
+    if (!disposed && sessionId === props.tab.sessionId) error.value = sftpError(e)
+  } finally {
+    choosingFolderDownload = false
+  }
+}
+
+async function downloadFolderTo({entry, sessionId, localPath}: FolderDownload, overwrite: boolean) {
+  if (sessionId !== props.tab.sessionId) return
   await runTransfer('download', entry.name, {remotePath: entry.path, localPath}, () =>
-    sshService.sftpDownloadFolder(props.tab.sessionId, entry.path, localDir),
+    sshService.sftpDownloadFolder(sessionId, entry.path, localPath, overwrite),
   )
+}
+
+function confirmFolderOverwrite() {
+  const request = folderOverwrite.value
+  folderOverwrite.value = undefined
+  if (request) void downloadFolderTo(request, true)
 }
 
 function dismissTransfer(key: string) {
@@ -736,7 +764,10 @@ onMounted(() => {
 
 watch(
   () => props.tab.sessionId,
-  (sid) => bindSessionEvents(sid),
+  (sid) => {
+    folderOverwrite.value = undefined
+    bindSessionEvents(sid)
+  },
 )
 
 watch(
@@ -784,6 +815,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="tool sftp-panel" data-ui="context-panel" data-keyboard-nav="grid" @keydown="onKeydown">
+    <Dialog :model-value="!!folderOverwrite" :title="$t('目标文件夹已存在')" :width="440"
+            initial-focus="[data-sftp-overwrite-cancel]" footer-navigation @close="folderOverwrite = undefined">
+      <p class="text-sm leading-relaxed">{{ $t('继续下载会覆盖同名文件，并保留文件夹里的其他文件。') }}</p>
+      <p class="mt-2 break-all text-xs text-mist">{{ folderOverwrite?.localPath }}</p>
+      <template #footer>
+        <Button variant="ghost" data-sftp-overwrite-cancel @click="folderOverwrite = undefined">{{ $t('取消') }}</Button>
+        <Button variant="secondary" @click="confirmFolderOverwrite">{{ $t('覆盖下载') }}</Button>
+      </template>
+    </Dialog>
+
     <div class="tool-head tool-head-light">
       <div class="flex items-center gap-1.5 font-medium text-xs text-[var(--foreground)]">
         <Icon name="folder" :size="13" class="text-[var(--primary)]" />
@@ -1000,6 +1041,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tool.sftp-panel { border-radius: var(--radius-control); }
 .transfer-list:not(:empty) { padding: 12px; border-top: 1px solid var(--border-subtle); max-height: 45%; overflow-y: auto; }
 .transfer-enter-active, .transfer-leave-active { transition: opacity var(--duration-base) ease, transform var(--duration-slow) var(--ease-out); }
 .transfer-enter-from, .transfer-leave-to { opacity: 0; transform: translateY(6px); }

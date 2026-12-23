@@ -16,6 +16,7 @@ import (
 
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -60,10 +61,13 @@ type dirJob struct {
 
 // Session 表示一条已建立的 SSH 终端会话。
 type Session struct {
-	ID     string
-	client *ssh.Client
-	shell  *ssh.Session
-	stdin  io.WriteCloser
+	recorder *recording.Service
+	capture  *recording.Capture
+	outputMu sync.Mutex
+	ID       string
+	client   *ssh.Client
+	shell    *ssh.Session
+	stdin    io.WriteCloser
 
 	transport      *terminalTransport
 	lifetime       context.Context
@@ -135,6 +139,7 @@ func newSession(
 	keepAliveEnabled bool,
 	ctx context.Context,
 	pool *terminalTransportPool,
+	recorder *recording.Service,
 ) (*Session, error) {
 	report := func(step, status, log, message string) {
 		if onProgress != nil && ctx.Err() == nil {
@@ -149,6 +154,7 @@ func newSession(
 
 	s := &Session{
 		ID:         id,
+		recorder:   recorder,
 		server:     node,
 		createdAt:  time.Now().UnixMilli(),
 		onOutput:   onOutput,
@@ -159,6 +165,7 @@ func newSession(
 	}
 
 	s.bindTerminal(transport, pipes)
+	s.beginCapture(cols, rows)
 	s.runTerminal(transport, pipes)
 	return s, nil
 }
@@ -175,15 +182,42 @@ func (s *Session) bindTerminal(transport *terminalTransport, pipes terminalIO) {
 	s.closed = false
 }
 
+// RecordingTarget uses the resolved SSH route to identify a recording group.
+func RecordingTarget(node models.ServerNode) recording.Terminal {
+	address := func(n models.ServerNode) string { return n.User + "@" + net.JoinHostPort(n.Host, strconv.Itoa(n.Port)) }
+	target := node.ID + "\x00" + address(node)
+	for _, hop := range node.ResolvedJumps {
+		target += "\x00" + hop.ID + "\x00" + address(hop)
+	}
+	name := node.Name
+	if name == "" {
+		name = address(node)
+	}
+	return recording.Terminal{Kind: "ssh", Target: target, Name: name, ServerID: node.ID}
+}
+
+func (s *Session) beginCapture(cols, rows int) {
+	if s.recorder == nil {
+		return
+	}
+	target := RecordingTarget(s.server)
+	target.SessionID, target.Cols, target.Rows = s.ID, cols, rows
+	s.capture = s.recorder.Begin(target)
+}
+
 func (s *Session) runTerminal(transport *terminalTransport, pipes terminalIO) {
 	lifetime := s.terminalContext()
 	if s.onDirSync != nil && !s.server.JumpServerMode {
 		s.startDirSync()
 	}
-	go s.pump(pipes.stdout)
-	go s.pump(pipes.stderr)
+	s.mu.Lock()
+	capture := s.capture
+	s.mu.Unlock()
+	var pumps sync.WaitGroup
+	pumps.Go(func() { s.pump(pipes.stdout, capture) })
+	pumps.Go(func() { s.pump(pipes.stderr, capture) })
 	go s.prefetchHomeAndSync(lifetime)
-	go s.waitForShell(transport, pipes.shell)
+	go s.waitForShell(transport, pipes.shell, &pumps)
 }
 
 func (s *Session) SetKeepAliveEnabled(enabled bool) {
@@ -204,7 +238,7 @@ func (s *Session) terminalContext() context.Context {
 }
 
 // pump 持续读取输出流并转发为事件。
-func (s *Session) pump(r io.Reader) {
+func (s *Session) pump(r io.Reader, capture *recording.Capture) {
 	buf := make([]byte, 32*1024)
 	acc := make([]byte, 0, 64*1024)
 	var carry []byte // 尚未成行的尾部：同一条输出行被拆成多次 Read 时仍只解析一次
@@ -217,10 +251,13 @@ func (s *Session) pump(r io.Reader) {
 			logx.DebugSampled(termOutputLog, "[sshx] 终端输出分块: session=%s bytes=%d total=%d", s.ID, n, total)
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
+			s.outputMu.Lock()
+			capture.Output(chunk)
 			s.observeSudoOutput(chunk)
 			if s.onOutput != nil {
 				s.onOutput(s.ID, chunk)
 			}
+			s.outputMu.Unlock()
 			acc = append(acc, chunk...)
 			if len(acc) > 64*1024 {
 				acc = acc[len(acc)-64*1024:]
@@ -521,14 +558,15 @@ func (s *Session) Write(data []byte) error {
 // Resize 调整终端窗口尺寸。
 func (s *Session) Resize(cols, rows int) error {
 	s.mu.Lock()
-	shell, closed := s.shell, s.closed || s.closing
+	shell, closed, capture := s.shell, s.closed || s.closing, s.capture
 	s.mu.Unlock()
 	if closed {
 		return nil
 	}
 	logx.DebugSampled(termResizeLog, "[sshx] 终端尺寸变更: session=%s cols=%d rows=%d", s.ID, cols, rows)
 	err := shell.WindowChange(rows, cols)
-	if err != nil {
+	if err == nil {
+		capture.Size(cols, rows)
 	}
 	return err
 }
@@ -693,9 +731,11 @@ func (s *Session) close(status models.SessionStatus, message string) {
 	s.closeClient(nil, status, message)
 }
 
-func (s *Session) waitForShell(transport *terminalTransport, shell *ssh.Session) {
+func (s *Session) waitForShell(transport *terminalTransport, shell *ssh.Session, pumps *sync.WaitGroup) {
+	err := shell.Wait()
+	pumps.Wait()
 	var missing *ssh.ExitMissingError
-	if errors.As(shell.Wait(), &missing) {
+	if errors.As(err, &missing) {
 		s.closeClient(shell, models.StatusDisconnected, transport.disconnectMessage())
 		return
 	}
@@ -704,7 +744,7 @@ func (s *Session) waitForShell(transport *terminalTransport, shell *ssh.Session)
 
 func (s *Session) closeClient(expected *ssh.Session, status models.SessionStatus, message string) {
 	s.mu.Lock()
-	shell, transport, cancelLifetime := s.shell, s.transport, s.cancelLifetime
+	shell, transport, cancelLifetime, capture := s.shell, s.transport, s.cancelLifetime, s.capture
 	if s.closed || s.closing || (expected != nil && (expected != shell || s.discarded)) {
 		s.mu.Unlock()
 		return
@@ -727,6 +767,8 @@ func (s *Session) closeClient(expected *ssh.Session, status models.SessionStatus
 	if shell != nil {
 		_ = shell.Close()
 	}
+
+	capture.Close(status == models.StatusClosed)
 
 	// Stop directory jobs before allowing a replacement transport to start.
 	s.stopDirSync()
@@ -1027,6 +1069,7 @@ func (s *Session) Reconnect(cols, rows int, keepAliveEnabled bool) error {
 		return context.Canceled
 	}
 	s.bindTerminal(transport, pipes)
+	s.beginCapture(cols, rows)
 	s.mu.Unlock()
 
 	logx.Infof("[sshx] 会话已重连: session=%s server=%s elapsed=%s", s.ID, s.server.Name, time.Since(reconnectStart))

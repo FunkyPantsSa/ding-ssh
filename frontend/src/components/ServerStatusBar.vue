@@ -246,12 +246,14 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVis)
   document.addEventListener('pointerdown', onDocPointer, true)
   document.addEventListener('keydown', onKey)
+  window.addEventListener('resize', closeMenu)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVis)
   document.removeEventListener('pointerdown', onDocPointer, true)
   document.removeEventListener('keydown', onKey)
+  window.removeEventListener('resize', closeMenu)
   dispose?.()
 })
 
@@ -265,78 +267,79 @@ function fmtMbps(v: number): string {
 
 <template>
   <footer class="status-bar" data-ui="statusbar">
-    <template v-if="tab?.kind === 'local'">
-      <Icon name="monitor" :size="13" />
-      <span>{{ $t(localTerminalLabel()) }}</span>
-      <span v-if="tab.serverName !== $t(localTerminalLabel())" class="font-mono truncate">{{ tab.serverName }}</span>
-    </template>
-    <template v-else-if="remoteId">
-      <span v-if="metrics && tab?.status !== 'connected'" class="text-mist truncate" :title="$t('指标来自同组在线连接')">{{ $t('指标来自同组在线连接') }}</span>
-      <div class="metric">
-        <span>CPU</span>
-        <strong>{{ hasCPU ? `${(snap?.cpuUsage ?? 0).toFixed(0)}%` : '—' }}</strong>
-        <span class="bar"><i :style="{width: hasCPU ? `${Math.min(100, snap?.cpuUsage ?? 0)}%` : '0'}"></i></span>
-      </div>
-      <div class="metric" :class="memPct > 85 ? 'warn' : ''">
-        <span>MEM</span>
-        <strong>{{ snap?.memTotalMb ? `${memPct.toFixed(0)}%` : '—' }}</strong>
-        <span class="bar"><i :style="{width: memPct + '%'}"></i></span>
-      </div>
-      <div class="metric" :class="(selectedDisk?.usagePct ?? 0) > 75 ? 'warn' : ''">
-        <span>DISK</span>
-        <template v-if="disks.length">
-          <button type="button" data-statusbar-trigger class="statusbar-pick" :aria-label="$t('选择分区')" :aria-expanded="openMenu === 'disk'" @click="toggleMenu('disk', $event)">
-            <span class="truncate max-w-16">{{ selectedDisk?.mountPoint }}</span>
-            <Icon name="chevron-down" :size="10" />
+    <div class="statusbar-summary">
+      <div class="statusbar-content">
+        <div class="statusbar-metrics" :class="{'statusbar-metrics-remote': remoteId}">
+          <template v-if="tab?.kind === 'local'">
+            <Icon name="monitor" :size="13" />
+            <span>{{ $t(localTerminalLabel()) }}</span>
+            <span v-if="tab.serverName !== $t(localTerminalLabel())" class="font-mono truncate">{{ tab.serverName }}</span>
+          </template>
+          <template v-else-if="remoteId">
+            <div class="metric">
+              <span>CPU</span>
+              <strong>{{ hasCPU ? `${(snap?.cpuUsage ?? 0).toFixed(0)}%` : '—' }}</strong>
+              <span class="bar"><i :style="{width: hasCPU ? `${Math.min(100, snap?.cpuUsage ?? 0)}%` : '0'}"></i></span>
+            </div>
+            <div class="metric" :class="memPct > 85 ? 'warn' : ''">
+              <span>MEM</span>
+              <strong>{{ snap?.memTotalMb ? `${memPct.toFixed(0)}%` : '—' }}</strong>
+              <span class="bar"><i :style="{width: memPct + '%'}"></i></span>
+            </div>
+            <div class="metric statusbar-disk" :class="(selectedDisk?.usagePct ?? 0) > 75 ? 'warn' : ''">
+              <span :class="{'statusbar-choice-name': selectedDisk}">DISK</span>
+              <template v-if="disks.length">
+                <button type="button" data-statusbar-trigger class="statusbar-pick statusbar-choice" :aria-label="$t('选择分区')" :aria-expanded="openMenu === 'disk'"
+                  :title="selectedDisk?.mountPoint" @click="toggleMenu('disk', $event)">
+                  <span class="statusbar-choice-name truncate max-w-16">{{ selectedDisk?.mountPoint }}</span>
+                  <span class="statusbar-choice-short">DISK</span>
+                  <Icon name="chevron-down" :size="10" extra-class="statusbar-choice-caret" />
+                </button>
+                <strong>{{ (selectedDisk?.usagePct ?? 0).toFixed(0) }}%</strong>
+                <span class="bar"><i :style="{width: (selectedDisk?.usagePct ?? 0) + '%'}"></i></span>
+              </template>
+              <strong v-else>—</strong>
+            </div>
+            <div class="metric statusbar-network">
+              <span :class="{'statusbar-choice-name': selectedNet}">NET</span>
+              <template v-if="nets.length">
+                <button type="button" data-statusbar-trigger class="statusbar-pick statusbar-choice" :aria-label="$t('选择网卡')" :aria-expanded="openMenu === 'net'"
+                  :title="selectedNet?.name" @click="toggleMenu('net', $event)">
+                  <span class="statusbar-choice-name truncate max-w-16">{{ selectedNet?.name }}</span>
+                  <span class="statusbar-choice-short">NET</span>
+                  <Icon name="chevron-down" :size="10" />
+                </button>
+                <button v-if="selectedNet?.ip" type="button" class="statusbar-pick statusbar-ip" :title="$t('点击复制 IP 地址')" @click="copyText(selectedNet.ip).catch(() => {})">
+                  <span class="truncate">{{ selectedNet.ip }}</span>
+                </button>
+                <span class="text-signal statusbar-net-speed">↓{{ fmtMbps(selectedNet?.rxMbps ?? 0) }}<span class="statusbar-net-unit">Mb/s</span></span>
+                <span class="text-copper statusbar-net-speed">↑{{ fmtMbps(selectedNet?.txMbps ?? 0) }}<span class="statusbar-net-unit">Mb/s</span></span>
+              </template>
+              <strong v-else>—</strong>
+            </div>
+          </template>
+          <template v-else>
+            <span v-if="settings.sysInfoCollectEnabled" class="truncate">{{ $t('连接服务器后显示 CPU / 内存 / 磁盘 / 网卡状态') }}</span>
+            <span v-else class="text-warn truncate">{{ $t('「登录后自动采集」已关闭：登录服务器不执行任何采集命令') }}</span>
+          </template>
+        </div>
+        <Tooltip v-if="remoteId" class="statusbar-live-control" :text="liveTip" align="right">
+          <button type="button" class="statusbar-live" :class="{live: realtime}"
+            :aria-pressed="realtime" :aria-label="liveTip" @click="toggleRealtime">
+            <span class="statusbar-live-dot" aria-hidden="true"></span>{{ realtime ? $t('实时') : $t('单次') }}
           </button>
-          <strong>{{ (selectedDisk?.usagePct ?? 0).toFixed(0) }}%</strong>
-          <span class="bar"><i :style="{width: (selectedDisk?.usagePct ?? 0) + '%'}"></i></span>
-        </template>
-        <strong v-else>—</strong>
+        </Tooltip>
+        <span v-if="remoteId && metrics && tab?.status !== 'connected'" class="statusbar-source text-mist truncate" :title="$t('指标来自同组在线连接')">{{ $t('指标来自同组在线连接') }}</span>
+        <span v-if="remoteId && snap?.error" class="statusbar-error text-warn" :title="snap.error">
+          <Icon name="info" :size="12" />
+          <span class="truncate max-w-[14rem]">{{ snap.error }}</span>
+        </span>
+        <span v-if="tab?.kind !== 'local'" class="statusbar-terminal-info truncate text-[var(--text-secondary)]">
+          UTF-8 · xterm-256color · WebGL
+        </span>
       </div>
-      <div class="metric">
-        <span>NET</span>
-        <template v-if="nets.length">
-          <button type="button" data-statusbar-trigger class="statusbar-pick" :aria-label="$t('选择网卡')" :aria-expanded="openMenu === 'net'" @click="toggleMenu('net', $event)">
-            <span class="truncate max-w-16">{{ selectedNet?.name }}</span>
-            <Icon name="chevron-down" :size="10" />
-          </button>
-          <button v-if="selectedNet?.ip" type="button" class="statusbar-pick" :title="$t('点击复制 IP 地址')" @click="copyText(selectedNet.ip).catch(() => {})">{{ selectedNet.ip }}</button>
-          <span class="text-signal statusbar-net-speed">↓{{ fmtMbps(selectedNet?.rxMbps ?? 0) }}Mb/s</span>
-          <span class="text-copper statusbar-net-speed">↑{{ fmtMbps(selectedNet?.txMbps ?? 0) }}Mb/s</span>
-        </template>
-        <strong v-else>—</strong>
-      </div>
-      <Tooltip :text="liveTip" align="right">
-        <button
-          type="button"
-          class="statusbar-live"
-          :class="{live: realtime}"
-          :aria-pressed="realtime"
-          :aria-label="liveTip"
-          @click="toggleRealtime"
-        >
-          <span class="statusbar-live-dot" aria-hidden="true"></span>{{ realtime ? $t('实时') : $t('单次') }}
-        </button>
-      </Tooltip>
-      <div class="flex-1"></div>
-      <span v-if="snap?.error" class="text-warn truncate max-w-[14rem]" :title="snap.error">{{ snap.error }}</span>
-      <div class="statusbar-terminal-info flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
-        <span>UTF-8</span>
-        <span class="opacity-50">·</span>
-        <span>xterm-256color</span>
-        <span class="opacity-50">·</span>
-        <span>WebGL</span>
-      </div>
-    </template>
-    <template v-else>
-      <span v-if="settings.sysInfoCollectEnabled">{{ $t('连接服务器后显示 CPU / 内存 / 磁盘 / 网卡状态') }}</span>
-      <span v-else class="text-warn">{{ $t('「登录后自动采集」已关闭：登录服务器不执行任何采集命令') }}</span>
-      <div class="flex-1"></div>
-      <div class="statusbar-terminal-info flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
-        <span>UTF-8 · xterm-256color · WebGL</span>
-      </div>
-    </template>
+    </div>
+    <slot />
   </footer>
 
   <Teleport to="body">
@@ -357,6 +360,35 @@ function fmtMbps(v: number): string {
 </template>
 
 <style scoped>
+.statusbar-summary {
+  flex:1;
+  min-width:0;
+  container:statusbar-summary / inline-size;
+  height:100%;
+}
+.statusbar-content {
+  position:relative;
+  display:flex;
+  align-items:center;
+  gap:16px;
+  height:100%;
+  white-space:nowrap;
+}
+.statusbar-metrics {
+  display:flex;
+  align-items:center;
+  gap:inherit;
+  min-width:0;
+  height:100%;
+  overflow:clip;
+}
+.statusbar-metrics-remote { flex-shrink:0; }
+.statusbar-metrics .metric { flex:none; }
+.statusbar-live-control { flex:none; }
+.statusbar-live { margin-inline-start:0; }
+.statusbar-error { display:flex; align-items:center; gap:4px; min-width:12px; }
+.statusbar-ip { max-width:18ch; }
+.statusbar-choice-short { display:none; }
 .statusbar-menu {
   width: max-content;
   min-width: 140px;
@@ -428,7 +460,37 @@ function fmtMbps(v: number): string {
 .statusbar-terminal-info {
   letter-spacing: 0.02em;
   font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
+  margin-inline-start:auto;
+}
+
+@container statusbar-summary (width < 1090px) {
+  .statusbar-terminal-info { display:none; }
+}
+@container statusbar-summary (width < 930px) {
+  .metric .bar, .statusbar-ip { display:none; }
+}
+@container statusbar-summary (width < 670px) {
+  .statusbar-content { gap:clamp(4px, 2cqw, 8px); }
+  .statusbar-metrics .metric { gap:3px; }
+  .statusbar-choice-name, .statusbar-net-unit, .statusbar-source, .statusbar-error > span { display:none; }
+  .statusbar-choice { padding-inline:3px; }
+  .statusbar-choice-short { display:inline; }
+  .statusbar-net-speed { min-width:0; }
+}
+@container statusbar-summary (width < 400px) {
+  .statusbar-net-speed { display:none; }
+  .statusbar-live { padding-inline:4px; }
+  .statusbar-live-control { position:static; }
+  .statusbar-live-control :deep([role=tooltip]) { left:0; right:auto; max-width:min(260px, 100%); }
+}
+@container statusbar-summary (width < 315px) {
+  .statusbar-metrics .statusbar-network { display:none; }
+}
+@container statusbar-summary (width < 275px) {
+  .statusbar-choice { padding-inline:1px; }
+  .statusbar-choice :deep(.statusbar-choice-caret), .statusbar-error { display:none; }
+}
+@container statusbar-summary (width < 230px) {
+  .statusbar-metrics .statusbar-disk { display:none; }
 }
 </style>

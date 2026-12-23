@@ -59,6 +59,8 @@ import AppTitleBar from './layouts/AppTitleBar.vue'
 import AppUnlock from './layouts/AppUnlock.vue'
 import AppLayout from './layouts/AppLayout.vue'
 import TerminalWorkspace from './views/TerminalWorkspace.vue'
+import RecordingStatus from './components/recording/RecordingStatus.vue'
+import {useRecordingsStore} from './stores/recordings'
 import WorkspaceHome from './views/WorkspaceHome.vue'
 import IdleLock from './layouts/IdleLock.vue'
 import {idleLocked, useIdleLock, workspaceShielded} from './composables/useIdleLock'
@@ -276,6 +278,20 @@ const effectiveNavCollapsed = computed({
 const {onSchemeChange} = useTheme(settings)
 
 const needsUnlock = ref<boolean | null>(null)
+const recordings = useRecordingsStore()
+let offRecordingScreen: (() => void) | undefined
+onMounted(() => {
+  if (!isWebMode()) offRecordingScreen = EventsOn<boolean>('recording:screen-lock', locked => { recordings.screenLocked = locked })
+})
+onBeforeUnmount(() => offRecordingScreen?.())
+watch(() => !isWebMode() && needsUnlock.value === false && !workspaceShielded.value && !recordings.screenLocked, (ready, _, cleanup) => {
+  if (!ready) {recordings.clear(); return}
+  void recordings.refresh()
+  const timer = window.setInterval(() => {
+    if (sessions.tabs.length) void recordings.refresh()
+  }, 1200)
+  cleanup(() => {window.clearInterval(timer); recordings.clear()})
+})
 const initializationError = ref('')
 const unlockPassword = ref('')
 const unlockError = ref('')
@@ -823,8 +839,11 @@ onBeforeUnmount(() => {
     <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->
     <div v-else-if="detachedMode === 'detached-terminal'" class="detached-workspace detached-terminal">
-      <div v-for="tab in sessions.tabs" :key="tab.clientId" class="flex-1 w-full h-full min-h-0">
-        <TerminalView v-if="tab.kind !== 'serial' && (tab.clientId === detachedSession || tab.sessionId === detachedSession)" :tab="tab" />
+      <div v-for="tab in sessions.tabs" :key="tab.clientId" class="flex-1 w-full h-full min-h-0 flex flex-col">
+        <TerminalView class="min-h-0 flex-1" v-if="tab.kind !== 'serial' && (tab.clientId === detachedSession || tab.sessionId === detachedSession)" :tab="tab" />
+        <footer v-if="!workspaceShielded && recordings.get(tab)" class="status-bar">
+          <RecordingStatus :tab="tab" :show-playback="false" />
+        </footer>
       </div>
     </div>
 
@@ -986,8 +1005,11 @@ onBeforeUnmount(() => {
           <Icon name="terminal" :size="13" />
           <span>{{ $t(sessions.activeTab.status === 'connected' ? '串口已打开' : sessions.activeTab.status === 'connecting' ? '正在打开串口' : '串口已断开') }}</span>
           <span class="font-mono truncate">{{ serialParameters(sessions.activeTab.options) }}</span>
+          <RecordingStatus v-if="!workspaceShielded && ui.view === 'workspace'" :tab="sessions.activeTab" />
         </footer>
-        <ServerStatusBar v-else :tab="sessions.activeTab" :metrics="activeMetrics" />
+        <ServerStatusBar v-else :tab="sessions.activeTab" :metrics="activeMetrics">
+          <RecordingStatus v-if="!workspaceShielded && ui.view === 'workspace'" :tab="sessions.activeTab" />
+        </ServerStatusBar>
         <div v-if="showRemoveDrop" class="remove-drop" :class="{active: removeDropZone === 'statusbar'}"
           role="status">{{ removeDropLabel }}</div>
         </div>

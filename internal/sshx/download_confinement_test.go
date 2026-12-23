@@ -34,7 +34,7 @@ func TestFolderDownloadCannotFollowDestinationSymlinkOutsideSelection(t *testing
 			state.once.Do(func() {})
 			m := NewManager(func(string, interface{}) {})
 			m.sessions["download"] = &Session{ID: "download", sftpState: state}
-			if err := m.SftpDownloadFolder("download", remote, local); err == nil {
+			if err := m.SftpDownloadFolder("download", remote, filepath.Join(local, "folder"), true); err == nil {
 				t.Error("folder download followed a symlink outside the selected directory")
 			}
 			assertFileContent(t, filepath.Join(outside, "keep.txt"), []byte("outside-original"))

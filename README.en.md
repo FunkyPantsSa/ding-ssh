@@ -57,6 +57,16 @@ On desktop, open **Session management → New session → Serial** and choose a 
 
 Desktop local terminals use native PTYs with PowerShell or cmd on Windows and local shells on macOS and Linux. A browser can open a server-side shell when the administrator enables it.
 
+### Terminal recording and playback
+
+Desktop recording is off by default. Open **Settings → Terminal recording → Recording settings**, enable recording, and choose SSH, local shells, or serial consoles. You can capture input and output or output only, and exclude individual SSH servers.
+
+- **Storage format.** Encrypted storage is selected by default and uses a separate recording password. Plaintext storage requires fresh authentication and creates a readable TXT file with a companion playback file. The default folder is `DING-SSH/Recordings` under the system Documents folder. Open sessions start recording from the time you enable it. Switching from plaintext to encrypted storage starts a new encrypted recording for each active capture after password verification.
+- **Recording status.** Use the right side of the terminal status bar to pause, resume, or open the current recording. **Compact recording status** keeps a dot and a hover status in the bar. The controls are under **Current terminals** in Recording settings.
+- **Playback and cleanup.** Use the **Recordings** tab on the same page to filter by server, date, format, status, or terminal number. Scrub the timeline, step through events, inspect captured input, import `.dingrec` files, protect recordings, or preview cleanup. Opening an encrypted recording requires its recording password. Automatic cleanup is off by default.
+
+Recognized password prompts trigger input filtering. Custom prompts, command arguments, and program output can still contain sensitive data. Pause recording when needed.
+
 ## Files, tunnels, and monitoring
 
 | Feature | How it works |
@@ -65,6 +75,8 @@ Desktop local terminals use native PTYs with PowerShell or cmd on Windows and lo
 | SSH tunnels | Create, edit, start, stop, and restart local forwards, remote forwards, dynamic SOCKS5, and reverse SOCKS5. SOCKS5 supports TCP CONNECT. Restrict access to unauthenticated proxies to trusted clients. |
 | Remote monitoring | View remote CPU, memory, disks, network, and processes from the terminal status bar or monitoring panel. Choose one-time or live sampling, or turn off collection on login. |
 | App performance | **Settings → Performance** displays CPU, memory, and runtime metrics for ding-ssh and its local terminal tasks, with five-minute trends. GPU metrics depend on platform support. The desktop app can export diagnostics. |
+
+When you download a folder again on desktop, the app shows the destination and asks before overwriting. Matching files are updated, and files that exist only in the local folder are kept.
 
 The optional sudo helper is configured per server. It shows a countdown for supported `sudo -i` / `sudo -s` password prompts. The default is five seconds, adjustable from one to twenty seconds. You can submit immediately, type manually, or cancel. It uses the saved login password, starts disabled, and is unavailable in JumpServer mode.
 
@@ -86,7 +98,7 @@ Open `http://127.0.0.1:20090` on the server host and sign in. For remote access 
 - Run `admin init` once. To reset the password, stop the server and run `admin reset` with the same data directory. Both commands accept `--password-file` for an owner-readable file.
 - Browser connections use passwords or uploaded or pasted private keys. SSH Agent, private-key file paths, and additional `known_hosts` file paths are desktop options.
 - Local forwards created in the browser listen on the server host. The server shell is off by default and requires `--allow-server-terminal`.
-- Serial ports, native detached windows, autostart, automatic updates, and desktop debug endpoints belong to the desktop app.
+- Serial ports, terminal recording and playback, native detached windows, autostart, automatic updates, and desktop debug endpoints belong to the desktop app.
 
 The release archive includes a systemd unit. [Deployment and systemd guide](build/server/README-server.md)
 
@@ -184,6 +196,7 @@ Server binaries go to `build/server/bin/` and archives to `build/packages/server
 | --- | --- |
 | `frontend/src/`, `frontend/bindings/` | Vue workspace, terminal UI, Chinese and English strings, and generated Wails bindings |
 | `internal/sshx/`, `internal/localterm/`, `internal/serialterm/` | SSH transports and channels, SFTP, tunnels, local PTYs, and serial consoles |
+| `internal/recording/` | Local terminal capture, playback, library, and cleanup |
 | `internal/apphost/`, `internal/webserver/`, `internal/servercli/` | Application services, browser gateway, and server CLI |
 | `internal/store/`, `internal/cryptox/` | SQLite, migration, import/export, and credential vault |
 | `internal/debugsrv/`, `cmd/ding-ssh-mcp/` | Desktop debug control plane and MCP stdio bridge |

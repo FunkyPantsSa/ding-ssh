@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 )
 
 const (
@@ -19,6 +20,7 @@ const (
 )
 
 type session struct {
+	capture                            *recording.Capture
 	id                                 string
 	mu                                 sync.Mutex
 	done, stopping, cancelled, changed chan struct{}
@@ -75,6 +77,7 @@ func (s *session) readDevice() {
 		s.mu.Lock()
 		space := bufferLimit - len(s.buffer)
 		n = max(0, min(n, len(block)))
+		s.capture.Output(block[:n])
 		stored := min(n, space)
 		if wanted := len(s.buffer) + stored; wanted > cap(s.buffer) {
 			capacity := min(bufferLimit, max(wanted, 4096, cap(s.buffer)*2))
@@ -220,7 +223,9 @@ func (m *Manager) Write(ctx context.Context, id string, bytes []byte) (int, *mod
 		for n < len(bytes) && !s.isStopping() {
 			var count int
 			count, err = s.port.Write(bytes[n:])
-			n += max(0, min(count, len(bytes)-n))
+			count = max(0, min(count, len(bytes)-n))
+			s.capture.Input(bytes[n : n+count])
+			n += count
 			if err != nil {
 				break
 			}

@@ -12,12 +12,14 @@ import (
 
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
+	"ding-ssh/internal/recording"
 
 	gopty "github.com/aymanbagabas/go-pty"
 )
 
 // Session 本机交互式终端会话。
 type Session struct {
+	capture   *recording.Capture
 	ID        string
 	shell     string
 	label     string
@@ -107,9 +109,19 @@ func newSession(
 // start runs only after the manager has registered the session and emitted
 // connected. A short-lived shell must not close before it is registered.
 func (s *Session) start() {
-	go s.pump()
+	drained := make(chan struct{})
+	go func() { defer close(drained); s.pump() }()
 	go func() {
 		_ = s.cmd.Wait()
+		if s.capture != nil {
+			timer := time.NewTimer(150 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-drained:
+				return
+			case <-timer.C:
+			}
+		}
 		s.close(models.StatusClosed, "")
 	}()
 }
@@ -153,6 +165,7 @@ func (s *Session) pump() {
 				s.ID, n, total)
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
+			s.capture.Output(chunk)
 			if s.onOutput != nil {
 				s.onOutput(s.ID, chunk)
 			}
@@ -179,7 +192,11 @@ func (s *Session) Write(data []byte) error {
 		logx.WarnSampled(localInputLog, "[localterm] 写入本地终端被拒绝: session=%s 已关闭", s.ID)
 		return fmt.Errorf("%s", i18n.T("本地会话已关闭"))
 	}
-	if _, err := s.pty.Write(data); err != nil {
+	n, err := s.pty.Write(data)
+	if n > 0 {
+		s.capture.Input(data[:min(n, len(data))])
+	}
+	if err != nil {
 		logx.WarnSampled(localInputLog, "[localterm] 本地终端写入失败: session=%s bytes=%d err=%v", s.ID, len(data), err)
 		return err
 	}
@@ -203,6 +220,7 @@ func (s *Session) Resize(cols, rows int) error {
 		logx.Warnf("[localterm] 本地终端尺寸调整失败: session=%s size=%dx%d err=%v", s.ID, cols, rows, err)
 		return err
 	}
+	s.capture.Size(cols, rows)
 	logx.Debugf("[localterm] 本地终端尺寸已调整: session=%s size=%dx%d", s.ID, cols, rows)
 	return nil
 }
@@ -212,6 +230,7 @@ func (s *Session) close(status models.SessionStatus, message string) {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		s.capture.Close(status == models.StatusClosed)
 
 		if s.cmd != nil && s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()

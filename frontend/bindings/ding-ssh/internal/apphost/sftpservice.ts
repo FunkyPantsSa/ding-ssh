@@ -42,13 +42,19 @@ export function SftpDownload(sessionID: string, remotePath: string, localPath: s
     return $Call.ByID(301595173, sessionID, remotePath, localPath);
 }
 
-export function SftpDownloadFolder(sessionID: string, remoteDir: string, localDir: string): $CancellablePromise<void> {
-    return $Call.ByID(3583146781, sessionID, remoteDir, localDir);
+export function SftpDownloadFolder(sessionID: string, remoteDir: string, localPath: string, overwrite: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3583146781, sessionID, remoteDir, localPath, overwrite);
+}
+
+export function SftpFolderDownloadDestination(remoteDir: string, localDir: string): $CancellablePromise<models$0.SFTPFolderDestination> {
+    return $Call.ByID(3513947871, remoteDir, localDir).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
 export function SftpList(sessionID: string, path: string): $CancellablePromise<models$0.SFTPEntry[]> {
     return $Call.ByID(2943733477, sessionID, path).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -81,5 +87,6 @@ export function WriteLocalFileBase64(path: string, dataBase64: string): $Cancell
 }
 
 // Private type creation functions
-const $$createType0 = models$0.SFTPEntry.createFrom;
-const $$createType1 = $Create.Array($$createType0);
+const $$createType0 = models$0.SFTPFolderDestination.createFrom;
+const $$createType1 = models$0.SFTPEntry.createFrom;
+const $$createType2 = $Create.Array($$createType1);

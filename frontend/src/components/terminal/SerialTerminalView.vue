@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@xterm/xterm/css/xterm.css'
+import {SerialSize} from '../../../bindings/ding-ssh/internal/apphost/recordingservice'
 import {Terminal} from '@xterm/xterm'
 import {FitAddon} from '@xterm/addon-fit'
 import {SearchAddon} from '@xterm/addon-search'
@@ -197,6 +198,12 @@ onMounted(() => {
   term.loadAddon(fit)
   term.loadAddon(search)
   term.open(surface.value)
+  term.onResize(({cols, rows}) => {
+    if (props.tab.sessionId) void SerialSize(props.tab.sessionId, cols, rows).catch(() => {})
+  })
+  watch(() => props.tab.sessionId, id => {
+    if (id && term) void SerialSize(id, term.cols, term.rows).catch(() => {})
+  })
   search.onDidChangeResults(({resultCount, resultIndex}) => {
     searchStatus.value = resultCount ? `${resultIndex + 1}/${resultCount}` : t('无匹配结果')
   })

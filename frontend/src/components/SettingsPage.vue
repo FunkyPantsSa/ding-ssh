@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {t} from '../i18n'
 
-import {computed, onMounted, ref, watch, nextTick} from 'vue'
+import {computed, defineAsyncComponent, onMounted, ref, watch, nextTick} from 'vue'
 import {isWebMode} from '../services/web-runtime'
 import {storeToRefs} from 'pinia'
 import {useUIStore, type SettingsSection} from '../stores/ui'
@@ -18,9 +18,16 @@ import SettingsAuditSection from './settings/SettingsAuditSection.vue'
 import SettingsMigrateSection from './settings/SettingsMigrateSection.vue'
 import SettingsAboutSection from './settings/SettingsAboutSection.vue'
 import SettingsPerformanceSection from './settings/SettingsPerformanceSection.vue'
+import {workspaceShielded} from '../composables/useIdleLock'
+import {useRecordingsStore} from '../stores/recordings'
 import {useSettingsStore} from '../stores/settings'
+import {Tabs} from './ui'
+
+const SettingsRecordingSection = defineAsyncComponent(() => import('./settings/SettingsRecordingSection.vue'))
+const RecordingsPage = defineAsyncComponent(() => import('../views/RecordingsPage.vue'))
 
 const settings = useSettingsStore()
+const recordings = useRecordingsStore()
 const contentRef = ref<HTMLElement | null>(null)
 
 // 一级菜单：通用 / 快捷键 / 连接说明 / 外观 / 凭证 / 安全 / 性能 / 调试 / 日志 / AI 记录 / 导入导出 / 关于
@@ -34,15 +41,22 @@ const allMenuItems = [
   {key: 'performance', get label() { return t("性能") }, icon: 'activity'},
   {key: 'debug', get label() { return t("调试模式") }, icon: 'terminal'},
   {key: 'logs', get label() { return t("日志") }, icon: 'file'},
+  {key: 'recording', get label() { return t('终端录制') }, icon: 'video'},
   {key: 'audit', get label() { return t("AI 记录") }, icon: 'activity'},
   {key: 'migrate', get label() { return t("导入导出") }, icon: 'package'},
   {key: 'about', get label() { return t("关于") }, icon: 'info'},
 ] as const
-const menuItems = computed(() => allMenuItems.filter(item => !isWebMode() || !['debug', 'audit'].includes(item.key)))
-const {settingsSection: section, view} = storeToRefs(useUIStore())
+const menuItems = computed(() => allMenuItems.filter(item => !isWebMode() || !['debug', 'audit', 'recording'].includes(item.key)))
+const ui = useUIStore()
+const {settingsSection: section, view} = storeToRefs(ui)
+const recordingSectionVisible = computed(() => !isWebMode() && view.value === 'settings' && !workspaceShielded.value && !recordings.screenLocked)
+const recordingTabs = computed(() => [
+  {value: 'settings', label: t('录制设置')},
+  {value: 'playback', label: t('录制回放')},
+])
 
-watch(section, () => {
-  if (isWebMode() && ['debug', 'audit'].includes(section.value)) {section.value = 'general'; return}
+watch([section, () => ui.recordingPanel], () => {
+  if (isWebMode() && ['debug', 'audit', 'recording'].includes(section.value)) {section.value = 'general'; return}
   nextTick(() => {
     if (contentRef.value) {
       contentRef.value.scrollTop = 0
@@ -58,7 +72,7 @@ onMounted(() => {
 <template>
   <div class="settings-shell h-full flex min-h-0" data-ui="settings">
     <div class="settings-workspace flex flex-1 min-w-0 min-h-0">
-      <SettingsNavigation :items="menuItems" :model-value="section" @update:model-value="section = $event as SettingsSection" />
+      <SettingsNavigation :items="menuItems" :model-value="section" @update:model-value="ui.showSettings($event as SettingsSection)" />
 
       <div ref="contentRef" class="settings-content flex-1 min-w-0 overflow-y-auto px-6 py-6" :data-ui="`settings-section-${section}`" :data-section="section">
         <SettingsGeneralSection v-if="section === 'general'" />
@@ -72,6 +86,17 @@ onMounted(() => {
         <SettingsPerformanceSection v-else-if="section === 'performance'" :active="view === 'settings'" />
         <SettingsDebugSection v-else-if="!isWebMode() && section === 'debug'" />
         <SettingsLogsSection v-else-if="section === 'logs'" />
+        <div v-else-if="section === 'recording'" class="recording-section">
+          <template v-if="recordingSectionVisible">
+            <header class="recording-heading">
+              <h2 class="text-lg font-semibold">{{ t('终端录制') }}</h2>
+              <Tabs :model-value="ui.recordingPanel" :items="recordingTabs" :aria-label="t('终端录制')"
+                @update:model-value="$event === 'playback' ? ui.showRecordings() : ui.recordingPanel = 'settings'" />
+            </header>
+            <SettingsRecordingSection v-if="ui.recordingPanel === 'settings'" />
+            <RecordingsPage v-else class="recording-library" :key="ui.recordingVisit" />
+          </template>
+        </div>
         <SettingsAuditSection v-else-if="!isWebMode() && section === 'audit'" />
         <SettingsMigrateSection v-else-if="section === 'migrate'" />
         <SettingsAboutSection v-else />
@@ -84,6 +109,10 @@ onMounted(() => {
 .settings-shell{background:transparent}
 .settings-workspace{overflow:hidden;border-radius:var(--radius-layout);background:transparent}
 .settings-content{border-radius:var(--radius-layout);background:transparent}
+.recording-section{min-height:100%;height:100%;display:flex;flex-direction:column;gap:var(--space-4)}
+.recording-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--space-2)}
+.recording-heading :deep([aria-selected=true]){box-shadow:inset 0 -2px var(--accent)}
+.recording-library{flex:1;min-height:320px}
 :deep(.set-nav){background:var(--sidebar-secondary-bg)}
 :deep([data-section-content] > .neo){border:1px solid var(--border-subtle);border-radius:var(--radius-card);box-shadow:none;background:var(--surface-bg)}
 :deep([data-section-content] > :not(:first-child)){margin-top:var(--space-4)}

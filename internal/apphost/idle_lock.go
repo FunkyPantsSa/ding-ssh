@@ -70,6 +70,9 @@ func (a *App) updateIdleLock(minutes *int, activity bool) IdleLockState {
 			a.GetIdleLockState()
 		})
 	}
+	if before.Locked != state.Locked && a.recordings != nil {
+		a.recordings.ScreenLock(state.Locked)
+	}
 	l.mu.Unlock()
 	a.emit("security:idle-lock", state)
 	return state
