@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -492,6 +493,15 @@ func TestRotationAndCleanupWithProtectedAndImportedFiles(t *testing.T) {
 }
 
 func TestRecordingQueueFaultAndDirectoryLossKeepTerminalUsable(t *testing.T) {
+	t.Run("closed writer", func(t *testing.T) { testRecordingDirectoryLoss(t, false) })
+	// Windows can reject renaming a directory with open descendant files.
+	if runtime.GOOS != "windows" {
+		t.Run("open writer", func(t *testing.T) { testRecordingDirectoryLoss(t, true) })
+	}
+}
+
+func testRecordingDirectoryLoss(t *testing.T, moveWhileWriting bool) {
+	t.Helper()
 	s, root := newTestService(t, nil)
 	enable(t, s, root, "plain", "")
 	c := s.Begin(Terminal{SessionID: "slow-disk", Kind: "local", Name: "Local", Target: "localhost"})
@@ -513,25 +523,39 @@ func TestRecordingQueueFaultAndDirectoryLossKeepTerminalUsable(t *testing.T) {
 		t.Fatal("retry overwrote a failed recording")
 	}
 	c.Output([]byte("new output\n"))
-	deadline := time.Now().Add(time.Second)
-	for len(matching(t, root, ".events")) < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	if moveWhileWriting {
+		waitForRecording(t, func() bool { return len(matching(t, root, ".events")) == 2 })
+	} else {
+		// Seal the writer while keeping the terminal attached.
+		s.ScreenLock(true)
+		<-current.done
 	}
-	if err := os.Rename(root, root+"-offline"); err != nil {
+	offline := root + "-offline"
+	if err := os.Rename(root, offline); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-current.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("writer kept running in an offline directory")
+	if !moveWhileWriting {
+		s.ScreenLock(false)
 	}
+	waitForRecording(t, func() bool { return s.States()["slow-disk"].Status == "error" })
+
 	for range 500 {
 		c.Output([]byte("live terminal output after failure"))
 	}
-	if state := s.States()["slow-disk"]; state.Status != "error" {
+	if state := s.States()["slow-disk"]; state.Status != "error" || state.Detail != "录制目录不可用" {
 		t.Fatalf("missing directory loss state: %+v", state)
 	}
-	c.Close(true)
+	if err := os.Rename(offline, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pause([]string{"slow-disk"}, false); err != nil {
+		t.Fatal(err)
+	}
+	c.Output([]byte("output after directory recovery\n"))
+	_, events := closeAndRead(t, s, c, "")
+	if got := outputOf(events); got != "output after directory recovery\n" {
+		t.Fatalf("unexpected restored recording output: %q", got)
+	}
 }
 
 func TestPlainGrantCannotBeReplayedOrUsedForAnotherDirectory(t *testing.T) {
