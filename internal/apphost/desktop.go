@@ -139,21 +139,7 @@ func setupApplicationMenu(a *App, desktop *application.App) {
 	// Edit menu
 	menu.AddRole(application.EditMenu)
 
-	// Session menu
-	sessionMenu := menu.AddSubmenu(i18n.T("会话"))
-	sessionMenu.Add(i18n.T("重连当前会话")).SetAccelerator("CmdOrCtrl+R").OnClick(func(ctx *application.Context) {
-		a.emit("menu:reconnect-current")
-	})
-	sessionMenu.Add(i18n.T("断开当前会话")).OnClick(func(ctx *application.Context) {
-		a.emit("menu:disconnect-current")
-	})
-	sessionMenu.AddSeparator()
-	sessionMenu.Add(i18n.T("断开所有连接与隧道")).OnClick(func(ctx *application.Context) {
-		a.DisconnectAll()
-	})
-
-	// View menu
-	menu.AddRole(application.ViewMenu)
+	addSessionAndViewMenus(a, menu)
 
 	// Window menu
 	menu.AddRole(application.WindowMenu)
@@ -172,6 +158,35 @@ func setupApplicationMenu(a *App, desktop *application.App) {
 	})
 
 	desktop.Menu.SetApplicationMenu(menu)
+}
+
+func addSessionAndViewMenus(a *App, menu *application.Menu) {
+	// Reconnecting a live terminal interrupts its shell. Keep it an explicit
+	// menu action and leave Ctrl+R available for shell history search.
+	sessionMenu := menu.AddSubmenu(i18n.T("会话"))
+	sessionMenu.Add(i18n.T("重连当前会话")).OnClick(func(ctx *application.Context) {
+		a.emit("menu:reconnect-current")
+	})
+	sessionMenu.Add(i18n.T("断开当前会话")).OnClick(func(ctx *application.Context) {
+		a.emit("menu:disconnect-current")
+	})
+	sessionMenu.AddSeparator()
+	sessionMenu.Add(i18n.T("断开所有连接与隧道")).OnClick(func(ctx *application.Context) {
+		a.DisconnectAll()
+	})
+
+	// Wails' default ViewMenu adds Reload and ForceReload, both of which
+	// discard the workspace, including every terminal tab and its scrollback.
+	view := menu.AddSubmenu(i18n.T("视图"))
+	view.AddRole(application.OpenDevTools)
+	if view.FindByRole(application.OpenDevTools) != nil {
+		view.AddSeparator()
+	}
+	view.AddRole(application.ResetZoom)
+	view.AddRole(application.ZoomIn)
+	view.AddRole(application.ZoomOut)
+	view.AddSeparator()
+	view.AddRole(application.ToggleFullscreen)
 }
 
 func (a *App) isTrayIconEnabled() bool {

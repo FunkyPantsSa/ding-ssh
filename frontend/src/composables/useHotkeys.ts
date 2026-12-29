@@ -1,5 +1,6 @@
 import {onBeforeUnmount, onMounted} from 'vue'
 import type {HotkeyDefinition, HotkeyScope} from '@/hotkeys'
+import {isWebMode} from '@/services/web-runtime'
 import {hasOpenModal} from '@/utils/terminal-focus'
 
 type HotkeyHandler = (event: KeyboardEvent) => void
@@ -39,9 +40,16 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
     unique.push(binding)
   }
 
-  // Capture Command-only bindings before xterm handles its hidden textarea.
-  // Ctrl+D must always reach the shell, even on a Mac.
-  function onCommandKeydown(event: KeyboardEvent) {
+  function onCaptureKeydown(event: KeyboardEvent) {
+    // A WebView reload loses the whole workspace. Cancel the browser action
+    // even in dialogs, but let xterm receive Ctrl+R (history search) and F5.
+    if (!isWebMode() && !event.altKey && (event.key === 'F5'
+      || ((event.metaKey || event.ctrlKey) && /^[rR]$/.test(event.key)))) {
+      event.preventDefault()
+      if (event.metaKey) event.stopPropagation()
+      return
+    }
+    // Handle Command bindings before xterm. Ctrl+D belongs to the shell.
     if (event.metaKey && !event.ctrlKey) onKeydown(event, 'Command')
   }
 
@@ -69,11 +77,11 @@ export function useHotkeys(bindings: HotkeyBinding[]) {
   }
 
   onMounted(() => {
-    window.addEventListener('keydown', onCommandKeydown, true)
+    window.addEventListener('keydown', onCaptureKeydown, true)
     window.addEventListener('keydown', onKeydown)
   })
   onBeforeUnmount(() => {
-    window.removeEventListener('keydown', onCommandKeydown, true)
+    window.removeEventListener('keydown', onCaptureKeydown, true)
     window.removeEventListener('keydown', onKeydown)
   })
   return {onKeydown}

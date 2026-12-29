@@ -3,6 +3,7 @@ import {defineComponent, h} from 'vue'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {useHotkeys} from './useHotkeys'
 import {HOTKEYS} from '../hotkeys'
+import {webBootstrap} from '../services/web-runtime'
 import HotkeysSection from '../components/settings/HotkeysSection.vue'
 
 enableAutoUnmount(afterEach)
@@ -27,6 +28,36 @@ function press(target: HTMLElement, key: string) {
 }
 
 describe('application hotkey boundaries', () => {
+  it('blocks desktop reload shortcuts even from a modal or the xterm input', () => {
+    const {outside} = fixture()
+    document.body.insertAdjacentHTML('beforeend', '<div class="xterm"><textarea></textarea></div><dialog open><input></dialog>')
+    const terminal = document.querySelector('textarea')!
+    const input = document.querySelector('input')!
+    const terminalKey = vi.fn()
+    terminal.addEventListener('keydown', terminalKey)
+    const send = (target: HTMLElement, key: string, options: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...options}))
+    for (const target of [outside, input, terminal]) {
+      expect(send(target, 'r', {metaKey: true})).toBe(false)
+      expect(send(target, 'R', {metaKey: true, shiftKey: true})).toBe(false)
+    }
+    expect(terminalKey).not.toHaveBeenCalled()
+    expect(send(terminal, 'r', {ctrlKey: true})).toBe(false)
+    expect(send(terminal, 'F5')).toBe(false)
+    expect(send(terminal, 'r')).toBe(true)
+    expect(terminalKey.mock.calls.map(([event]) => event.key)).toEqual(['r', 'F5', 'r'])
+  })
+
+  it('leaves reload shortcuts alone in a regular browser', () => {
+    webBootstrap.value = {mode: 'web', serverPlatform: 'linux', capabilities: {}}
+    try {
+      const {outside} = fixture()
+      for (const options of [{key: 'r', metaKey: true}, {key: 'r', ctrlKey: true}, {key: 'F5'}]) {
+        expect(outside.dispatchEvent(new KeyboardEvent('keydown', {...options, bubbles: true, cancelable: true}))).toBe(true)
+      }
+    } finally { webBootstrap.value = null }
+  })
+
   it('leaves already handled keys with the focused control', () => {
     const {close, outside} = fixture()
     outside.addEventListener('keydown', event => event.preventDefault())
