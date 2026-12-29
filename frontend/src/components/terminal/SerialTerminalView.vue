@@ -15,6 +15,7 @@ import {ClipboardGetText, ClipboardSetText} from '../../services/desktop'
 import {hasOpenModal, shouldFocusTerminal} from '../../utils/terminal-focus'
 import {handleTerminalPasteEvent, handleTerminalPasteShortcut, isTerminalCopyShortcut} from '../../utils/terminal-clipboard'
 import {isTerminalSearchShortcut} from '../../utils/terminal-search'
+import {shouldBypassXtermKey} from '../../utils/terminal-input'
 import {serialParameters, serialText} from '../../utils/serial'
 import {monoFontStack} from '../../theme/engine'
 import type {SerialSessionTab} from '../../types'
@@ -208,13 +209,14 @@ onMounted(() => {
     searchStatus.value = resultCount ? `${resultIndex + 1}/${resultCount}` : t('无匹配结果')
   })
   term.attachCustomKeyEventHandler(event => {
-    if (event.type !== 'keydown' || event.isComposing) return true
+    if (event.type !== 'keydown' || event.isComposing) return !shouldBypassXtermKey(event)
     if (isTerminalCopyShortcut(event) && term?.hasSelection()) {
       event.preventDefault()
       copy()
       return false
     }
     if (canPaste() && handleTerminalPasteShortcut(event, false, () => { void pasteClipboard() })) return false
+    if (shouldBypassXtermKey(event)) return false
     if (event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       event.preventDefault()
       if (canPaste()) send(serialText('\n', props.tab.options.enterMode, true))

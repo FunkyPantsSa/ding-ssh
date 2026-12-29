@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"ding-ssh/internal/i18n"
 	"ding-ssh/internal/logx"
@@ -77,20 +76,34 @@ func (s *RecordingService) Settings() (recording.Settings, error) {
 		return recording.Settings{}, err
 	}
 	settings := r.Settings()
-	settings.MasterPassword = s.app.vault != nil && s.app.vault.Status().MasterPasswordEnabled
-	settings.SystemAuth = !settings.MasterPassword && recordingSystemAuthenticationAvailable()
 	s.app.traceMu.RLock()
 	settings.Traced = len(s.app.traceTabs)
 	s.app.traceMu.RUnlock()
 	return settings, nil
 }
 
-func (s *RecordingService) Configure(change recording.Change) error {
+func (s *RecordingService) Configure(config recording.Config, plainToken, masterPassword string) error {
+	a := s.app
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
 	r, err := s.service()
 	if err != nil {
 		return err
 	}
-	return localizedRecordingError(r.Change(change))
+	current := r.Settings()
+	var salt [16]byte
+	var key []byte
+	if config.Enabled && config.Format == "encrypted" && (!current.Enabled || current.Format != "encrypted" || !current.Unlocked) {
+		if err := a.verifyMasterLocked(masterPassword); err != nil {
+			return err
+		}
+		salt, key, err = a.vault.RecordingWriterKey(masterPassword)
+		if err != nil {
+			return err
+		}
+		defer clear(key)
+	}
+	return localizedRecordingError(r.ConfigureMaster(config, plainToken, salt, key))
 }
 
 func (s *RecordingService) AuthorizePlain(config recording.Config, acknowledged bool, password string) (string, error) {
@@ -98,31 +111,8 @@ func (s *RecordingService) AuthorizePlain(config recording.Config, acknowledged 
 	if err != nil {
 		return "", err
 	}
-	token, err := r.AuthorizePlain(config, acknowledged, func() error { return s.app.verifyRecordingPlaintext(password) })
+	token, err := r.AuthorizePlain(config, acknowledged, func() error { return s.app.verifyMaster(password) })
 	return token, localizedRecordingError(err)
-}
-
-// Verification is bound to the current change and shares the main password
-// attempt limiter. The settings and debug configuration facades cannot issue it.
-func (a *App) verifyRecordingPlaintext(password string) error {
-	a.unlockMu.Lock()
-	defer a.unlockMu.Unlock()
-	if a.idleLocked() || time.Now().Before(a.unlockLockedUntil) {
-		return errors.New(i18n.T("录制已锁定"))
-	}
-	if a.vault == nil || !a.vault.Status().MasterPasswordEnabled {
-		return authenticateRecordingSystem()
-	}
-	if err := a.vault.Unlock(password); err != nil {
-		a.unlockFails++
-		if a.unlockFails >= 3 {
-			a.unlockLockedUntil = time.Now().Add(30 * time.Second)
-			a.unlockFails = 0
-		}
-		return err
-	}
-	a.unlockFails = 0
-	return nil
 }
 
 func (s *RecordingService) Unlock(password string) error {
@@ -130,7 +120,35 @@ func (s *RecordingService) Unlock(password string) error {
 	if err != nil {
 		return err
 	}
-	return localizedRecordingError(r.Unlock(password))
+	s.app.unlockMu.Lock()
+	defer s.app.unlockMu.Unlock()
+	if err := s.app.verifyMasterLocked(password); err != nil {
+		return err
+	}
+	return localizedRecordingError(s.app.setRecordingMaster(r, password))
+}
+
+// Caller holds unlockMu and has authenticated this master password.
+func (a *App) setRecordingMaster(r *recording.Service, password string) error {
+	salt, key, err := a.vault.RecordingWriterKey(password)
+	if err != nil {
+		_ = r.SetMasterKey(salt, nil)
+		return err
+	}
+	defer clear(key)
+	return r.SetMasterKey(salt, key)
+}
+
+func (a *App) resumeEncryptedRecording(password string) {
+	if a.recordings == nil {
+		return
+	}
+	cfg := a.recordings.Settings()
+	if cfg.Enabled && cfg.Format == "encrypted" {
+		if err := a.setRecordingMaster(a.recordings, password); err != nil {
+			logx.Warnf("[recording] encrypted recording remains locked: %v", err)
+		}
+	}
 }
 
 func (s *RecordingService) ChooseDirectory() (string, error) {
@@ -270,12 +288,27 @@ func (s *RecordingService) Delete(token string) (recording.CleanupResult, error)
 }
 
 // Close playback tokens when the requesting window's in-flight open is cancelled.
-func (s *RecordingService) OpenPlayback(ctx context.Context, id, password string) (recording.Playback, error) {
+func (s *RecordingService) OpenPlayback(ctx context.Context, id, masterPassword, originalPassword string) (recording.Playback, error) {
 	r, err := s.service()
 	if err != nil {
 		return recording.Playback{}, err
 	}
-	playback, err := r.Open(id, password)
+	var playback recording.Playback
+	if masterPassword == "" && originalPassword == "" {
+		// No key or password is supplied on the plaintext playback path.
+		playback, err = r.Open(id, "")
+	} else {
+		if err := s.app.verifyMaster(masterPassword); err != nil {
+			return recording.Playback{}, err
+		}
+		if originalPassword == "" {
+			originalPassword = masterPassword
+		}
+		playback, err = r.OpenWithVault(id, originalPassword, s.app.vault)
+	}
+	if errors.Is(err, recording.ErrPassword) {
+		return recording.Playback{}, errors.New(i18n.T("文件解密失败，请检查文件是否完整，旧文件需提供原文件密码"))
+	}
 	if err == nil && ctx.Err() != nil {
 		s.Close(playback.Token)
 		return recording.Playback{}, ctx.Err()

@@ -2,7 +2,15 @@ import type {SerialOptions} from './services/serial'
 
 // 与 Go 端 models 包对应的类型定义。
 
+export interface SavedLogin {
+  source: string
+  id: string
+  hasPassword: boolean
+  hasKey: boolean
+}
+
 export interface ServerNode {
+  savedLogin?: SavedLogin | null
   kind?: never
   sudoAutoFill?: boolean
   sudoAutoSubmitDelaySeconds?: number
@@ -15,6 +23,7 @@ export interface ServerNode {
   knownHostsSources?: string[]
   importAlias?: string
   importSource?: string
+  credentialId?: string
 
   id: string
   name: string
@@ -337,6 +346,7 @@ export interface CommandSuggestion {
 
 // 常用凭证（对应 Go 端 models.Credential）。
 export interface Credential {
+  savedLogin?: SavedLogin | null
   id: string
   name: string
   user: string

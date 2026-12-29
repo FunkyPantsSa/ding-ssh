@@ -15,7 +15,7 @@ import (
 
 func TestAppMasterPasswordRotationRoundTripAndRollback(t *testing.T) {
 	for _, fail := range []bool{false, true} {
-		for _, op := range []string{"enable", "change", "disable"} {
+		for _, op := range []string{"enable", "change"} {
 			t.Run(op+map[bool]string{true: "-rollback", false: "-success"}[fail], func(t *testing.T) {
 				dir := t.TempDir()
 				t.Setenv(appdir.EnvDevConfigDir, dir)
@@ -55,8 +55,6 @@ func TestAppMasterPasswordRotationRoundTripAndRollback(t *testing.T) {
 					err = app.EnableMasterPassword("new")
 				case "change":
 					err = app.ChangeMasterPassword("old", "new")
-				case "disable":
-					err = app.DisableMasterPassword("old")
 				}
 				if (err != nil) != fail {
 					t.Fatalf("fail=%v err=%v", fail, err)
@@ -98,7 +96,7 @@ func TestDebugDisconnectRoutesLocalSession(t *testing.T) {
 	if err := m.Connect("audit-local", "", 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	c := &debugController{app: &App{local: m}}
+	c := &debugController{app: &App{vault: unlockedTestVault(t), local: m}}
 	raw, _ := json.Marshal(map[string]string{"id": "audit-local"})
 	if _, err := c.Handle(context.Background(), debugsrv.OpSessionDisconnect, raw); err != nil {
 		t.Fatal(err)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ding-ssh/internal/cryptox"
 )
 
 type Playback struct {
@@ -70,6 +72,10 @@ func (p *player) close() {
 }
 
 func decodePart(f source, password string, keys map[[16]byte][]byte) (*os.File, *bufio.Reader, *frames, Metadata, error) {
+	return decodePartWithVault(f, password, keys, nil)
+}
+
+func decodePartWithVault(f source, password string, keys map[[16]byte][]byte, vault *cryptox.Vault) (*os.File, *bufio.Reader, *frames, Metadata, error) {
 	file, err := f.open()
 	if err != nil {
 		return nil, nil, nil, Metadata{}, err
@@ -79,7 +85,7 @@ func decodePart(f source, password string, keys map[[16]byte][]byte) (*os.File, 
 	if f.format == "txt" {
 		return file, r, nil, meta, nil
 	}
-	format, err := readHeader(r, password, keys)
+	format, err := readHeaderWithVault(r, password, keys, vault)
 	if err == nil {
 		err = format.read(r, &meta)
 		if err == nil && (!validMetadata(meta) || (format.cipher != nil) != (f.format == "dingrec")) {
@@ -104,9 +110,12 @@ func validMetadata(meta Metadata) bool {
 }
 
 func (s *Service) Open(id, password string) (Playback, error) {
-	if len(password) > 1024 {
-		return Playback{}, ErrPassword
-	}
+	return s.OpenWithVault(id, password, nil)
+}
+
+// OpenWithVault is only called with a vault after fresh master authentication.
+// The file password is used for portable and legacy files missing a local key.
+func (s *Service) OpenWithVault(id, password string, vault *cryptox.Vault) (Playback, error) {
 	s.op.Lock()
 	defer s.op.Unlock()
 	index, _, err := s.library()
@@ -116,6 +125,9 @@ func (s *Service) Open(id, password string) (Playback, error) {
 	rec := index[id]
 	if rec == nil || len(rec.main) == 0 {
 		return Playback{}, errors.New("录制文件不可用")
+	}
+	if rec.Format == "dingrec" && password == "" {
+		return Playback{}, ErrLocked
 	}
 	s.mu.Lock()
 	epoch := s.epoch
@@ -138,7 +150,7 @@ func (s *Service) Open(id, password string) (Playback, error) {
 			p.files = append(p.files, src)
 			continue
 		}
-		file, _, _, meta, err := decodePart(src, password, p.keys)
+		file, _, _, meta, err := decodePartWithVault(src, password, p.keys, vault)
 		if err != nil {
 			if p.info.TextOnly {
 				return Playback{}, err
@@ -159,6 +171,13 @@ func (s *Service) Open(id, password string) (Playback, error) {
 		}
 		if !rec.Imported && (meta.ID != id || meta.Part != src.part) {
 			return Playback{}, ErrFormat
+		}
+		if vault != nil && len(p.files) == 0 && src.format == "dingrec" {
+			for salt, key := range p.keys {
+				if err := vault.RememberRecordingKey(salt, key); err != nil {
+					return Playback{}, err
+				}
+			}
 		}
 		p.files = append(p.files, src)
 	}

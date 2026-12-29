@@ -18,7 +18,7 @@ func newGroupTestApp(t *testing.T) (*App, *sql.DB) {
 		t.Fatalf("打开测试数据库失败: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	app := &App{
+	app := &App{vault: unlockedTestVault(t),
 		db:     db,
 		store:  store.NewSQLiteStore(db),
 		groups: store.NewSQLiteGroupTreeStore(db),
@@ -64,7 +64,7 @@ func TestAddGroupsIsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, app := range map[string]*App{"sqlite": sqliteApp, "json": {groups: jsonGroups}} {
+	for name, app := range map[string]*App{"sqlite": sqliteApp, "json": {vault: sqliteApp.vault, groups: jsonGroups}} {
 		t.Run(name, func(t *testing.T) {
 			if err := app.AddGroups([]string{"virtual/staging", "virtual/tools/logs", "virtual/staging"}); err != nil {
 				t.Fatal(err)
@@ -153,7 +153,7 @@ func TestAppGroupJSONFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{store: serverStore, groups: groupStore}
+	app := &App{vault: unlockedTestVault(t), store: serverStore, groups: groupStore}
 
 	saveAppTestServer(t, app, "s1", "a/b/c")
 	if err := app.AddGroup("a/b"); err != nil {
@@ -223,7 +223,7 @@ func TestSharedJSONGroupRollbackRetainsRecoveryFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{dataDir: dir, groups: groups, store: servers, serialProfiles: profiles}
+	app := &App{vault: unlockedTestVault(t), dataDir: dir, groups: groups, store: servers, serialProfiles: profiles}
 	if err := app.AddGroup("Lab"); err != nil {
 		t.Fatal(err)
 	}

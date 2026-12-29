@@ -191,7 +191,7 @@ export const useSessionsStore = defineStore('sessions', {
       const source = this.tabs.find(tab => tab.clientId === sourceId)
       const target = this.tabs.find(tab => tab.clientId === targetId)
       return !!source && !!target && sourceId !== targetId &&
-        source.kind !== 'serial' && source.kind !== 'local' && terminalGroupKey(source) === terminalGroupKey(target)
+        source.kind !== 'serial' && terminalGroupKey(source) === terminalGroupKey(target)
     },
     singlePaneSplitTarget(sourceId: string) {
       if (sourceId !== this.activeId) return this.activeId
@@ -444,6 +444,12 @@ export const useSessionsStore = defineStore('sessions', {
       }
     },
 
+    async closeTerminalGroup(ids: string[], name: string) {
+      const targets = this.tabs.filter(tab => ids.includes(tab.clientId)).map(tab => tab.clientId)
+      if (targets.length && await confirmTabs(targets.length, [name], true)) {
+        this.closeTabs(targets, true)
+      }
+    },
     closeTabs(ids: string[], confirmed = false, names: string[] = []): void {
       const targets = [...new Set(ids)].filter(id => this.tabs.some(tab => tab.clientId === id))
       if (!targets.length) return
@@ -797,8 +803,8 @@ export const useSessionsStore = defineStore('sessions', {
     closeSplitGroup(confirmed = false): void {
       if (!this.panes) return
       const ids = this.collectLeaves(this.panes).map(leaf => leaf.paneActiveId).filter((id): id is string => !!id)
-      // Use the same close path as individual tabs, including confirmation and cleanup.
-      this.closeTabs(ids, confirmed)
+      if (confirmed) this.closeTabs(ids, true)
+      else void this.closeTerminalGroup(ids, t('分屏组'))
     },
 
     /** 调整分隔条：更新 parent 下 index 位置的子节点 size（权重）。 */

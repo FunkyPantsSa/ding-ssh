@@ -51,7 +51,7 @@ func Reencrypt(oldKey, newKey []byte, value string) (string, error) {
 	return Encrypt(newKey, plain)
 }
 
-// SealPlain 确保明文被加密（已加密则跳过）。
+// SealPlain 将传入值视为明文，交给已配置的加密器。
 func SealPlain(cipher FieldCipher, plain string) (string, error) {
 	if cipher == nil {
 		logx.Debugf("[cryptox] 未配置加密器，明文原样落库: valueLen=%d", len(plain))

@@ -11,8 +11,8 @@ import {sshService} from '../services/ssh'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles} from '../services/browser-files'
 import {useCredentialsStore} from '../stores/credentials'
-import type {Credential} from '../types'
-import {Button, Dialog, Field, Input, Textarea} from './ui'
+import type {Credential, SavedLogin} from '../types'
+import {Button, Dialog, Field, Input, PasswordInput, Textarea} from './ui'
 
 const props = defineProps<{editing: Credential | null}>()
 const show = defineModel<boolean>({required: true})
@@ -23,6 +23,7 @@ const errorMsg = ref('')
 const keySource = ref<'file' | 'content'>('file')
 
 const form = reactive({
+  savedLogin: undefined as SavedLogin | null | undefined,
   id: '',
   name: '',
   user: '',
@@ -35,11 +36,17 @@ const form = reactive({
 watch(
   () => [show.value, props.editing] as const,
   ([open, editing]) => {
-    if (!open) return
+    if (!open) {
+      form.savedLogin = undefined
+      form.password = ''
+      form.keyContent = ''
+      return
+    }
     errorMsg.value = ''
-    keySource.value = editing?.keyContent ? 'content' : 'file'
+    keySource.value = editing?.keyContent || editing?.savedLogin?.hasKey ? 'content' : 'file'
     Object.assign(form, {
       id: editing?.id ?? '',
+      savedLogin: editing?.savedLogin,
       name: editing?.name ?? '',
       user: editing?.user ?? '',
       password: editing?.password ?? '',
@@ -48,17 +55,50 @@ watch(
       keyContent: editing?.keyContent ?? '',
     })
   },
+  {immediate: true},
 )
+
+function editPassword() {
+  if (form.savedLogin) form.savedLogin = form.savedLogin.hasKey ? {...form.savedLogin, hasPassword: false} : undefined
+}
+
+function changeKey() {
+  form.savedLogin = undefined
+  form.keyContent = ''
+  form.keyPath = ''
+  form.password = ''
+}
+
+function changeAuth(type: string) {
+  if (form.authType === type) return
+  changeKey()
+  form.authType = type
+}
+
+function switchKeySource(source: 'file' | 'content') {
+  if (source === keySource.value) return
+  if (form.savedLogin) changeKey()
+  keySource.value = source
+}
 
 async function pickKeyFile() {
   try {
     if (isWebMode()) {
       const [file] = await chooseBrowserFiles()
-      if (file) {form.keyContent = await file.text(); form.keyPath = ''; keySource.value = 'content'}
+      if (file) {
+        const key = await file.text()
+        if (form.savedLogin) changeKey()
+        form.keyContent = key
+        form.keyPath = ''
+        keySource.value = 'content'
+      }
       return
     }
     const path = await sshService.selectKeyFile()
-    if (path) form.keyPath = path
+    if (path && path !== form.keyPath) {
+      if (form.savedLogin) changeKey()
+      form.keyPath = path
+    }
   } catch (e) {
     errorMsg.value = errorText(e)
   }
@@ -69,7 +109,7 @@ async function save() {
     errorMsg.value = t("请填写凭证名称和用户名")
     return
   }
-  if (form.authType === 'password' && !form.password) {
+  if (form.authType === 'password' && !form.password && !form.savedLogin?.hasPassword) {
     errorMsg.value = t("请填写密码")
     return
   }
@@ -81,7 +121,7 @@ async function save() {
       }
       form.keyContent = ''
     } else {
-      if (!form.keyContent.trim()) {
+      if (!form.keyContent.trim() && !form.savedLogin?.hasKey) {
         errorMsg.value = t("请粘贴私钥内容")
         return
       }
@@ -122,21 +162,26 @@ function close() {
       <div>
         <span class="field-label">{{ $t('认证方式') }}</span>
         <div class="seg mt-1">
-          <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">{{ $t('密码') }}</button>
-          <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="form.authType = 'privateKey'">{{ $t('私钥') }}</button>
+          <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="changeAuth('password')">{{ $t('密码') }}</button>
+          <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="changeAuth('privateKey')">{{ $t('私钥') }}</button>
         </div>
       </div>
 
       <Field v-if="form.authType === 'password'" :label="$t('密码 *')" html-for="credential-password">
-        <Input id="credential-password" v-model="form.password" type="password" :placeholder="$t('登录密码')" autocomplete="current-password" />
+        <PasswordInput :key="form.id" id="credential-password" v-model="form.password" :saved-login="form.savedLogin" @update:model-value="editPassword" :placeholder="$t('登录密码')" />
       </Field>
 
       <template v-else>
+        <div v-if="form.savedLogin?.hasKey" class="flex items-center gap-2 text-sm">
+          <Icon name="lock" :size="14" />{{ t('已使用保存的私钥') }}
+          <Button size="sm" variant="ghost" @click="changeKey">{{ t('更换私钥') }}</Button>
+        </div>
+        <template v-else>
         <div>
           <span class="field-label">{{ $t('私钥来源') }}</span>
           <div class="mt-1 flex gap-2">
-            <Button class="flex-1" :variant="keySource === 'file' ? 'secondary' : 'ghost'" :aria-pressed="keySource === 'file'" @click="keySource = 'file'">{{ $t('密钥文件') }}</Button>
-            <Button class="flex-1" :variant="keySource === 'content' ? 'secondary' : 'ghost'" :aria-pressed="keySource === 'content'" @click="keySource = 'content'">{{ $t('粘贴内容') }}</Button>
+            <Button class="flex-1" :variant="keySource === 'file' ? 'secondary' : 'ghost'" :aria-pressed="keySource === 'file'" @click="switchKeySource('file')">{{ $t('密钥文件') }}</Button>
+            <Button class="flex-1" :variant="keySource === 'content' ? 'secondary' : 'ghost'" :aria-pressed="keySource === 'content'" @click="switchKeySource('content')">{{ $t('粘贴内容') }}</Button>
           </div>
         </div>
 
@@ -150,7 +195,7 @@ function close() {
         <div v-else>
           <span class="field-label">{{ $t('私钥内容 *') }}</span>
           <Textarea
-            v-model="form.keyContent"
+            v-model="form.keyContent" data-sensitive
             rows="7"
             spellcheck="false"
             class="mt-1 font-mono"
@@ -159,8 +204,9 @@ function close() {
           />
         </div>
 
+        </template>
         <Field :label="$t('私钥口令（可选）')" html-for="credential-key-passphrase">
-          <Input id="credential-key-passphrase" v-model="form.password" type="password" :placeholder="$t('加密私钥的 passphrase')" autocomplete="current-password" />
+          <PasswordInput :key="form.id" id="credential-key-passphrase" v-model="form.password" :saved-login="form.savedLogin" @update:model-value="editPassword" passphrase :placeholder="$t('加密私钥的 passphrase')" />
         </Field>
       </template>
 

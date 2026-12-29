@@ -9,7 +9,7 @@ import {Terminal} from '@xterm/xterm'
 import {guardProgrammaticSelection} from '../utils/selection-copy-guard'
 import {isTerminalSearchShortcut} from '../utils/terminal-search'
 import {hasOpenModal, shouldFocusTerminal} from '../utils/terminal-focus'
-import {encodeTerminalInput} from '../utils/terminal-input'
+import {encodeTerminalInput, shouldBypassXtermKey} from '../utils/terminal-input'
 import {handleTerminalPasteEvent, handleTerminalPasteShortcut, isTerminalCopyShortcut} from '../utils/terminal-clipboard'
 import {SearchAddon} from '@xterm/addon-search'
 import {Button, Input} from './ui'
@@ -711,7 +711,7 @@ function onScrollbackKeydown(e: KeyboardEvent) {
   const enter = e.key === 'Enter'
   if (enter && !e.repeat) jumpedOnEnter = false
   if (!term || e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
-    e.ctrlKey || e.metaKey || e.altKey || (enter && e.shiftKey)) return
+    e.ctrlKey || e.metaKey || e.altKey || shouldBypassXtermKey(e) || (enter && e.shiftKey)) return
   // 正常输入（含输入法）由 xterm 处理。只补接拖动滚动条后焦点丢失的首个字符。
   if (!enter && (e.target === term.textarea || [...e.key].length !== 1)) return
   const {baseY, viewportY} = term.buffer.active
@@ -730,7 +730,7 @@ function onScrollbackKeydown(e: KeyboardEvent) {
 
 function onKeydown(e: KeyboardEvent) {
   if (!terminalInteractionAllowed()) return
-  if (e.isComposing || e.keyCode === 229) {
+  if (e.isComposing || (e.keyCode === 229 && !shouldBypassXtermKey(e))) {
     composing = true
     return
   }
@@ -1291,8 +1291,9 @@ onMounted(() => {
   tryEnableWebGL()
   applyFontSize()
 
-  // 在 xterm 处理按键前拦截补全快捷键
+  // 返回 false 只跳过 xterm 自身的按键处理，保留浏览器的原生复制和应用快捷键。
   term.attachCustomKeyEventHandler((e) => {
+    if (shouldBypassXtermKey(e)) return false
     if (e.type !== 'keydown') return true
     if (!canSendInput()) return false
     if (e.isComposing || e.keyCode === 229) {

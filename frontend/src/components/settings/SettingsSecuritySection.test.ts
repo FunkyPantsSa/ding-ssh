@@ -1,9 +1,9 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {beforeEach, expect, it, vi} from 'vitest'
 import SettingsSecuritySection from './SettingsSecuritySection.vue'
-const mocks = vi.hoisted(() => ({status:vi.fn(), enable:vi.fn(), timeout:vi.fn()}))
+const mocks = vi.hoisted(() => ({status:vi.fn(), change:vi.fn(), timeout:vi.fn()}))
 vi.mock('../../../bindings/ding-ssh/internal/apphost/app',()=>({SetIdleLockMinutes:mocks.timeout}))
-vi.mock('../../services/security',()=>({securityService:{getStatus:mocks.status,enableMasterPassword:mocks.enable}}))
+vi.mock('../../services/security',()=>({securityService:{getStatus:mocks.status,changeMasterPassword:mocks.change}}))
 vi.mock('./HostTrustSection.vue',()=>({default:{template:'<div />'}}))
 beforeEach(()=>vi.resetAllMocks())
 it('shows loading instead of inventing locked and keyring states',async()=>{
@@ -18,8 +18,8 @@ it('shows loading instead of inventing locked and keyring states',async()=>{
  await flushPromises()
  expect(view.text()).toContain('保险库已解锁')
  expect(view.text()).toContain('主密码：未启用')
- expect(view.get('#idle-timeout').attributes('disabled')).toBeDefined()
- expect(view.find('input').exists()).toBe(true)
+ expect(view.find('#idle-timeout').exists()).toBe(false)
+ expect(view.find('input').exists()).toBe(false)
  view.unmount()
 })
 it('reports a failed status request and permits retry without showing password forms',async()=>{
@@ -32,17 +32,23 @@ it('reports a failed status request and permits retry without showing password f
  expect(mocks.status).toHaveBeenCalledTimes(2)
  view.unmount()
 })
-it('does not submit duplicate master password changes',async()=>{
- mocks.status.mockResolvedValue({unlocked:true,masterPasswordEnabled:false,keyringAvailable:true,needsUnlock:false})
+it('explains the mandatory password and submits a change only once',async()=>{
+ mocks.status.mockResolvedValue({unlocked:true,masterPasswordEnabled:true,keyringAvailable:false,needsUnlock:false})
  let finish!:()=>void
- mocks.enable.mockReturnValue(new Promise<void>(r=>{finish=r}))
+ mocks.change.mockReturnValue(new Promise<void>(r=>{finish=r}))
  const view=mount(SettingsSecuritySection);await flushPromises()
- await view.get('#settings-new-master').setValue('test-password')
- await view.get('#settings-confirm-master').setValue('test-password')
- const button=view.findAll('button').find(b=>b.text()==='启用')!
+ expect(view.get('[role=note]').text()).toContain('主密码无法找回')
+ expect(view.text()).toContain('主密码必须设置，不能关闭')
+ expect(view.text()).not.toContain('关闭主密码')
+ await view.get('#settings-old-master').setValue('current')
+ await view.get('#settings-change-master').setValue('next')
+ await view.get('#settings-change-confirm').setValue('next')
+ const button=view.findAll('button').find(b=>b.text()==='更换')!
  await button.trigger('click');await button.trigger('click')
- expect(mocks.enable).toHaveBeenCalledTimes(1)
- finish();await flushPromises();view.unmount()
+ expect(mocks.change).toHaveBeenCalledExactlyOnceWith('current', 'next')
+ finish();await flushPromises()
+ expect(view.text()).toContain('主密码已更新')
+ view.unmount()
 })
 
 it('persists idle timeout and restores the last saved value when saving fails', async () => {

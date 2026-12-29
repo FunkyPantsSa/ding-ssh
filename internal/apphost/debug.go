@@ -427,7 +427,7 @@ type debugArgs struct {
 
 // Handle 实现 debugsrv.Handler：把 op 分派到后端（会话/隧道）或前端（xterm / 页面）。
 func (c *debugController) Handle(ctx context.Context, op string, args json.RawMessage) (any, error) {
-	if c.app != nil && c.app.idleLocked() {
+	if c.app != nil && c.app.ensureUnlocked() != nil {
 		return nil, errors.New(i18n.T("请先解锁主密码"))
 	}
 	if debugsrv.IsJobsHostOp(op) {
@@ -613,14 +613,7 @@ func (c *debugController) Handle(ctx context.Context, op string, args json.RawMe
 		return c.settingsView(ctx, cur), nil
 	case debugsrv.OpServers:
 		nodes := c.app.GetServers()
-		allowSecrets := c.boot.AllowSecrets || debugsrv.IsTrustedLocal(ctx)
-		if !allowSecrets {
-			for i := range nodes {
-				nodes[i].Password = ""
-				nodes[i].KeyContent = ""
-			}
-		}
-		return map[string]any{"count": len(nodes), "servers": nodes, "redacted": !allowSecrets}, nil
+		return map[string]any{"count": len(nodes), "servers": nodes, "redacted": true}, nil
 	case debugsrv.OpLogs:
 		// 日志目录 / 开关 / 级别 / 总大小 / 文件列表 / 保留策略，与设置页「日志」页同源。
 		return c.app.GetLogInfo(), nil
@@ -2459,7 +2452,7 @@ func ctlCredentialMeta(c models.Credential) map[string]any {
 		"type":       c.AuthType,
 		"user":       c.User,
 		"keyPath":    c.KeyPath,
-		"hasContent": c.Password != "" || c.KeyContent != "",
+		"hasContent": c.Password != "" || c.KeyContent != "" || c.SavedLogin != nil,
 	}
 }
 
@@ -2782,7 +2775,7 @@ func (c *debugController) handleAppctlOp(ctx context.Context, op string, args ma
 			return nil, fmt.Errorf(i18n.T("%w: %v（请先在应用内解锁主密码）"), debugsrv.ErrForbidden, err)
 		}
 		var cred *models.Credential
-		for _, item := range c.app.GetCredentials() {
+		for _, item := range c.app.savedCredentials() {
 			if item.ID == credID {
 				v := item
 				cred = &v
@@ -2793,6 +2786,8 @@ func (c *debugController) handleAppctlOp(ctx context.Context, op string, args ma
 			return nil, fmt.Errorf(i18n.T("%w: 未找到凭据 %s"), debugsrv.ErrNotFound, credID)
 		}
 		// 只写入凭据里**有值**的字段，避免把服务器原有的配置清空。
+		node.SavedLogin = nil
+		node.CredentialID = cred.ID
 		applied := make([]string, 0, 5)
 		if cred.User != "" {
 			node.User = cred.User
@@ -2955,6 +2950,10 @@ func ctlMergeServerNode(cur models.ServerNode, patch map[string]any) (models.Ser
 		return cur, fmt.Errorf(i18n.T("%w: 合并后的服务器对象不合法: %v"), debugsrv.ErrBadInput, err)
 	}
 	out.ID = cur.ID
+	if out.User != cur.User || out.AuthType != cur.AuthType || out.Password != cur.Password ||
+		out.KeyPath != cur.KeyPath || out.KeyContent != cur.KeyContent {
+		out.CredentialID = ""
+	}
 	return out, nil
 }
 
@@ -3832,8 +3831,7 @@ func (c *debugController) sftpHostCancel(ctx context.Context, args map[string]an
 // 分层（照 M8 的 SFTP 写法，不另起炉灶）：
 //   - debugsrv/sudo.go：能力位 / 两段式确认 / 临时文件随机命名 / 「一条 shell 执行 + 清理 + 校验」的编排 /
 //     输出净化的调用方；
-//   - 本文件：**唯一持有明文密码**的一侧 —— 解析「会话 → 服务器节点」，按 `servers.get includeSecrets=true`
-//     的同一条宿主路径（App.GetServers → store.List，敏感字段在存储层解密）取保存的密码，
+//   - 本文件：**唯一持有明文密码**的一侧 —— 解析「会话 → 服务器节点」，从宿主存储读取保存的密码，
 //     用会话**已有的那份 SFTP 客户端**写进 debugsrv 指定的临时文件；净化时把输出里的密码换成 ***。
 //
 // 密码的硬边界（与 internal/debugsrv/sudo.go 顶部注释一一对应）：
@@ -3907,12 +3905,12 @@ func (c *debugController) ctlSudoCredential(ctx context.Context, sessionID strin
 		return models.ServerNode{}, "", fmt.Errorf(i18n.T("会话 %s 没有对应的服务器："+
 			"sudo 凭证提权需要从凭据库读取该服务器保存的密码（本机终端 / 未绑定服务器的会话都不支持）"), sess)
 	}
-	// 3) 保存的密码：优先按 id 从存储再读一份（= servers.get includeSecrets=true 的宿主实现），
-	//    因为会话节点是打开标签那一刻的快照，可能早于用户后来改的密码。
+	// 在宿主内读取当前凭据，前端的会话快照不包含密码。
 	saved := node
-	if node.ID != "" {
-		if full, ferr := c.findServer(node.ID); ferr == nil {
+	for _, full := range c.app.savedServers() {
+		if full.ID == node.ID && node.ID != "" {
 			saved = full
+			break
 		}
 	}
 	if strings.TrimSpace(saved.Password) == "" {

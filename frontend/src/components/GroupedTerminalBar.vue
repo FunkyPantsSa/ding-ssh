@@ -77,7 +77,11 @@ function measure() {
   const selected = level < 0 ? widths.length - 1 : level
   const available = total - (widths[selected] || 0)
   const gap = Math.min(4, Math.max(0, Math.floor((available / count - 14) / 2)))
-  metrics.value = {level: selected, gap, width: Math.min(176, Math.max(0, (available - (count - 1) * gap) / count))}
+  const usable = available - (count - 1) * gap
+  // Keep the group close button reachable even when the remaining tabs only fit a number.
+  const compactSplit = splitTabs.value.length > 1 && count > 1 && usable / count < 48
+  const width = compactSplit ? (usable - 48) / (count - 1) : usable / count
+  metrics.value = {level: selected, gap, width: Math.min(176, Math.max(0, width))}
   if (editing.value) positionEditor(editing.value.clientId)
 }
 
@@ -96,7 +100,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', cancelOnEscape, true)
   cancelDrag()
 })
-watch(() => [items.value.length, props.navCollapsed], measure, {flush: 'post'})
+watch(() => [items.value.length, splitTabs.value.length, props.navCollapsed], measure, {flush: 'post'})
 
 function buttonFor(id: string) {
   return tabButtons.get(splitIds.value.has(id) ? SPLIT_TAB : id)
@@ -139,7 +143,7 @@ function openMenu(event: MouseEvent | KeyboardEvent, item: ToolbarTab) {
   const point = {trigger, x: event instanceof MouseEvent ? event.clientX : rect.left,
     y: event instanceof MouseEvent ? event.clientY : rect.bottom}
   if (item.tab) requestTabContextMenu({...point, clientId: item.id})
-  else requestTerminalGroupMenu({...point, key: terminalGroupKey(props.tab)})
+  else requestTerminalGroupMenu({...point, key: terminalGroupKey(props.tab), split: true})
 }
 
 function selectItem(id: string) {
@@ -317,7 +321,7 @@ function sortTabs(event: DragEvent, id: string) {
             'sort-before': sortTarget?.id === item.id && !sortTarget.after,
             'sort-after': sortTarget?.id === item.id && sortTarget.after}"
           :data-tab-id="item.tab?.clientId" :data-ui="item.tab ? undefined : 'split-group-tab'"
-          :style="{width: metrics.width + 'px'}" data-group-drop
+          :style="{width: (item.tab ? metrics.width : Math.max(48, metrics.width)) + 'px'}" data-group-drop
           @dragover="onSortOver($event, item.id)" @dragleave="onSortLeave" @drop.prevent="sortTabs($event, item.id)">
           <button type="button" role="tab" class="group-tab-select" data-terminal-tab
             :ref="el => setTabButton(item.id, el)"
@@ -337,18 +341,21 @@ function sortTabs(event: DragEvent, id: string) {
               <span v-else class="group-tab-mark" aria-hidden="true"></span>
             </template>
             <template v-else>
-              <Icon v-if="metrics.width >= 17" name="columns" :size="13" />
+              <Icon name="columns" :size="13" />
               <span v-if="metrics.width >= 62" class="group-tab-text">{{ splitName }}</span>
-              <span v-else-if="metrics.width >= 34" class="group-tab-number">{{ splitTabs.length }}</span>
-              <span v-else-if="metrics.width < 17" class="group-tab-mark" aria-hidden="true"></span>
+              <span v-else class="group-tab-number">{{ splitTabs.length }}</span>
             </template>
           </button>
           <button v-if="item.tab && metrics.width >= 86" class="group-tab-close" type="button" :title="t('关闭')"
             :aria-label="t('关闭 {0}', [terminalName(item.tab)])" @click="sessions.closeTab(item.id)">
             <Icon name="close" :size="11" />
           </button>
-          <button v-if="!item.tab && metrics.width >= 106" type="button" class="group-ungroup"
+          <button v-if="!item.tab && metrics.width >= 136" type="button" class="group-ungroup"
             :aria-label="t('取消分屏（保留终端）')" :title="t('取消分屏（保留终端）')" @click="ungroup">{{ t('取消分屏') }}</button>
+          <button v-if="!item.tab" type="button" class="group-tab-close"
+            :aria-label="t('关闭分屏组')" :title="t('关闭分屏组')" @click.stop="sessions.closeSplitGroup()">
+            <Icon name="close" :size="11" />
+          </button>
           <input v-if="item.tab && renameId === item.id && !popupEditor" v-model="renameText"
             class="inline-rename" data-terminal-rename :aria-label="t('重命名')" @blur="cancelRename(item.id)"
             @keydown.enter.prevent="commitRename($event, item.id)" @keydown.esc.stop.prevent="cancelRename(item.id, true)" />

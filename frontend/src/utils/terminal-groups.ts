@@ -1,4 +1,5 @@
 import {t} from '../i18n'
+import {localTerminalLabel} from '../services/web-runtime'
 import type {ServerNode, SessionTab, SSHTarget} from '../types'
 import {portKey, serialParameters} from './serial'
 
@@ -34,7 +35,7 @@ export function sshTarget(node: ServerNode, clientId: string, servers: ServerNod
     }),
   ]
   // Temporary credentials and custom environments cannot be compared safely.
-  const needsIsolation = Boolean(node.password || node.keyContent || node.importSource ||
+  const needsIsolation = Boolean(node.password || node.keyContent || node.savedLogin || node.importSource ||
     Object.keys(node.envVars ?? {}).length || node.jumpServerMode)
   const identity = isolated ? clientId : saved ? node.id : needsIsolation ? clientId : ''
   return {host, port, user, jumpIds, scopeId: clientId, key: JSON.stringify([saved ? 'saved' : 'temporary', identity, route(node, new Set([node.id]))])}
@@ -42,7 +43,7 @@ export function sshTarget(node: ServerNode, clientId: string, servers: ServerNod
 
 export function terminalGroupKey(tab: SessionTab): string {
   if (tab.kind === 'serial') return 'serial:' + portKey(tab.options.portName)
-  if (tab.kind === 'local') return 'local:' + tab.clientId
+  if (tab.kind === 'local') return 'local'
   return tab.sshTarget?.key ?? 'ssh:' + tab.clientId
 }
 
@@ -53,7 +54,7 @@ export function terminalGroups(tabs: SessionTab[]): TerminalGroup[] {
     const key = terminalGroupKey(tab)
     const group = groups.get(key)
     if (group) group.tabs.push(tab)
-    else groups.set(key, {key, name: tab.serverName, tabs: [tab]})
+    else groups.set(key, {key, name: tab.kind === 'local' ? t(localTerminalLabel()) : tab.serverName, tabs: [tab]})
   }
   return [...groups.values()]
 }

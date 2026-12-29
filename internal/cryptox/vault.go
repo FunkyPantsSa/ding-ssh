@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ var errInvalidKeyringKey = i18n.NewError("Keyring 中的主密钥无效")
 
 // Meta 持久化的安全元数据（不含主密钥本身）。
 type Meta struct {
+	RecordingKeys         string `json:"recordingKeys,omitempty"`
 	IdleLockMinutes       int    `json:"idleLockMinutes,omitempty"`
 	MasterPasswordEnabled bool   `json:"masterPasswordEnabled"`
 	KeySource             string `json:"keySource,omitempty"`   // "file" or "keyring" in default mode.
@@ -283,7 +285,9 @@ func (v *Vault) Status() Status {
 	keyringOK := true
 	if v.isolated {
 		keyringOK = false
-	} else if _, err := keyring.Get(keyringService, keyringUser); err != nil && !v.meta.MasterPasswordEnabled {
+	} else if v.meta.MasterPasswordEnabled {
+		keyringOK = false
+	} else if _, err := keyring.Get(keyringService, keyringUser); err != nil {
 		// 探测：写入测试可能过重，仅标记可用性近似值
 		keyringOK = errors.Is(err, keyring.ErrNotFound) || v.key != nil
 	}
@@ -296,6 +300,25 @@ func (v *Vault) Status() Status {
 	logx.Debugf("[cryptox] 查询保险库状态: unlocked=%v masterPassword=%v keyring=%v needsUnlock=%v",
 		st.Unlocked, st.MasterPasswordEnabled, st.KeyringAvailable, st.NeedsUnlock)
 	return st
+}
+
+// Verify authenticates without changing the active key or the lock state.
+func (v *Vault) Verify(password string) error {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.locked || !v.meta.MasterPasswordEnabled || len(v.key) == 0 {
+		return ErrLocked
+	}
+	salt, err := base64.StdEncoding.DecodeString(v.meta.SaltB64)
+	if err != nil || len(salt) != saltLen {
+		return errors.New(i18n.T("安全元数据损坏"))
+	}
+	key := DeriveKey(password, salt)
+	defer clear(key)
+	if !EqualKey(key, v.key) {
+		return ErrBadPassword
+	}
+	return nil
 }
 
 // Unlock 使用主密码解锁。
@@ -348,6 +371,13 @@ type KeyMigration func(oldKey, newKey []byte) error
 // published after both metadata and the migration have succeeded.
 func (v *Vault) commitKeyChange(next Meta, oldKey, newKey []byte, migrate KeyMigration) error {
 	previous := v.meta
+	if previous.RecordingKeys != "" {
+		sealed, err := Reencrypt(oldKey, newKey, previous.RecordingKeys)
+		if err != nil {
+			return err
+		}
+		next.RecordingKeys = sealed
+	}
 	v.meta = next
 	if err := v.saveMeta(); err != nil {
 		v.meta = previous
@@ -370,7 +400,7 @@ func (v *Vault) EnableMasterPasswordWithMigration(password string, migrate KeyMi
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	logx.Infof("[cryptox] 开始启用主密码模式")
-	if password == "" {
+	if strings.TrimSpace(password) == "" {
 		logx.Warnf("[cryptox] 启用主密码被拒绝: 主密码为空")
 		return nil, nil, errors.New(i18n.T("主密码不能为空"))
 	}
@@ -498,7 +528,7 @@ func (v *Vault) ChangeMasterPasswordWithMigration(oldPass, newPass string, migra
 		logx.Warnf("[cryptox] 更换主密码被拒绝: 主密码未启用")
 		return nil, nil, errors.New(i18n.T("主密码未启用"))
 	}
-	if newPass == "" {
+	if strings.TrimSpace(newPass) == "" {
 		logx.Warnf("[cryptox] 更换主密码被拒绝: 新主密码为空")
 		return nil, nil, errors.New(i18n.T("新主密码不能为空"))
 	}
@@ -537,16 +567,12 @@ func (v *Vault) ChangeMasterPasswordWithMigration(oldPass, newPass string, migra
 	return oldKey, newKey, nil
 }
 
-// EncryptField 加密敏感字段；空串原样返回；已加密则原样返回。
+// EncryptField 的输入是明文，包括恰好以 enc1: 开头的密码。
 func (v *Vault) EncryptField(plain string) (string, error) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	if plain == "" {
 		return "", nil
-	}
-	if IsEncrypted(plain) {
-		logx.Debugf("[cryptox] 字段已是密文，加密跳过: valueLen=%d", len(plain))
-		return plain, nil
 	}
 	if v.key == nil || v.locked {
 		logx.Warnf("[cryptox] 加密字段失败: 保险库未解锁")

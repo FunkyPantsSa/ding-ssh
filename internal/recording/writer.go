@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const segmentSize = 24 << 20
@@ -58,12 +60,42 @@ func makeSubdir(root *os.Root, path string) error {
 }
 
 func serverFolder(meta Metadata, groupKey []byte) string {
+	bucket := serverBucket(meta, groupKey)
+	if meta.Kind != "ssh" {
+		return bucket
+	}
+	var label strings.Builder
+	for _, r := range meta.Name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !strings.ContainsRune(" _-@().", r) {
+			r = '-'
+		}
+		if label.Len()+utf8.RuneLen(r) > 96 {
+			break
+		}
+		label.WriteRune(r)
+	}
+	name := strings.Trim(label.String(), " .-_")
+	if name == "" {
+		return bucket
+	}
+	folder := name + "-" + bucket
+	if !filepath.IsLocal(folder) {
+		return bucket
+	}
+	return folder
+}
+
+// Keep the stable encrypted library key independent of the display name.
+func serverBucket(meta Metadata, groupKey []byte) string {
 	sum := sha256.Sum256([]byte(meta.Kind + "\x00" + meta.Target))
 	suffix := hex.EncodeToString(sum[:8])
 	if len(groupKey) > 0 {
 		digest := hmac.New(sha256.New, groupKey)
 		digest.Write([]byte(meta.Kind + "\x00" + meta.Target))
 		return "srv-" + hex.EncodeToString(digest.Sum(nil)[:8])
+	}
+	if meta.Kind == "ssh" {
+		return "ssh-" + suffix
 	}
 	label := strings.Map(func(r rune) rune {
 		if (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || r == '-' || r == '_' {

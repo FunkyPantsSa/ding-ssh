@@ -136,7 +136,7 @@ describe('split session invariants', () => {
   it('restores the tool panel when closing all tabs or the whole split group', () => {
     const store = setup()
     store.mergeTabsForSplit('b', 'a', 'right')
-    store.closeSplitGroup()
+    store.closeSplitGroup(true)
     expect(store.tabs.map(tab => tab.clientId)).toEqual(['c', 'd'])
     expect(store.panes).toBeNull()
     expect(store.sftpVisible).toBe(true)

@@ -7,6 +7,9 @@ import (
 
 // GetHostTrust 返回已保存的主机密钥信任记录列表（设置页「主机信任」页签）。
 func (a *App) GetHostTrust() ([]sshx.HostTrustRecord, error) {
+	if err := a.ensureUnlocked(); err != nil {
+		return nil, err
+	}
 	records, err := sshx.ListHostTrust()
 	if err != nil {
 		logx.Errorf("[apphost] 读取主机信任列表失败: err=%v", err)
@@ -18,6 +21,9 @@ func (a *App) GetHostTrust() ([]sshx.HostTrustRecord, error) {
 
 // DeleteHostTrust 删除一条主机密钥信任记录（按文件行号 + 指纹定位）。
 func (a *App) DeleteHostTrust(line int, fingerprint string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	logx.Debugf("[apphost] 删除主机信任: line=%d fingerprint=%s", line, fingerprint)
 	if err := sshx.DeleteHostTrust(line, fingerprint); err != nil {
 		logx.Errorf("[apphost] 删除主机信任失败: line=%d fingerprint=%s err=%v", line, fingerprint, err)

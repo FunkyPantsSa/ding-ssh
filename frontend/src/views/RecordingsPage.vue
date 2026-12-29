@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {idleLocked} from '../composables/idleState'
 import {errorText, t} from '../i18n'
 import {Button, Dialog, Input, Select} from '../components/ui'
 import Icon from '../components/Icon.vue'
@@ -17,6 +18,8 @@ const playback = ref<Playback>()
 const activeRecordingAtOpen = ref(false)
 const chosen = ref<Entry>()
 const password = ref('')
+const originalPassword = ref('')
+const needsOriginal = ref(false)
 const passwordDialog = ref(false)
 const loading = ref(false)
 const opening = ref(false)
@@ -88,7 +91,8 @@ function cancelOpen() {
   pending = undefined
   opening.value = false
   passwordError.value = ''
-  password.value = ''
+  password.value = originalPassword.value = ''
+  needsOriginal.value = false
   chosen.value = undefined
   passwordDialog.value = false
 }
@@ -96,8 +100,8 @@ function cancelOpen() {
 async function open(entry: Entry, secret = '') {
   const version = ++generation
   pending?.cancel()
-  const request = native.OpenPlayback(entry.id, secret)
-  password.value = ''
+  const request = native.OpenPlayback(entry.id, secret, originalPassword.value)
+  password.value = originalPassword.value = ''
   pending = request
   opening.value = true
   error.value = ''
@@ -117,8 +121,10 @@ async function open(entry: Entry, secret = '') {
     chosen.value = undefined
   } catch (e) {
     if (!disposed && version === generation) {
-      if (passwordDialog.value) passwordError.value = errorText(e)
-      else error.value = errorText(e)
+      if (passwordDialog.value) {
+        passwordError.value = errorText(e)
+        if (passwordError.value.includes(t('文件解密失败，请检查文件是否完整，旧文件需提供原文件密码'))) needsOriginal.value = true
+      } else error.value = errorText(e)
     }
   } finally {
     if (version === generation) {
@@ -174,6 +180,7 @@ onMounted(async () => {
   if (entry) select(entry)
   else if (ui.recordingSelection) error.value = t('录制尚未写入，请稍后刷新。')
 })
+watch(idleLocked, locked => { if (locked) cancelOpen() })
 onBeforeUnmount(() => { disposed = true; cancelOpen() })
 </script>
 
@@ -238,7 +245,11 @@ onBeforeUnmount(() => { disposed = true; cancelOpen() })
 
     <Dialog v-model="passwordDialog" :title="t('解锁加密录制')" :close-disabled="opening" :width="400" @close="cancelOpen">
       <form class="space-y-2" @submit.prevent="chosen && password && !opening && open(chosen, password)">
-        <label class="block">{{ t('录制密码') }}<Input v-model="password" type="password" autocomplete="off" /></label>
+        <label class="block">{{ t('主密码') }}<Input v-model="password" type="password" data-sensitive data-master-check autocomplete="current-password" /></label>
+        <label v-if="needsOriginal" class="block">{{ t('原文件密码') }}
+          <Input v-model="originalPassword" type="password" data-sensitive data-original-password autocomplete="off" />
+          <span class="text-xs text-mist">{{ t('成功打开旧录制后，本机将使用主密码保护它的解密密钥。') }}</span>
+        </label>
         <p v-if="passwordError" role="alert" class="text-[var(--status-error)]">{{ passwordError }}</p>
       </form>
       <template #footer>

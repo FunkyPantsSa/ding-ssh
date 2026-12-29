@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"ding-ssh/internal/cryptox"
+	"ding-ssh/internal/i18n"
 	"ding-ssh/internal/models"
 	"ding-ssh/internal/sshconfig"
 	"ding-ssh/internal/store"
@@ -74,10 +76,14 @@ func WebFileHandler(f *WebFacade) http.Handler {
 			return
 		}
 		var request struct {
-			Passphrase string `json:"passphrase"`
+			MasterPassword string `json:"masterPassword"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&request); err != nil {
 			webFileError(w, err, 400)
+			return
+		}
+		if err := f.app.verifyMaster(request.MasterPassword); err != nil {
+			webFileError(w, err, http.StatusForbidden)
 			return
 		}
 		servers, err := f.app.store.List()
@@ -95,7 +101,7 @@ func WebFileHandler(f *WebFacade) http.Handler {
 			webFileError(w, err, 500)
 			return
 		}
-		blob, err := store.BuildDingpack(request.Passphrase, servers, creds, groups)
+		blob, err := store.BuildDingpack(request.MasterPassword, servers, creds, groups)
 		if err != nil {
 			webFileError(w, err, 400)
 			return
@@ -115,6 +121,15 @@ func WebFileHandler(f *WebFacade) http.Handler {
 			return
 		}
 		defer r.MultipartForm.RemoveAll()
+		master := r.PostFormValue("masterPassword")
+		if err := f.app.verifyMaster(master); err != nil {
+			webFileError(w, err, http.StatusForbidden)
+			return
+		}
+		password := r.PostFormValue("originalPassword")
+		if password == "" {
+			password = master
+		}
 		file, _, err := r.FormFile("file")
 		if err != nil {
 			webFileError(w, err, 400)
@@ -126,7 +141,10 @@ func WebFileHandler(f *WebFacade) http.Handler {
 			webFileError(w, err, 400)
 			return
 		}
-		payload, err := store.ParseDingpack(r.FormValue("passphrase"), blob)
+		payload, err := store.ParseDingpack(password, blob)
+		if errors.Is(err, cryptox.ErrBadPassword) {
+			err = errors.New(i18n.T("文件解密失败，请检查文件是否完整，旧文件需提供原文件密码"))
+		}
 		if err != nil {
 			webFileError(w, err, 400)
 			return

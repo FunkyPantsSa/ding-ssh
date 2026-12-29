@@ -19,7 +19,8 @@ func TestSSHOptionsSQLiteMigrationRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := models.SSHOptions{SudoAutoFill: true, SudoAutoSubmitDelaySeconds: 12, JumpServerMode: true, JumpServerIDs: []string{"jump"}, IdentityFiles: []string{"~/.ssh/key"}, IdentityAgent: "agent-path", IdentitiesOnly: true, HostKeyAlias: "alias", KnownHostsSources: []string{"known"}, ImportAlias: "source", ImportSource: "config"}
-	node := models.ServerNode{ID: "new", Name: "new", AuthType: "agent", SSHOptions: options}
+	options.CredentialID = "credential-1"
+	node := models.ServerNode{ID: "new", Name: "new", AuthType: "privateKey", SSHOptions: options}
 	if err := store.SaveBatch([]models.ServerNode{node}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func TestSSHOptionsSQLiteMigrationRoundTrip(t *testing.T) {
 		t.Fatal(list)
 	}
 	for _, got := range list {
-		if got.ID == "legacy" && got.Password != "secret" {
+		if got.ID == "legacy" && (got.Password != "secret" || got.CredentialID != "") {
 			t.Fatal("legacy credential changed")
 		}
 		if got.ID == "new" && !reflect.DeepEqual(got.SSHOptions, options) {

@@ -12,7 +12,7 @@ func TestSavedSudoPasswordUsesLatestBoundServerAndNeverKeyPhrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &App{store: st}
+	a := &App{vault: unlockedTestVault(t), store: st}
 	connected := models.ServerNode{ID: "one", Host: "test.invalid", Port: 22, User: "operator", AuthType: "password", Password: "old-password", SSHOptions: models.SSHOptions{SudoAutoFill: true}}
 	latest := connected
 	latest.Password = "new-password"

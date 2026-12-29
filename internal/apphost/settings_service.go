@@ -115,12 +115,12 @@ func (s *SettingsService) ResolveHostTrust(id string, approve, replace bool) err
 	return s.app.ResolveHostTrust(id, approve, replace)
 }
 
-func (s *SettingsService) ExportConfig(passphrase string) (string, error) {
-	return s.app.ExportConfig(passphrase)
+func (s *SettingsService) ExportConfig(masterPassword string) (string, error) {
+	return s.app.ExportConfig(masterPassword)
 }
 
-func (s *SettingsService) ImportConfig(passphrase string, overwrite bool) (models.ImportConfigResult, error) {
-	return s.app.ImportConfig(passphrase, overwrite)
+func (s *SettingsService) ImportConfig(masterPassword string, overwrite bool, originalPassword string) (models.ImportConfigResult, error) {
+	return s.app.ImportConfig(masterPassword, overwrite, originalPassword)
 }
 
 func (s *SettingsService) PreviewSSHConfig(path string) ([]sshconfig.Preview, error) {

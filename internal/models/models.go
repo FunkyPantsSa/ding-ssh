@@ -16,6 +16,7 @@ type SSHOptions struct {
 	KnownHostsSources          []string `json:"knownHostsSources,omitempty"`
 	ImportAlias                string   `json:"importAlias,omitempty"`
 	ImportSource               string   `json:"importSource,omitempty"`
+	CredentialID               string   `json:"credentialId,omitempty"` // 登录信息的来源，连接时仍使用节点保存的副本
 }
 
 // SudoPromptEvent contains prompt metadata only; passwords never cross this event.
@@ -31,7 +32,16 @@ type SudoPromptEvent struct {
 	AutoSubmitDelaySeconds int    `json:"autoSubmitDelaySeconds"`
 }
 
+// SavedLogin is a bridge-only reference to stored fields, never persisted.
+type SavedLogin struct {
+	Source      string `json:"source"`
+	ID          string `json:"id"`
+	HasPassword bool   `json:"hasPassword"`
+	HasKey      bool   `json:"hasKey"`
+}
+
 type ServerNode struct {
+	SavedLogin *SavedLogin `json:"savedLogin,omitempty"`
 	SSHOptions
 	ResolvedJumps      []ServerNode      `json:"-"`
 	RuntimePassphrases map[string]string `json:"-"`
@@ -623,13 +633,14 @@ func FillThemeAnsi(t *Theme) {
 
 // Credential 保存的常用凭证（用户名 + 密码）。
 type Credential struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"` // 凭证名称，如「生产 root」
-	User       string `json:"user"`
-	Password   string `json:"password,omitempty"`
-	AuthType   string `json:"authType"` // password | privateKey
-	KeyPath    string `json:"keyPath,omitempty"`
-	KeyContent string `json:"keyContent,omitempty"`
+	SavedLogin *SavedLogin `json:"savedLogin,omitempty"`
+	ID         string      `json:"id"`
+	Name       string      `json:"name"` // 凭证名称，如「生产 root」
+	User       string      `json:"user"`
+	Password   string      `json:"password,omitempty"`
+	AuthType   string      `json:"authType"` // password | privateKey
+	KeyPath    string      `json:"keyPath,omitempty"`
+	KeyContent string      `json:"keyContent,omitempty"`
 }
 
 // TunnelInfo SSH 隧道摘要信息。

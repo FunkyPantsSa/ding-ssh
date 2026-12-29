@@ -11,6 +11,9 @@ import (
 // resolveSSHNode 把节点上的跳板机 ID 链解析成可直接用于连接/建隧道的完整节点。
 // 这里是高频路径（连接、测试、保存、建隧道都会调用），只记 DEBUG/WARN，不记成功 INFO。
 func (a *App) resolveSSHNode(node models.ServerNode) (models.ServerNode, error) {
+	if err := a.ensureUnlocked(); err != nil {
+		return node, err
+	}
 	logx.Debugf("[apphost] 解析 SSH 节点跳板链: name=%s host=%s user=%s jumps=%d",
 		node.Name, node.Host, node.User, len(node.JumpServerIDs))
 	if a.store == nil {
@@ -27,6 +30,10 @@ func (a *App) resolveSSHNode(node models.ServerNode) (models.ServerNode, error) 
 		logx.Debugf("[apphost] 读取服务器列表失败，跳板链未解析: name=%s err=%v", node.Name, err)
 		return node, err
 	}
+	if err := a.restoreLogin(node.SavedLogin, servers, &node.Password, &node.KeyContent); err != nil {
+		return node, err
+	}
+	node.SavedLogin = nil
 	resolved, err := sshx.ResolveJumpChain(node, servers)
 	for i := range resolved.ResolvedJumps {
 		resolved.ResolvedJumps[i].RuntimePassphrases = node.RuntimePassphrases

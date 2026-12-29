@@ -7,7 +7,7 @@ import {nextTick, onBeforeUnmount, ref, useId, watch} from 'vue'
 import {focusableControls, focusControl, isAvailableControl, navigateKeyboardFocus} from '../../../utils/keyboard-navigation'
 
 const open = defineModel<boolean>({default: false})
-const props = withDefaults(defineProps<{title?: string; closeOnOverlay?: boolean; closeOnEscape?: boolean; showClose?: boolean; closeDisabled?: boolean; width?: number | string; initialFocus?: string; footerNavigation?: boolean}>(), {
+const props = withDefaults(defineProps<{title?: string; closeOnOverlay?: boolean; closeOnEscape?: boolean; showClose?: boolean; closeDisabled?: boolean; width?: number | string; initialFocus?: string; footerNavigation?: boolean; scrollBody?: boolean}>(), {
   closeOnOverlay: true,
   closeOnEscape: true,
   showClose: true,
@@ -124,6 +124,7 @@ onBeforeUnmount(cleanup)
         <section
           ref="panel"
           class="ui-dialog"
+          :class="{'scroll-body': scrollBody}"
           role="dialog"
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"
@@ -162,6 +163,13 @@ h2{margin:0;font-size:var(--text-md);color:var(--foreground)}
 .ui-dialog-close{width:26px;height:26px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--muted-foreground);font-size:18px;line-height:1}
 .ui-dialog-close:hover{background:var(--interactive-hover-bg);color:var(--text-primary)}
 .ui-dialog-body{margin-top:var(--space-3)}
+.ui-dialog.scroll-body { display: flex; flex-direction: column; min-width: 0; }
+.scroll-body .ui-dialog-body { overflow: auto; overscroll-behavior: contain; margin-inline: -8px; padding: 2px 8px; }
+.scroll-body footer { margin-top: var(--space-3); flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .scroll-body footer { gap: var(--space-1); }
+  .scroll-body footer :deep(.ui-button) { padding-inline: var(--space-2); }
+}
 </style>
 
 <style scoped>

@@ -21,8 +21,8 @@ export function Close(token: string): $CancellablePromise<void> {
     return $Call.ByID(3224426246, token);
 }
 
-export function Configure(change: recording$0.Change): $CancellablePromise<void> {
-    return $Call.ByID(1961471842, change);
+export function Configure(config: recording$0.Config, plainToken: string, masterPassword: string): $CancellablePromise<void> {
+    return $Call.ByID(1961471842, config, plainToken, masterPassword);
 }
 
 export function Delete(token: string): $CancellablePromise<recording$0.CleanupResult> {
@@ -46,8 +46,8 @@ export function Library(): $CancellablePromise<recording$0.Library> {
 /**
  * Close playback tokens when the requesting window's in-flight open is cancelled.
  */
-export function OpenPlayback(id: string, password: string): $CancellablePromise<recording$0.Playback> {
-    return $Call.ByID(3107459687, id, password).then(($result: any) => {
+export function OpenPlayback(id: string, masterPassword: string, originalPassword: string): $CancellablePromise<recording$0.Playback> {
+    return $Call.ByID(3107459687, id, masterPassword, originalPassword).then(($result: any) => {
         return $$createType3($result);
     });
 }

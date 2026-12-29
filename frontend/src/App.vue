@@ -142,7 +142,7 @@ async function initializeDetached() {
 
 function onWorkspaceAction<T>(name: string, handler: (data: T) => void) {
   return EventsOn<T>(name, data => {
-    if (!workspaceShielded.value) handler(data)
+    if (needsUnlock.value === false && !workspaceShielded.value) handler(data)
   })
 }
 
@@ -278,6 +278,7 @@ const effectiveNavCollapsed = computed({
 const {onSchemeChange} = useTheme(settings)
 
 const needsUnlock = ref<boolean | null>(null)
+const needsSetup = ref(false)
 const recordings = useRecordingsStore()
 let offRecordingScreen: (() => void) | undefined
 onMounted(() => {
@@ -627,7 +628,7 @@ const hotkeyById = (id: string) => {
 
 const closeTabShortcut = {
   ...hotkeyById('close-tab'),
-  enabled: () => !needsUnlock.value && !workspaceShielded.value && ui.view === 'workspace' && !!sessions.activeId,
+  enabled: () => needsUnlock.value === false && !workspaceShielded.value && ui.view === 'workspace' && !!sessions.activeId,
   run(event: KeyboardEvent) {
     event.preventDefault()
     if (!event.repeat) sessions.closeTab(sessions.activeId)
@@ -635,7 +636,7 @@ const closeTabShortcut = {
 }
 
 useHotkeys([
-  {...hotkeyById('command-palette'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); ui.cmdOpen ? closeCmd() : openCmd() }},
+  {...hotkeyById('command-palette'), enabled: () => needsUnlock.value === false, run: (event) => { event.preventDefault(); ui.cmdOpen ? closeCmd() : openCmd() }},
   {...hotkeyById('close-overlay'), run: () => { closeCmd(); ui.closeTerminalSidebar() }},
   closeTabShortcut,
   // Keep the previous shortcut when the native window menu doesn't consume it.
@@ -645,7 +646,7 @@ useHotkeys([
     enabled: () => sessions.tabs.length > index,
     run: (event: KeyboardEvent) => { event.preventDefault(); selectSession(sessions.tabs[index].clientId) },
   })),
-  {...hotkeyById('toggle-sidebar'), enabled: () => !needsUnlock.value, run: (event) => { event.preventDefault(); effectiveNavCollapsed.value = !effectiveNavCollapsed.value }},
+  {...hotkeyById('toggle-sidebar'), enabled: () => needsUnlock.value === false, run: (event) => { event.preventDefault(); effectiveNavCollapsed.value = !effectiveNavCollapsed.value }},
   {...hotkeyById('toggle-context'), enabled: () => ui.view === 'workspace' && !!activeConnected.value, run: (event) => { event.preventDefault(); sessions.sftpVisible = !sessions.sftpVisible }},
 ])
 
@@ -782,20 +783,29 @@ async function loadUnlockedWorkspace(serialEnabled?: boolean) {
 onMounted(async () => {
   const st = await getStartupSecurityStatus()
   initializationError.value = st.initializationError ?? ''
-  needsUnlock.value = !st.unlocked || st.needsUnlock || !!initializationError.value
-  if (!needsUnlock.value) await loadUnlockedWorkspace(st.serialEnabled)
+  needsSetup.value = !st.masterPasswordEnabled && !initializationError.value
+  needsUnlock.value = needsSetup.value || !st.unlocked || st.needsUnlock || !!initializationError.value
+  if (needsUnlock.value === false) await loadUnlockedWorkspace(st.serialEnabled)
   window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', onSchemeChange)
 })
 
 async function doUnlock() {
-  if (initializationError.value) return
+  if (initializationError.value || unlocking.value) return
   unlockError.value = ''
   unlocking.value = true
   try {
-    await securityService.unlock(unlockPassword.value)
-    needsUnlock.value = false
+    if (needsSetup.value) await securityService.enableMasterPassword(unlockPassword.value)
+    else await securityService.unlock(unlockPassword.value)
     unlockPassword.value = ''
+    needsSetup.value = false
     const st = await getStartupSecurityStatus()
+    initializationError.value = st.initializationError ?? ''
+    if (initializationError.value || !st.unlocked || st.needsUnlock) {
+      needsSetup.value = !st.masterPasswordEnabled && !initializationError.value
+      unlockError.value = t('请先解锁主密码')
+      return
+    }
+    needsUnlock.value = false
     await loadUnlockedWorkspace(st.serialEnabled)
   } catch (e) {
     unlockError.value = errorText(e)
@@ -835,7 +845,8 @@ onBeforeUnmount(() => {
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 
-    <AppUnlock v-if="needsUnlock" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
+    <div v-if="needsUnlock === null" aria-busy="true" />
+    <AppUnlock v-else-if="needsUnlock" :setup-required="needsSetup" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
     <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->
     <div v-else-if="detachedMode === 'detached-terminal'" class="detached-workspace detached-terminal">
@@ -1016,8 +1027,8 @@ onBeforeUnmount(() => {
       </template>
     </AppLayout>
 
-    <TerminalGroupMenu v-if="mergedTerminals && !needsUnlock" ref="groupMenu" @rename="renameId = $event" />
-    <QuickConnectPanel v-if="!needsUnlock" />
+    <TerminalGroupMenu v-if="mergedTerminals && needsUnlock === false" ref="groupMenu" @rename="renameId = $event" />
+    <QuickConnectPanel v-if="needsUnlock === false" />
 
     <!-- 启动恢复确认框 -->
     <Dialog :close-on-overlay="false" :close-on-escape="false" :show-close="false" v-model="restorePromptVisible" :title="$t('恢复上次的会话')" :width="460" @close="cancelRestore">
@@ -1028,7 +1039,7 @@ onBeforeUnmount(() => {
       </template>
     </Dialog>
 
-    <CommandPalette
+    <CommandPalette v-if="needsUnlock === false"
       v-model="ui.cmdOpen"
       :commands="commands"
       :recent-ids="commandStore.recentIds"

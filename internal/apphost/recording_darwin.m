@@ -1,33 +1,9 @@
 //go:build darwin && cgo && !server
 
 #import <Foundation/Foundation.h>
-#import <LocalAuthentication/LocalAuthentication.h>
 #import <stdint.h>
 
-extern void dingRecordingAuthenticationResult(uintptr_t attempt, int success);
 extern void dingRecordingScreenState(uintptr_t observer, int locked);
-
-int dingRecordingAuthenticationAvailable(void) {
-    @autoreleasepool {
-        LAContext *context = [[LAContext alloc] init];
-        BOOL available = [context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:NULL];
-        [context release];
-        return available;
-    }
-}
-
-void dingRecordingAuthenticate(const char *reason, uintptr_t attempt) {
-    @autoreleasepool {
-        NSString *message = [[NSString alloc] initWithUTF8String:reason];
-        LAContext *context = [[LAContext alloc] init];
-        [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:message
-            reply:^(BOOL success, NSError *error) {
-                dingRecordingAuthenticationResult(attempt, success);
-                [context release];
-            }];
-        [message release];
-    }
-}
 
 @interface DingRecordingScreenObserver : NSObject
 @property (assign) uintptr_t handle;

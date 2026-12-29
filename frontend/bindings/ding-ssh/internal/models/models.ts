@@ -73,6 +73,7 @@ export class ConnectResult {
  * Credential 保存的常用凭证（用户名 + 密码）。
  */
 export class Credential {
+    "savedLogin"?: SavedLogin | null;
     "id": string;
 
     /**
@@ -111,7 +112,11 @@ export class Credential {
      * Creates a new Credential instance from a string or object.
      */
     static createFrom($$source: any = {}): Credential {
+        const $$createField0_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("savedLogin" in $$parsedSource) {
+            $$parsedSource["savedLogin"] = $$createField0_0($$parsedSource["savedLogin"]);
+        }
         return new Credential($$parsedSource as Partial<Credential>);
     }
 }
@@ -317,7 +322,7 @@ export class DebugSettings {
      * Creates a new DebugSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): DebugSettings {
-        const $$createField26_0 = $$createType0;
+        const $$createField26_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sftpWriteAllowlist" in $$parsedSource) {
             $$parsedSource["sftpWriteAllowlist"] = $$createField26_0($$parsedSource["sftpWriteAllowlist"]);
@@ -467,6 +472,42 @@ export class SFTPFolderDestination {
 }
 
 /**
+ * SavedLogin is a bridge-only reference to stored fields, never persisted.
+ */
+export class SavedLogin {
+    "source": string;
+    "id": string;
+    "hasPassword": boolean;
+    "hasKey": boolean;
+
+    /** Creates a new SavedLogin instance. */
+    constructor($$source: Partial<SavedLogin> = {}) {
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("hasPassword" in $$source)) {
+            this["hasPassword"] = false;
+        }
+        if (!("hasKey" in $$source)) {
+            this["hasKey"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SavedLogin instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SavedLogin {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SavedLogin($$parsedSource as Partial<SavedLogin>);
+    }
+}
+
+/**
  * SecurityStatus 敏感字段加密 / 主密码状态。
  */
 export class SecurityStatus {
@@ -525,7 +566,7 @@ export class SerialConnection {
      * Creates a new SerialConnection instance from a string or object.
      */
     static createFrom($$source: any = {}): SerialConnection {
-        const $$createField1_0 = $$createType1;
+        const $$createField1_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("options" in $$parsedSource) {
             $$parsedSource["options"] = $$createField1_0($$parsedSource["options"]);
@@ -603,7 +644,7 @@ export class SerialOpenRequest {
      * Creates a new SerialOpenRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): SerialOpenRequest {
-        const $$createField2_0 = $$createType1;
+        const $$createField2_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("options" in $$parsedSource) {
             $$parsedSource["options"] = $$createField2_0($$parsedSource["options"]);
@@ -652,7 +693,7 @@ export class SerialOptions {
      * Creates a new SerialOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): SerialOptions {
-        const $$createField6_0 = $$createType2;
+        const $$createField6_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("deviceHint" in $$parsedSource) {
             $$parsedSource["deviceHint"] = $$createField6_0($$parsedSource["deviceHint"]);
@@ -722,7 +763,7 @@ export class SerialPortInfo {
      * Creates a new SerialPortInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): SerialPortInfo {
-        const $$createField3_0 = $$createType2;
+        const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("deviceHint" in $$parsedSource) {
             $$parsedSource["deviceHint"] = $$createField3_0($$parsedSource["deviceHint"]);
@@ -771,7 +812,7 @@ export class SerialProfile {
      * Creates a new SerialProfile instance from a string or object.
      */
     static createFrom($$source: any = {}): SerialProfile {
-        const $$createField3_0 = $$createType1;
+        const $$createField3_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("options" in $$parsedSource) {
             $$parsedSource["options"] = $$createField3_0($$parsedSource["options"]);
@@ -839,7 +880,7 @@ export class SerialResult<T> {
      */
     static createFrom<T = any>($$createParamT: (source: any) => T): ($$source?: any) => SerialResult<T> {
         const $$createField1_0 = $$createParamT;
-        const $$createField2_0 = $$createType4;
+        const $$createField2_0 = $$createType6;
         return ($$source: any = {}) => {
             let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
             if ("value" in $$parsedSource) {
@@ -854,6 +895,7 @@ export class SerialResult<T> {
 }
 
 export class ServerNode {
+    "savedLogin"?: SavedLogin | null;
     "sudoAutoFill"?: boolean;
     "sudoAutoSubmitDelaySeconds"?: number;
     "jumpServerMode"?: boolean;
@@ -865,6 +907,11 @@ export class ServerNode {
     "knownHostsSources"?: string[];
     "importAlias"?: string;
     "importSource"?: string;
+
+    /**
+     * 登录信息的来源，连接时仍使用节点保存的副本
+     */
+    "credentialId"?: string;
     "id": string;
     "name": string;
 
@@ -931,22 +978,26 @@ export class ServerNode {
      * Creates a new ServerNode instance from a string or object.
      */
     static createFrom($$source: any = {}): ServerNode {
-        const $$createField3_0 = $$createType0;
-        const $$createField6_0 = $$createType0;
-        const $$createField8_0 = $$createType0;
-        const $$createField23_0 = $$createType5;
+        const $$createField0_0 = $$createType1;
+        const $$createField4_0 = $$createType2;
+        const $$createField7_0 = $$createType2;
+        const $$createField9_0 = $$createType2;
+        const $$createField25_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("savedLogin" in $$parsedSource) {
+            $$parsedSource["savedLogin"] = $$createField0_0($$parsedSource["savedLogin"]);
+        }
         if ("identityFiles" in $$parsedSource) {
-            $$parsedSource["identityFiles"] = $$createField3_0($$parsedSource["identityFiles"]);
+            $$parsedSource["identityFiles"] = $$createField4_0($$parsedSource["identityFiles"]);
         }
         if ("jumpServerIds" in $$parsedSource) {
-            $$parsedSource["jumpServerIds"] = $$createField6_0($$parsedSource["jumpServerIds"]);
+            $$parsedSource["jumpServerIds"] = $$createField7_0($$parsedSource["jumpServerIds"]);
         }
         if ("knownHostsSources" in $$parsedSource) {
-            $$parsedSource["knownHostsSources"] = $$createField8_0($$parsedSource["knownHostsSources"]);
+            $$parsedSource["knownHostsSources"] = $$createField9_0($$parsedSource["knownHostsSources"]);
         }
         if ("envVars" in $$parsedSource) {
-            $$parsedSource["envVars"] = $$createField23_0($$parsedSource["envVars"]);
+            $$parsedSource["envVars"] = $$createField25_0($$parsedSource["envVars"]);
         }
         return new ServerNode($$parsedSource as Partial<ServerNode>);
     }
@@ -1342,12 +1393,12 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField11_0 = $$createType0;
-        const $$createField21_0 = $$createType6;
-        const $$createField22_0 = $$createType7;
-        const $$createField23_0 = $$createType8;
-        const $$createField30_0 = $$createType0;
-        const $$createField36_0 = $$createType9;
+        const $$createField11_0 = $$createType2;
+        const $$createField21_0 = $$createType8;
+        const $$createField22_0 = $$createType9;
+        const $$createField23_0 = $$createType10;
+        const $$createField30_0 = $$createType2;
+        const $$createField36_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("logTraceTabs" in $$parsedSource) {
             $$parsedSource["logTraceTabs"] = $$createField11_0($$parsedSource["logTraceTabs"]);
@@ -1722,13 +1773,15 @@ export class UIAppearance {
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = SerialOptions.createFrom;
-const $$createType2 = SerialDeviceHint.createFrom;
-const $$createType3 = SerialError.createFrom;
-const $$createType4 = $Create.Nullable($$createType3);
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
-const $$createType6 = Theme.createFrom;
-const $$createType7 = UIAppearance.createFrom;
-const $$createType8 = Fonts.createFrom;
-const $$createType9 = DebugSettings.createFrom;
+const $$createType0 = SavedLogin.createFrom;
+const $$createType1 = $Create.Nullable($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = SerialOptions.createFrom;
+const $$createType4 = SerialDeviceHint.createFrom;
+const $$createType5 = SerialError.createFrom;
+const $$createType6 = $Create.Nullable($$createType5);
+const $$createType7 = $Create.Map($Create.Any, $Create.Any);
+const $$createType8 = Theme.createFrom;
+const $$createType9 = UIAppearance.createFrom;
+const $$createType10 = Fonts.createFrom;
+const $$createType11 = DebugSettings.createFrom;

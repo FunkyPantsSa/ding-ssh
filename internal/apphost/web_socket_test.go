@@ -34,7 +34,7 @@ func TestWebSocketGatewayEventsReplayTakeoverAndLogout(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("server gateway authentication requires POSIX file permissions")
 	}
-	host := &App{}
+	host := &App{vault: unlockedTestVault(t)}
 	f := NewWebFacade(host, false)
 	t.Cleanup(host.web.close)
 	if err := f.remember("session", models.ServerNode{Name: "example"}, "ssh"); err != nil {

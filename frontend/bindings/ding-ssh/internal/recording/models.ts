@@ -5,51 +5,6 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-export class Change {
-    "plainToken": string;
-    "config": Config;
-    "password": string;
-    "confirmation": string;
-    "currentPassword": string;
-    "unlockPassword": string;
-
-    /** Creates a new Change instance. */
-    constructor($$source: Partial<Change> = {}) {
-        if (!("plainToken" in $$source)) {
-            this["plainToken"] = "";
-        }
-        if (!("config" in $$source)) {
-            this["config"] = (new Config());
-        }
-        if (!("password" in $$source)) {
-            this["password"] = "";
-        }
-        if (!("confirmation" in $$source)) {
-            this["confirmation"] = "";
-        }
-        if (!("currentPassword" in $$source)) {
-            this["currentPassword"] = "";
-        }
-        if (!("unlockPassword" in $$source)) {
-            this["unlockPassword"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new Change instance from a string or object.
-     */
-    static createFrom($$source: any = {}): Change {
-        const $$createField1_0 = $$createType0;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("config" in $$parsedSource) {
-            $$parsedSource["config"] = $$createField1_0($$parsedSource["config"]);
-        }
-        return new Change($$parsedSource as Partial<Change>);
-    }
-}
-
 export class CleanupResult {
     "deleted": number;
     "bytes": number;
@@ -74,7 +29,7 @@ export class CleanupResult {
      * Creates a new CleanupResult instance from a string or object.
      */
     static createFrom($$source: any = {}): CleanupResult {
-        const $$createField2_0 = $$createType2;
+        const $$createField2_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("failed" in $$parsedSource) {
             $$parsedSource["failed"] = $$createField2_0($$parsedSource["failed"]);
@@ -143,7 +98,7 @@ export class Config {
      * Creates a new Config instance from a string or object.
      */
     static createFrom($$source: any = {}): Config {
-        const $$createField7_0 = $$createType3;
+        const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("excluded" in $$parsedSource) {
             $$parsedSource["excluded"] = $$createField7_0($$parsedSource["excluded"]);
@@ -224,7 +179,7 @@ export class Entry {
      * Creates a new Entry instance from a string or object.
      */
     static createFrom($$source: any = {}): Entry {
-        const $$createField10_0 = $$createType3;
+        const $$createField10_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dates" in $$parsedSource) {
             $$parsedSource["dates"] = $$createField10_0($$parsedSource["dates"]);
@@ -314,7 +269,7 @@ export class Filter {
      * Creates a new Filter instance from a string or object.
      */
     static createFrom($$source: any = {}): Filter {
-        const $$createField0_0 = $$createType3;
+        const $$createField0_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ids" in $$parsedSource) {
             $$parsedSource["ids"] = $$createField0_0($$parsedSource["ids"]);
@@ -363,8 +318,8 @@ export class Library {
      * Creates a new Library instance from a string or object.
      */
     static createFrom($$source: any = {}): Library {
-        const $$createField0_0 = $$createType5;
-        const $$createField6_0 = $$createType3;
+        const $$createField0_0 = $$createType4;
+        const $$createField6_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField0_0($$parsedSource["entries"]);
@@ -496,7 +451,7 @@ export class Page {
      * Creates a new Page instance from a string or object.
      */
     static createFrom($$source: any = {}): Page {
-        const $$createField0_0 = $$createType7;
+        const $$createField0_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField0_0($$parsedSource["events"]);
@@ -537,7 +492,7 @@ export class Playback {
      * Creates a new Playback instance from a string or object.
      */
     static createFrom($$source: any = {}): Playback {
-        const $$createField1_0 = $$createType8;
+        const $$createField1_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("metadata" in $$parsedSource) {
             $$parsedSource["metadata"] = $$createField1_0($$parsedSource["metadata"]);
@@ -574,8 +529,8 @@ export class Preview {
      * Creates a new Preview instance from a string or object.
      */
     static createFrom($$source: any = {}): Preview {
-        const $$createField1_0 = $$createType5;
-        const $$createField3_0 = $$createType2;
+        const $$createField1_0 = $$createType4;
+        const $$createField3_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
@@ -588,8 +543,6 @@ export class Preview {
 }
 
 export class Settings {
-    "systemAuth": boolean;
-    "masterPassword": boolean;
     "enabled": boolean;
     "format": string;
     "outputOnly": boolean;
@@ -603,19 +556,12 @@ export class Settings {
     "days": number;
     "limitGiB": number;
     "defaultDirectory": string;
-    "hasPassword": boolean;
     "unlocked": boolean;
     "online": number;
     "traced": number;
 
     /** Creates a new Settings instance. */
     constructor($$source: Partial<Settings> = {}) {
-        if (!("systemAuth" in $$source)) {
-            this["systemAuth"] = false;
-        }
-        if (!("masterPassword" in $$source)) {
-            this["masterPassword"] = false;
-        }
         if (!("enabled" in $$source)) {
             this["enabled"] = false;
         }
@@ -655,9 +601,6 @@ export class Settings {
         if (!("defaultDirectory" in $$source)) {
             this["defaultDirectory"] = "";
         }
-        if (!("hasPassword" in $$source)) {
-            this["hasPassword"] = false;
-        }
         if (!("unlocked" in $$source)) {
             this["unlocked"] = false;
         }
@@ -675,10 +618,10 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField9_0 = $$createType3;
+        const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("excluded" in $$parsedSource) {
-            $$parsedSource["excluded"] = $$createField9_0($$parsedSource["excluded"]);
+            $$parsedSource["excluded"] = $$createField7_0($$parsedSource["excluded"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -743,12 +686,11 @@ export class State {
 }
 
 // Private type creation functions
-const $$createType0 = Config.createFrom;
-const $$createType1 = Skipped.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = Entry.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = Event.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = Metadata.createFrom;
+const $$createType0 = Skipped.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = Entry.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = Event.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = Metadata.createFrom;

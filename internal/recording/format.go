@@ -2,6 +2,8 @@ package recording
 
 import (
 	"bufio"
+	"bytes"
+	"compress/flate"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -9,16 +11,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"ding-ssh/internal/cryptox"
 )
 
 const (
-	encryptedMagic = "DINGREC1"
-	plainMagic     = "DINGEVT1"
-	maxFrame       = 256 << 10
-	maxData        = 32 << 10
+	legacyEncryptedMagic = "DINGREC1"
+	legacyPlainMagic     = "DINGEVT1"
+	encryptedMagic       = "DINGREC2"
+	plainMagic           = "DINGEVT2"
+	maxFrame             = 256 << 10
+	maxData              = 32 << 10
 )
 
 var (
@@ -60,6 +65,7 @@ func (m Metadata) clock(ms int64) time.Time {
 }
 
 type frames struct {
+	legacy  bool
 	cipher  cipher.AEAD
 	index   uint64
 	written int64
@@ -75,7 +81,11 @@ func newCipher(key []byte) (cipher.AEAD, error) {
 
 func (f *frames) aad() []byte {
 	var data [16]byte
-	copy(data[:], encryptedMagic)
+	if f.legacy {
+		copy(data[:], legacyEncryptedMagic)
+	} else {
+		copy(data[:], encryptedMagic)
+	}
 	binary.BigEndian.PutUint64(data[8:], f.index)
 	return data[:]
 }
@@ -101,6 +111,10 @@ func writeHeader(w io.Writer, key, salt []byte) (*frames, error) {
 }
 
 func readHeader(r io.Reader, password string, cached map[[16]byte][]byte) (*frames, error) {
+	return readHeaderWithVault(r, password, cached, nil)
+}
+
+func readHeaderWithVault(r io.Reader, password string, cached map[[16]byte][]byte, vault *cryptox.Vault) (*frames, error) {
 	var magic [8]byte
 	if _, err := io.ReadFull(r, magic[:]); err != nil {
 		return nil, ErrFormat
@@ -108,7 +122,9 @@ func readHeader(r io.Reader, password string, cached map[[16]byte][]byte) (*fram
 	switch string(magic[:]) {
 	case plainMagic:
 		return &frames{}, nil
-	case encryptedMagic:
+	case legacyPlainMagic:
+		return &frames{legacy: true}, nil
+	case encryptedMagic, legacyEncryptedMagic:
 	default:
 		return nil, ErrFormat
 	}
@@ -128,7 +144,16 @@ func readHeader(r io.Reader, password string, cached map[[16]byte][]byte) (*fram
 		if len(cached) >= 8 {
 			return nil, ErrFormat
 		}
-		key = cryptox.DeriveKey(password, salt[:])
+		if vault != nil {
+			var err error
+			key, err = vault.RecordingKey(salt)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if key == nil {
+			key = cryptox.DeriveKey(password, salt[:])
+		}
 		cached[salt] = key
 	}
 	wrapper, err := newCipher(key)
@@ -141,13 +166,62 @@ func readHeader(r io.Reader, password string, cached map[[16]byte][]byte) (*fram
 	}
 	defer clear(dataKey)
 	gcm, err := newCipher(dataKey)
-	return &frames{cipher: gcm}, err
+	return &frames{cipher: gcm, legacy: string(magic[:]) == legacyEncryptedMagic}, err
+}
+
+// V2 keeps each event independently recoverable. JSON starts with '{', while
+// a zero byte marks a raw DEFLATE stream inside the authenticated envelope.
+var compressors = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(io.Discard, flate.BestSpeed)
+	return w
+}}
+
+func compressFrame(data []byte) ([]byte, error) {
+	if len(data) < 160 {
+		return data, nil
+	}
+	var buf bytes.Buffer
+	buf.WriteByte(0)
+	w := compressors.Get().(*flate.Writer)
+	w.Reset(&buf)
+	_, err := w.Write(data)
+	err = errors.Join(err, w.Close())
+	w.Reset(io.Discard)
+	compressors.Put(w)
+	if err != nil {
+		return nil, err
+	}
+	if buf.Len() < len(data) {
+		return buf.Bytes(), nil
+	}
+	return data, nil
+}
+
+func expandFrame(data []byte) ([]byte, error) {
+	src := bytes.NewReader(data)
+	r := flate.NewReader(src)
+	defer r.Close()
+	plain, err := io.ReadAll(io.LimitReader(r, maxFrame+1))
+	if err != nil || src.Len() != 0 || len(plain) > maxFrame {
+		clear(plain)
+		return nil, ErrFormat
+	}
+	return plain, nil
 }
 
 func (f *frames) write(w io.Writer, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
+	}
+	if len(data) > maxFrame {
+		return ErrFormat
+	}
+	if !f.legacy {
+		data, err = compressFrame(data)
+		if err != nil {
+			return err
+		}
 	}
 	if f.cipher != nil {
 		data = f.cipher.Seal(nil, nil, data, f.aad())
@@ -186,6 +260,14 @@ func (f *frames) read(r *bufio.Reader, target any) error {
 		data, err = f.cipher.Open(data[:0], nil, data, f.aad())
 		if err != nil {
 			return ErrPassword
+		}
+		defer clear(data)
+	}
+	if !f.legacy && len(data) > 0 && data[0] == 0 {
+		var err error
+		data, err = expandFrame(data[1:])
+		if err != nil {
+			return err
 		}
 		defer clear(data)
 	}

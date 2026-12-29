@@ -35,7 +35,7 @@ func TestWebConnectionsRejectServerOnlyJumpCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			host := &App{store: store.NewSQLiteStore(db)}
+			host := &App{vault: unlockedTestVault(t), store: store.NewSQLiteStore(db)}
 			jump.ID, jump.Name, jump.Host = "jump", "jump", "192.0.2.1"
 			if err := host.store.Save(jump); err != nil {
 				t.Fatal(err)

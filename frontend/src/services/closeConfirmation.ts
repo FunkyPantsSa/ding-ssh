@@ -11,9 +11,11 @@ export function needsTabConfirmation(): boolean {
   const settings = useSettingsStore()
   return settings.loaded && settings.confirmCloseTab
 }
-export function confirmTabs(count: number, names: string[] = []): Promise<boolean> {
+export function confirmTabs(count: number, names: string[] = [], entireGroup = false): Promise<boolean> {
   if (count < 1) return Promise.resolve(false)
   const targets = names.filter(Boolean).join('、')
+  if (entireGroup) return requestCloseConfirmation(t('确认关闭全部终端'),
+    t('是否关闭「{0}」中的全部 {1} 个终端？这些会话将断开。', [targets, count]))
   const message = t('关闭 {0} 个标签页将终止其中的会话，是否继续？', [count])
   return requestCloseConfirmation(t('确认关闭标签页'), targets ? `${message}\n${targets}` : message)
 }

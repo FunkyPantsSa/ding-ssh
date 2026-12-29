@@ -14,9 +14,18 @@ it('rejects a malformed security response instead of opening the workspace', asy
 })
 
 it('preserves successful and master-password-locked status responses', async () => {
-  const unlocked = {unlocked: true, needsUnlock: false, keyringAvailable: true, masterPasswordEnabled: false}
+  const unlocked = {unlocked: true, needsUnlock: false, keyringAvailable: false, masterPasswordEnabled: true}
   const locked = {...unlocked, unlocked: false, needsUnlock: true, masterPasswordEnabled: true}
   vi.spyOn(securityService, 'getStatus').mockResolvedValueOnce(unlocked).mockResolvedValueOnce(locked)
   await expect(getStartupSecurityStatus()).resolves.toEqual(unlocked)
   await expect(getStartupSecurityStatus()).resolves.toEqual(locked)
+})
+
+it('requires setup for legacy profiles even if their keyring is already unlocked', async () => {
+  vi.spyOn(securityService, 'getStatus').mockResolvedValue({
+    unlocked: true, needsUnlock: false, masterPasswordEnabled: false, keyringAvailable: true,
+  })
+  await expect(getStartupSecurityStatus()).resolves.toMatchObject({
+    unlocked: false, needsUnlock: true, masterPasswordEnabled: false,
+  })
 })

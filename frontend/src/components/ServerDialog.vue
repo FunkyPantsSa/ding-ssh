@@ -2,15 +2,11 @@
 import {GetAgentIdentities} from '../services/backend'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles} from '../services/browser-files'
-import {errorText} from '../i18n'
-
-import {t as $t} from '../i18n'
-
-import {t} from '../i18n'
+import {errorText, t} from '../i18n'
 
 import {computed, onMounted, reactive, ref, watch} from 'vue'
 import Icon from './Icon.vue'
-import {KeyRound, Route, Server} from 'lucide-vue-next'
+import {KeyRound, Route, Server, ShieldCheck, SlidersHorizontal} from 'lucide-vue-next'
 import {sshService} from '../services/ssh'
 import {useCredentialsStore} from '../stores/credentials'
 import {useServersStore} from '../stores/servers'
@@ -26,7 +22,7 @@ import {useSessionsStore} from '../stores/sessions'
 import {useUIStore} from '../stores/ui'
 import type {Credential, ServerNode} from '../types'
 import SearchSelect from './ui/select/SearchSelect.vue'
-import {Button, Dialog, Field, Input, Switch, Textarea} from './ui'
+import {Button, Dialog, Field, Input, PasswordInput, Switch, Textarea} from './ui'
 
 /**
  * editing：编辑对象（null = 新建）。
@@ -56,10 +52,12 @@ async function inspectAgent() {
  try { agentIdentities.value = await GetAgentIdentities({...form}); errorMsg.value = '' }
  catch (e) { errorMsg.value = errorText(e) }
 }
-const keySource = ref<'file' | 'content'>('file')
-const selectedCred = ref('')
-/** 当前选中的凭证 id：用于「私钥内容不展示、保存时按 id 取回」的间接引用。 */
-const credentialsUsed = ref('')
+const keySource = ref<'file' | 'content' | 'stored'>('file')
+// 已保存的私钥只用于构造连接参数，不绑定到文本框。
+const storedKeyContent = ref('')
+const loginEdited = ref(false)
+// 切换连接或主动选择凭证时重建密码框，避免沿用上一次的明文显示状态。
+const passwordFieldKey = ref(0)
 
 const groupOptions = computed(() => {
   const set = new Set<string>()
@@ -177,8 +175,12 @@ watch(
   () => [show.value, props.editing, serialIntent.value] as const,
   ([open, item, intent]) => {
     if (!open) {
+      form.credentialId = undefined
+      form.savedLogin = undefined
       form.password = ''
       form.keyContent = ''
+      form.envVars = {}
+      storedKeyContent.value = ''
       serialOptions.value = defaultSerialOptions()
       return
     }
@@ -196,9 +198,11 @@ watch(
     errorMsg.value = ''
     testMsg.value = ''
     testOk.value = false
-    keySource.value = editing?.keyContent ? 'content' : 'file'
-    selectedCred.value = ''
-    credentialsUsed.value = ''
+    loginEdited.value = false
+    passwordFieldKey.value++
+    storedKeyContent.value = editing?.keyContent ?? ''
+    keySource.value = storedKeyContent.value || editing?.savedLogin?.hasKey ? 'stored' : 'file'
+    agentIdentities.value = []
     const preset = (props.defaultGroup ?? '').trim()
     const presetGroup = preset === 'all' ? '' : preset
     Object.assign(form, {
@@ -208,7 +212,9 @@ watch(
       host: editing?.host ?? '',
       port: editing?.port ?? 22,
       user: editing?.user ?? 'root',
-      authType: editing?.authType ?? 'password',
+      authType: editing?.authType || 'password',
+      credentialId: editing?.credentialId,
+      savedLogin: editing?.savedLogin,
       sudoAutoFill: editing?.sudoAutoFill ?? false,
       sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(editing?.sudoAutoSubmitDelaySeconds),
       identityFiles: [...(editing?.identityFiles ?? [])],
@@ -222,52 +228,44 @@ watch(
       importSource: editing?.importSource,
       password: editing?.password ?? '',
       keyPath: editing?.keyPath ?? '',
-      keyContent: editing?.keyContent ?? '',
+      keyContent: '',
       bgImage: editing?.bgImage ?? '',
       blurAmount: editing?.blurAmount ?? 12,
-      envVars: {},
+      envVars: {...editing?.envVars},
     })
     syncGroupFromForm(form.group)
     advancedOpen.value = configuredAdvanced.value
   },
+  {immediate: true},
 )
 
 async function pickKeyFile() {
   try {
     if (isWebMode()) {
       const [file] = await chooseBrowserFiles()
-      if (file) { form.keyContent = await file.text(); form.keyPath = ''; keySource.value = 'content'; clearCredentialRef() }
+      if (file) {
+        form.keyContent = await file.text()
+        if (form.credentialId) form.password = ''
+        form.savedLogin = undefined
+        form.keyPath = ''
+        keySource.value = 'content'
+        clearCredentialRef()
+      }
       return
     }
     const path = await sshService.selectKeyFile()
-    if (path) form.keyPath = path
+    if (path && path !== form.keyPath) {
+      if (form.credentialId) form.password = ''
+      form.savedLogin = undefined
+      form.keyPath = path
+      clearCredentialRef()
+    }
   } catch (e) {
     errorMsg.value = errorText(e)
   }
 }
 
-/**
- * 解析私钥内容：优先用表单里用户自己粘贴的内容（编辑既有服务器时会回填），
- * 否则回退到「所选用保存凭证」里的私钥明文。
- *
- * 这样表单 / DOM 上永远不会出现凭证的私钥，而保存结果与直接粘贴凭证私钥完全一致。
- */
-function resolveKeyContent(): string {
-  const typed = (form.keyContent ?? '').trim()
-  if (typed) return typed
-  if (!credentialsUsed.value) return ''
-  const c = credentials.list.find((x) => x.id === credentialsUsed.value)
-  return (c?.keyContent ?? '').trim()
-}
-
-/**
- * 校验并构造待保存 / 待测试的服务器节点。
- *
- * - requireName：保存时需要名称，测试连接只关心登录凭据（主机 / 用户名 / 密码 / 私钥）。
- * - 私钥内容在此解析：既支持表单里粘贴的内容，也支持「所选凭证」里的私钥明文
- *   （resolveKeyContent 负责按 id 取回），同时不把明文写回 form，避免出现在 DOM 上。
- * - 校验失败时写入 errorMsg 并返回 null。
- */
+// 保存和测试使用同一份登录信息，凭证库的修改不会自动覆盖连接。
 function buildPayload(requireName: boolean): ServerNode | null {
   if (requireName && !form.name.trim()) {
     errorMsg.value = t("请填写名称")
@@ -304,7 +302,7 @@ function buildPayload(requireName: boolean): ServerNode | null {
     knownHostsSources: form.knownHostsSources?.filter(Boolean),
     sudoAutoSubmitDelaySeconds: normalizeSudoAutoSubmitDelaySeconds(form.sudoAutoSubmitDelaySeconds),
   }
-  if (form.authType === 'password' && !form.password) {
+  if (form.authType === 'password' && !form.password && !form.savedLogin?.hasPassword) {
     errorMsg.value = t("请填写密码")
     return null
   }
@@ -317,9 +315,9 @@ function buildPayload(requireName: boolean): ServerNode | null {
       // 文件来源：清掉可能残留的粘贴内容，优先用文件。
       node.keyContent = ''
     } else {
-      const content = resolveKeyContent()
-      if (!content) {
-        errorMsg.value = usingStoredKeyContent.value
+      const content = keySource.value === 'stored' ? storedKeyContent.value : form.keyContent?.trim()
+      if (!content?.trim() && !(keySource.value === 'stored' && form.savedLogin?.hasKey)) {
+        errorMsg.value = keySource.value === 'stored'
           ? t("所选凭证的私钥内容为空，请重新选择或粘贴私钥")
           : t("请粘贴私钥内容")
         return null
@@ -327,6 +325,10 @@ function buildPayload(requireName: boolean): ServerNode | null {
       node.keyContent = content
       node.keyPath = ''
     }
+  } else {
+    node.keyPath = ''
+    node.keyContent = ''
+    if (form.authType !== 'password') node.password = ''
   }
   return node
 }
@@ -447,62 +449,89 @@ async function testConnection() {
   }
 }
 
-/**
- * 从已保存凭证填充表单。
- *
- * 关键约束（需求：选择凭证时不展示私钥）：凭证里可能保存着私钥内容，这里只复制
- * 「用户名 / 认证方式 / 私钥文件路径 / 口令」，**绝不把凭证的私钥明文写进 form.keyContent**，
- * 因此界面上不会出现任何私钥文本。
- *   - 凭证带私钥文件路径 → 表单沿用该路径（keyContent 保持为空）；
- *   - 凭证只有私钥内容 → 表单只看得到「已使用保存的私钥」提示，明文留在凭证明文库里，
- *     由 credentialsUsed 标记在保存时从所选凭证取回。
- */
-function applyCredential(id: string) {
-  const c = credentials.list.find((x) => x.id === id)
-  if (!c) return
-  credentialsUsed.value = id
-  form.user = c.user
-  form.keyPath = ''
-  form.keyContent = '' // 私钥明文永不落到表单 / DOM 上
-  if (c.authType === 'privateKey') {
-    form.authType = 'privateKey'
-    form.password = c.password || ''
-    form.keyPath = c.keyPath || ''
-    // 凭证只存了私钥内容（没有文件路径）时切到「粘贴内容」分支：
-    // 界面显示的是「已使用保存的私钥」提示，明文不展示，保存时按凭证 id 取回。
-    keySource.value = c.keyPath ? 'file' : 'content'
-  } else {
-    form.authType = 'password'
-    form.password = c.password || ''
-    keySource.value = 'file'
+const selectedCredential = computed(() => credentials.list.find(c => c.id === form.credentialId))
+const credentialOptions = computed(() => [
+  {value: '', label: t('手动输入')},
+  ...(form.credentialId && !selectedCredential.value ? [{
+    value: form.credentialId, label: credentials.loaded ? t('原凭证不可用') : t('加载中…'), disabled: true,
+  }] : []),
+  ...credentials.list.map(c => ({
+    value: c.id, label: `${c.name}（${c.user} · ${c.authType === 'privateKey' ? t('私钥') : t('密码')}）`,
+  })),
+])
+
+function matchesLogin(c: Credential) {
+  if (form.savedLogin || c.savedLogin) {
+    return form.savedLogin?.source === 'credential' && form.savedLogin.id === c.id
   }
+  if (form.user !== c.user || form.authType !== (c.authType || 'password') || (form.password ?? '') !== (c.password ?? '')) return false
+  if (form.authType === 'password') return !!c.password
+  if (c.keyPath) return keySource.value === 'file' && form.keyPath === c.keyPath
+  return keySource.value === 'stored' && !!storedKeyContent.value && storedKeyContent.value.trim() === c.keyContent?.trim()
 }
 
-/** 清除凭证引用（用户改用手填内容时调用）。 */
-function clearCredentialRef() {
-  credentialsUsed.value = ''
-}
-
-/** 凭证下拉里的说明文案：明确标注认证方式（私钥类凭证不会展示私钥内容）。 */
-function credentialLabel(c: Credential): string {
-  const kind = c.authType === 'privateKey' ? t("私钥") : t("密码")
-  return `${c.name}（${c.user} · ${kind}）`
-}
-
-/** 当前是否正在使用「只有私钥内容」的保存凭证（此时表单不展示私钥明文）。 */
-const usingStoredKeyContent = computed(() => {
-  if (!credentialsUsed.value || form.authType !== 'privateKey') return false
-  const c = credentials.list.find((x) => x.id === credentialsUsed.value)
-  return !!c && !c.keyPath && !form.keyPath
+const credentialHint = computed(() => {
+  if (!credentials.loaded) return ''
+  if (form.credentialId) {
+    if (!selectedCredential.value) return t('原凭证不可用，仍使用此连接保存的登录信息。')
+    if (form.savedLogin?.source === 'server') return t('此连接使用保存时的登录信息。重新选择凭证可更新登录信息。')
+    if (!matchesLogin(selectedCredential.value)) return t('凭证与此连接保存的登录信息不同。重新选择凭证可更新登录信息。')
+  } else if (form.id && !loginEdited.value) {
+    // 旧版只存了副本，值相同也不能证明用户选择过该凭证。
+    const matches = credentials.list.filter(matchesLogin)
+    if (matches.length === 1) return t('登录信息与「{0}」一致。选择该凭证可记录来源。', [matches[0]!.name])
+  }
+  return ''
 })
 
-/** 私钥来源切换：手动选择来源即视为脱离凭证（避免两个来源互相覆盖）。 */
-function setKeySource(src: 'file' | 'content') {
-  keySource.value = src
-  if (src === 'content' && usingStoredKeyContent.value) {
-    // 从「用保存的私钥」切到「手动粘贴」：清掉引用，要求用户填入内容
-    credentialsUsed.value = ''
-  }
+function editPassword() {
+  const login = form.savedLogin
+  if (login) form.savedLogin = login.hasKey ? {...login, hasPassword: false} : undefined
+  clearCredentialRef()
+}
+
+function clearCredentialRef() {
+  form.credentialId = undefined
+  loginEdited.value = true
+}
+
+function applyCredential(id: string) {
+  if (!id && !form.credentialId) return
+  const c = id ? credentials.list.find(item => item.id === id) : undefined
+  if (id && !c) return
+  passwordFieldKey.value++
+  loginEdited.value = true
+  form.savedLogin = c?.savedLogin
+  form.credentialId = c?.id
+  form.user = c?.user ?? form.user
+  if (c) form.authType = c.authType || 'password'
+  form.password = c?.password ?? ''
+  form.keyPath = c?.authType === 'privateKey' ? c.keyPath ?? '' : ''
+  form.keyContent = ''
+  const inlineKey = c?.authType === 'privateKey' && !c.keyPath
+  storedKeyContent.value = inlineKey ? c.keyContent?.trim() ?? '' : ''
+  keySource.value = inlineKey ? 'stored' : 'file'
+}
+
+function setAuthType(type: string) {
+  if (type === form.authType) return
+  clearCredentialRef()
+  form.savedLogin = undefined
+  form.authType = type
+  form.password = ''
+  form.keyPath = ''
+  form.keyContent = ''
+  storedKeyContent.value = ''
+  keySource.value = 'file'
+}
+
+function setKeySource(source: 'file' | 'content') {
+  if (source === keySource.value) return
+  form.savedLogin = undefined
+  if (form.credentialId) form.password = ''
+  clearCredentialRef()
+  storedKeyContent.value = ''
+  keySource.value = source
 }
 
 function close() {
@@ -515,70 +544,60 @@ onMounted(() => {
 </script>
 
 <template>
-  <Dialog v-model="show" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑连接') : t('新建会话')" :width="560" :close-disabled="saving || testing">
-    <div class="flex flex-col gap-4">
-      <fieldset v-if="serial.enabled && !serialIntent">
-        <legend class="field-label">{{ t('连接类型') }}</legend>
-        <div class="flex flex-wrap gap-4 mt-1.5">
-          <label class="inline-flex items-center gap-2 text-sm">
-            <input name="connection-protocol" type="radio" value="ssh" :checked="protocol === 'ssh'" :disabled="!!editing || saving" @change="switchProtocol('ssh')" />
-            SSH
-          </label>
-          <label class="inline-flex items-center gap-2 text-sm">
-            <input name="connection-protocol" type="radio" value="serial" :checked="protocol === 'serial'" :disabled="!!editing || saving" @change="switchProtocol('serial')" />
-            {{ t('串口') }}
-          </label>
+  <Dialog v-model="show" initial-focus="#server-name" :title="serialIntent ? t(serialIntent.mode === 'modify' ? '修改参数' : '复制连接参数') : editing ? t('编辑连接') : t('新建会话')" :width="608" scroll-body :close-disabled="saving || testing">
+    <div class="server-editor">
+      <section class="editor-section" aria-labelledby="server-connection-title">
+        <div class="section-header">
+          <h3 id="server-connection-title" class="section-heading">
+            <Server :size="16" aria-hidden="true" />{{ t('连接信息') }}
+          </h3>
+          <fieldset v-if="serial.enabled && !serialIntent && !editing" class="protocol-picker">
+            <legend class="sr-only">{{ t('连接类型') }}</legend>
+            <label>
+              <input name="connection-protocol" type="radio" value="ssh" :checked="protocol === 'ssh'" :disabled="saving" @change="switchProtocol('ssh')" />
+              SSH
+            </label>
+            <label>
+              <input name="connection-protocol" type="radio" value="serial" :checked="protocol === 'serial'" :disabled="saving" @change="switchProtocol('serial')" />
+              {{ t('串口') }}
+            </label>
+          </fieldset>
+          <span v-else class="section-note">{{ protocol === 'ssh' ? 'SSH' : t('串口') }}</span>
+          <span class="section-hint">{{ t('带 * 的项目为保存时必填') }}</span>
         </div>
-      </fieldset>
-      <section class="space-y-3" aria-labelledby="server-connection-title">
-        <div class="flex items-baseline justify-between gap-2">
-          <h3 id="server-connection-title" class="section-heading">{{ t('连接信息') }}</h3>
-          <span class="text-xs text-mist">{{ t('带 * 的项目为保存时必填') }}</span>
-        </div>
-        <Field :label="t('名称')" html-for="server-name" required>
-          <Input id="server-name" v-model="form.name" required :placeholder="t(protocol === 'serial' ? '例如：设备控制台' : '例如：生产服务器')" autocomplete="off" />
-        </Field>
-          <div>
+
+        <div class="paired-fields">
+          <Field :label="t('名称')" html-for="server-name" required>
+            <Input id="server-name" v-model="form.name" required :placeholder="t(protocol === 'serial' ? '例如：设备控制台' : '例如：生产服务器')" autocomplete="off" />
+          </Field>
+          <div class="grid min-w-0 gap-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="field-label">{{ $t('分组（可选）') }}</span>
-              <div class="flex gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="groupMode === 'select' ? 'secondary' : 'ghost'"
-                  :aria-pressed="groupMode === 'select'"
-                  @click="groupMode = 'select'"
-                >{{ $t('选择已有') }}</Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="groupMode === 'create' ? 'secondary' : 'ghost'"
-                  :aria-pressed="groupMode === 'create'"
-                  @click="groupMode = 'create'"
-                >{{ $t('新建分组') }}</Button>
-              </div>
+              <label class="field-caption" for="server-group">{{ t('分组（可选）') }}</label>
+              <button type="button" class="text-action" @click="groupMode = groupMode === 'select' ? 'create' : 'select'">
+                {{ groupMode === 'select' ? t('新建分组') : t('选择已有') }}
+              </button>
             </div>
             <SearchSelect
               v-if="groupMode === 'select'"
+              id="server-group"
               v-model="selectedGroup"
-              class="mt-1"
-              :aria-label="$t('连接分组')"
+              :aria-label="t('连接分组')"
               :options="[{value: '', label: t('未分组')}, ...groupOptions.map(g => ({value: g, label: g}))]"
             />
             <Input
               v-else
+              id="server-group"
               v-model="newGroupName"
-              type="text"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"
               name="ding-ssh-new-group"
-              class="mt-1"
-              :aria-label="$t('新分组名称')"
-              :placeholder="$t('输入新分组名称')"
+              :aria-label="t('新分组名称')"
+              :placeholder="t('输入新分组名称')"
             />
           </div>
+        </div>
         <SerialFields v-if="protocol === 'serial'" v-model="serialOptions" />
         <div v-else class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
           <Field :label="t('主机 / IP')" html-for="server-host" required>
@@ -591,104 +610,92 @@ onMounted(() => {
       </section>
 
       <template v-if="protocol === 'ssh'">
-      <section class="space-y-3 border-t border-[var(--line)] pt-3" aria-labelledby="server-login-title">
-        <h3 id="server-login-title" class="section-heading">{{ t('登录认证') }}</h3>
-        <div class="login-fields grid gap-3">
-          <Field :label="t('用户名')" html-for="server-user" required>
-            <Input id="server-user" v-model="form.user" required placeholder="root" autocomplete="off" />
+      <section class="editor-section" aria-labelledby="server-login-title">
+        <div class="section-header">
+          <h3 id="server-login-title" class="section-heading">
+            <KeyRound :size="16" aria-hidden="true" />{{ t('登录认证') }}
+          </h3>
+          <span v-if="selectedCredential" class="section-note">{{ t('已保存凭证') }}</span>
+          <span v-else-if="!form.credentialId && !credentials.list.length && (form.authType === 'password' || form.authType === 'privateKey')" class="section-note">{{ t('手动输入') }}</span>
+        </div>
+        <div class="paired-fields">
+          <Field v-if="credentials.list.length || form.credentialId" :label="t('凭证来源')" html-for="server-credential">
+            <SearchSelect id="server-credential" :model-value="form.credentialId ?? ''" :options="credentialOptions"
+              :aria-describedby="credentialHint ? 'credential-hint' : undefined" @update:model-value="applyCredential" />
           </Field>
-          <Field v-if="credentials.list.length" :label="$t('使用已保存凭证（可选）')" html-for="server-credential">
-            <SearchSelect
-              id="server-credential"
-              v-model="selectedCred"
-              :options="[{value: '', label: t('— 不使用 —')}, ...credentials.list.map(c => ({value: c.id, label: credentialLabel(c)}))]"
-              @update:model-value="applyCredential"
-            />
+          <Field :label="t('用户名')" html-for="server-user" required>
+            <Input id="server-user" v-model="form.user" required placeholder="root" autocomplete="off" @update:model-value="clearCredentialRef" />
           </Field>
         </div>
+        <p v-if="credentialHint" id="credential-hint" class="text-xs text-mist break-words" role="status">{{ credentialHint }}</p>
 
-        <div>
-          <span class="field-label">{{ $t('认证方式') }}</span>
-          <div class="seg mt-1">
-            <button type="button" :class="form.authType === 'password' ? 'active' : ''" :aria-pressed="form.authType === 'password'" @click="form.authType = 'password'">{{ $t('密码') }}</button>
-            <button type="button" :class="form.authType === 'privateKey' ? 'active' : ''" :aria-pressed="form.authType === 'privateKey'" @click="form.authType = 'privateKey'">{{ $t('私钥') }}</button>
-            <button v-if="!isWebMode()" type="button" :class="form.authType === 'agent' ? 'active' : ''" @click="form.authType = 'agent'">SSH Agent</button>
-            <button v-if="!isWebMode()" type="button" :class="form.authType === 'auto' ? 'active' : ''" @click="form.authType = 'auto'">{{ $t('自动选择') }}</button>
+        <div class="method-row">
+          <span class="field-caption">{{ t('认证方式') }}</span>
+          <div class="seg" role="group" :aria-label="t('认证方式')">
+            <button type="button" :class="{active: form.authType === 'password'}" :aria-pressed="form.authType === 'password'" @click="setAuthType('password')">{{ t('密码') }}</button>
+            <button type="button" :class="{active: form.authType === 'privateKey'}" :aria-pressed="form.authType === 'privateKey'" @click="setAuthType('privateKey')">{{ t('私钥') }}</button>
+            <button v-if="!isWebMode()" type="button" :class="{active: form.authType === 'agent'}" :aria-pressed="form.authType === 'agent'" @click="setAuthType('agent')">SSH Agent</button>
+            <button v-if="!isWebMode()" type="button" :class="{active: form.authType === 'auto'}" :aria-pressed="form.authType === 'auto'" @click="setAuthType('auto')">{{ t('自动选择') }}</button>
           </div>
         </div>
 
         <div v-if="!isWebMode() && (form.authType === 'agent' || form.authType === 'auto')" class="space-y-3">
-          <Field :label="$t('Agent 地址（留空使用系统默认）')"><Input v-model="form.identityAgent" placeholder="SSH_AUTH_SOCK / Windows OpenSSH Agent" /></Field>
-          <Field :label="$t('身份文件（每行一个路径）')"><Textarea :model-value="(form.identityFiles ?? []).join('\n')" @update:model-value="value => form.identityFiles = String(value).split('\n').filter(Boolean)" /></Field>
-          <Button size="sm" @click="inspectAgent">{{ $t('查看 Agent 公钥') }}</Button>
+          <Field :label="t('Agent 地址（留空使用系统默认）')"><Input v-model="form.identityAgent" placeholder="SSH_AUTH_SOCK / Windows OpenSSH Agent" /></Field>
+          <Field :label="t('身份文件（每行一个路径）')"><Textarea :model-value="(form.identityFiles ?? []).join('\n')" @update:model-value="value => form.identityFiles = String(value).split('\n').filter(Boolean)" /></Field>
+          <Button size="sm" @click="inspectAgent">{{ t('查看 Agent 公钥') }}</Button>
           <p v-for="identity in agentIdentities" :key="identity.fingerprint" class="text-xs break-all select-text">{{ identity.keyType }} · {{ identity.fingerprint }}</p>
-          <label class="flex items-center gap-2 text-sm"><input v-model="form.identitiesOnly" type="checkbox" />{{ $t('仅使用指定身份（IdentitiesOnly）') }}</label>
+          <label class="flex items-center gap-2 text-sm"><input v-model="form.identitiesOnly" type="checkbox" />{{ t('仅使用指定身份（IdentitiesOnly）') }}</label>
         </div>
 
-        <Field v-if="form.authType === 'password'" :label="$t('密码')" html-for="server-password" required>
-          <Input id="server-password" required v-model="form.password" type="password" :placeholder="$t('登录密码')" autocomplete="current-password" />
-        </Field>
-
-        <div v-else-if="form.authType === 'privateKey'" class="space-y-3">
-          <div>
-            <span class="field-label">{{ $t('私钥来源') }}</span>
-            <div class="mt-1 flex gap-2">
-              <Button
-                class="flex-1"
-                :variant="keySource === 'file' ? 'secondary' : 'ghost'"
-                :aria-pressed="keySource === 'file'"
-                @click="setKeySource('file')"
-              >{{ $t('密钥文件') }}</Button>
-              <Button
-                class="flex-1"
-                :variant="keySource === 'content' ? 'secondary' : 'ghost'"
-                :aria-pressed="keySource === 'content'"
-                @click="setKeySource('content')"
-              >{{ $t('粘贴内容') }}</Button>
-            </div>
+        <template v-if="form.authType === 'privateKey'">
+          <div v-if="keySource === 'stored'" class="stored-key">
+            <Icon name="lock" :size="14" />{{ t('已使用保存的私钥') }}
+            <button class="text-action ml-auto" type="button" @click="setKeySource('content')">{{ t('更换私钥') }}</button>
           </div>
-
-          <Field v-if="keySource === 'file'" :label="$t('私钥文件')" html-for="server-key-path" required>
-            <div class="flex gap-2">
-              <Input id="server-key-path" aria-required="true" v-model="form.keyPath" readonly class="flex-1" placeholder="~/.ssh/id_rsa" />
-              <Button variant="secondary" size="sm" @click="pickKeyFile">{{ $t('选择…') }}</Button>
+          <template v-else>
+            <div class="method-row">
+              <span class="field-caption">{{ t('私钥来源') }}</span>
+              <div class="seg" role="group" :aria-label="t('私钥来源')">
+                <button type="button" :class="{active: keySource === 'file'}" :aria-pressed="keySource === 'file'" @click="setKeySource('file')">{{ t('密钥文件') }}</button>
+                <button type="button" :class="{active: keySource === 'content'}" :aria-pressed="keySource === 'content'" @click="setKeySource('content')">{{ t('粘贴内容') }}</button>
+              </div>
             </div>
+            <Field v-if="keySource === 'file'" :label="t('私钥文件')" html-for="server-key-path" required>
+              <div class="flex gap-2">
+                <Input id="server-key-path" aria-required="true" v-model="form.keyPath" readonly class="flex-1" placeholder="~/.ssh/id_rsa" />
+                <Button variant="secondary" size="sm" @click="pickKeyFile">{{ t('选择…') }}</Button>
+              </div>
+            </Field>
+            <Field v-else :label="t('私钥内容')" html-for="server-key-content" required>
+              <Textarea
+                id="server-key-content" data-sensitive
+                required
+                v-model="form.keyContent"
+                rows="5"
+                spellcheck="false"
+                autocomplete="off"
+                class="font-mono"
+                :aria-label="t('私钥内容')"
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
+                @update:model-value="clearCredentialRef"
+              />
+            </Field>
+          </template>
+          <Field :label="t('私钥口令（可选）')" html-for="server-key-passphrase">
+            <PasswordInput :key="passwordFieldKey" id="server-key-passphrase" v-model="form.password" :saved-login="form.savedLogin" passphrase
+              :placeholder="t('加密私钥的 passphrase')" @update:model-value="editPassword" />
           </Field>
-
-          <Field v-else :label="t('私钥内容')" :html-for="usingStoredKeyContent ? undefined : 'server-key-content'" required>
-            <div
-              v-if="usingStoredKeyContent"
-              class="mt-1 rounded-md border border-[var(--field-border)] bg-[var(--hover)] px-3 py-3 text-[12px] leading-relaxed text-slate-400"
-            >
-              <div class="flex items-center gap-2 text-[var(--foreground)]">
-                <Icon name="lock" :size="13" />{{ $t('已使用保存的私钥') }}</div>
-              <p class="mt-1">{{ $t('私钥内容保存在凭据库中，出于安全考虑不在界面上回显；保存后会自动写入该服务器。\n              需要换成别的私钥时，切换上方「密钥文件」，或重新选择 / 粘贴内容。') }}</p>
-            </div>
-            <Textarea
-              v-else
-              id="server-key-content"
-              required
-              v-model="form.keyContent"
-              rows="7"
-              spellcheck="false"
-              autocomplete="off"
-              class="mt-1 font-mono"
-              :aria-label="$t('私钥内容')"
-              placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
-              @input="clearCredentialRef"
-            />
-          </Field>
-
-          <Field :label="$t('私钥口令（可选）')" html-for="server-key-passphrase">
-            <Input id="server-key-passphrase" v-model="form.password" type="password" :placeholder="$t('加密私钥的 passphrase')" autocomplete="current-password" />
-          </Field>
-        </div>
+        </template>
+        <Field v-else-if="form.authType === 'password'" :label="t('密码')" html-for="server-password" required>
+          <PasswordInput :key="passwordFieldKey" id="server-password" v-model="form.password" :saved-login="form.savedLogin" :required="!form.savedLogin?.hasPassword"
+            :placeholder="t('登录密码')" @update:model-value="editPassword" />
+        </Field>
       </section>
 
-      <div class="sudo-setting space-y-2" :class="{'sudo-suggestion': suggestSudo}">
+      <section class="editor-section sudo-setting" aria-labelledby="sudo-title">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
-            <label for="server-sudo-autofill" class="section-heading">{{ t('sudo 自动填写密码') }}</label>
+            <label id="sudo-title" for="server-sudo-autofill" class="section-heading"><ShieldCheck :size="16" aria-hidden="true" />{{ t('sudo 自动填写密码') }}</label>
             <p v-if="suggestSudo" id="server-sudo-suggestion" class="text-xs">
               {{ t('使用 {0} 登录。要为 sudo -i 开启密码助手吗？', [form.user.trim()]) }}
             </p>
@@ -703,14 +710,14 @@ onMounted(() => {
           <Input id="server-sudo-delay" v-model.number="form.sudoAutoSubmitDelaySeconds" type="number" :min="MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :max="MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS" :step="1" :disabled="form.jumpServerMode" aria-describedby="server-sudo-delay-hint" class="max-w-16" />
           <span id="server-sudo-delay-hint" class="text-xs text-mist">{{ t('{0}–{1} 秒', [MIN_SUDO_AUTO_SUBMIT_DELAY_SECONDS, MAX_SUDO_AUTO_SUBMIT_DELAY_SECONDS]) }}</span>
         </div>
-      </div>
+      </section>
 
-      <div class="server-advanced">
+      <div class="editor-section server-advanced">
         <button type="button" class="server-advanced-toggle" aria-controls="ssh-advanced" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+          <span class="section-heading"><SlidersHorizontal :size="16" aria-hidden="true" />{{ t('高级设置') }}</span>
+          <span v-if="!advancedOpen" class="server-advanced-hint">{{ t('跳板机 · 主机密钥') }}</span>
+          <span v-if="!advancedOpen && configuredAdvanced" class="section-note">{{ t('已配置') }}</span>
           <Icon name="chevron-down" :size="14" extra-class="advanced-chevron" />
-          <span>{{ $t('高级设置') }}</span>
-          <span v-if="!advancedOpen" class="server-advanced-hint">{{ $t('跳板机 · 主机密钥') }}</span>
-          <span v-if="!advancedOpen && configuredAdvanced" class="server-advanced-badge">{{ $t('已配置') }}</span>
         </button>
         <div id="ssh-advanced" v-show="advancedOpen" class="server-advanced-body">
           <section class="advanced-group" aria-labelledby="jumpserver-title">
@@ -769,16 +776,15 @@ onMounted(() => {
       </div>
 
       </template>
-
-      <p v-if="errorMsg" class="text-xs text-rose-400 break-all" role="alert">{{ errorMsg }}</p>
-      <p v-else-if="testMsg" class="text-xs break-all" :class="testOk ? 'text-[var(--success)]' : 'text-rose-400'" role="status">
-        <Icon :name="testOk ? 'check' : 'alert'" :size="13" />
-        {{ testMsg }}
-      </p>
     </div>
 
     <template #footer>
-      <Button variant="ghost" :disabled="saving || testing" @click="close">{{ $t('取消') }}</Button>
+      <p v-if="errorMsg" class="form-message text-[var(--destructive)]" role="alert">{{ errorMsg }}</p>
+      <p v-else-if="testMsg" class="form-message" :class="testOk ? 'text-[var(--success)]' : 'text-[var(--destructive)]'" role="status">
+        <Icon :name="testOk ? 'check' : 'alert'" :size="13" />
+        {{ testMsg }}
+      </p>
+      <Button variant="ghost" :disabled="saving || testing" @click="close">{{ t('取消') }}</Button>
       <Button variant="ghost" :loading="testing" :disabled="testing || saving" @click="testConnection">
         <Icon v-if="!testing && protocol === 'ssh'" name="activity" :size="14" />
         {{ protocol === 'serial' ? t(serialIntent?.mode === 'modify' ? '应用并重新打开' : '仅连接') : testing ? t('测试中…') : t('测试连接') }}
@@ -787,49 +793,80 @@ onMounted(() => {
         {{ saving ? t('保存中…') : t('保存') }}
       </Button>
       <Button v-if="!serialIntent" variant="primary" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(true)">
-        <Icon v-if="!saving" name="check" :size="14" />{{ $t('保存并连接') }}</Button>
+        <Icon v-if="!saving" name="check" :size="14" />{{ t('保存并连接') }}</Button>
     </template>
   </Dialog>
 </template>
 
 <style scoped>
-.section-heading { font-size: var(--text-sm); font-weight: 600; color: var(--foreground); }
-.login-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
-.sudo-setting { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); }
-.sudo-suggestion { border-color: var(--accent-border); background: var(--primary-weak); }
-.sudo-suggestion p { margin-top: 3px; color: var(--foreground-secondary); }
-.server-advanced { border-top: 1px solid var(--line); }
+.form-message { flex-basis: 100%; max-height: 15vh; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-xs); }
+.form-message :deep(svg) { display: inline; vertical-align: text-bottom; }
+.server-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.editor-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-window);
+  background: color-mix(in srgb, var(--surface-raised-bg) 50%, transparent);
+}
+.section-header, .section-heading, .method-row, .protocol-picker, .protocol-picker label, .stored-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.section-header, .method-row, .method-row .seg { flex-wrap: wrap; }
+.section-heading { font-size: var(--text-md); font-weight: 600; color: var(--foreground); }
+.section-heading svg, .text-action { color: var(--primary); }
+.section-note {
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+  background: var(--primary-weak);
+  color: var(--foreground);
+  font-size: var(--text-2xs);
+}
+.section-hint { margin-left: auto; font-size: var(--text-xs); color: var(--muted-foreground); }
+.protocol-picker { gap: 14px; margin-left: 8px; min-width: 0; }
+.protocol-picker label { gap: 5px; cursor: pointer; }
+.protocol-picker input { accent-color: var(--primary); }
+.paired-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 12px;
+}
+.editor-section :deep(.ui-field) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.editor-section :deep(.ui-input-wrap:not(:hover, :focus-within) .ui-input-clear) { opacity: 0; pointer-events: none; }
+.field-caption, .text-action { font-size: var(--text-xs); font-weight: 500; }
+.field-caption { color: var(--foreground-secondary); }
+.text-action:hover { text-decoration: underline; }
+.method-row { column-gap: 14px; }
+.method-row .seg button.active { font-weight: 600; }
+.stored-key { border-radius: var(--radius-control); background: var(--hover); padding: 8px 10px; font-size: var(--text-xs); }
+.sudo-setting { gap: 8px; }
+.sudo-setting label.section-heading { cursor: pointer; }
+.sudo-setting p { margin: 3px 0 0 24px; color: var(--muted-foreground); }
+.sudo-setting > div + div { padding-left: 24px; }
+.server-advanced { padding-block: 0; gap: 0; }
 .server-advanced-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 9px 2px;
-  font-size: 12.5px;
-  color: var(--foreground-secondary);
+  padding-block: 12px;
   text-align: left;
 }
-.server-advanced-toggle:hover { color: var(--foreground); }
+.server-advanced-toggle:hover .section-heading { color: var(--primary); }
 .advanced-chevron { color: var(--muted-foreground); transform: rotate(-90deg); transition: transform 160ms ease; }
-.server-advanced-toggle[aria-expanded='true'] .advanced-chevron { transform: rotate(0deg); }
-.server-advanced-hint { margin-left: auto; font-size: 11.5px; color: var(--muted-foreground); }
-.server-advanced-badge {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  font-size: 10.5px;
-  color: var(--accent-bg);
-  background: var(--primary-weak);
-}
-.server-advanced-body { display: grid; gap: 12px; padding: 2px 0 4px; }
+.server-advanced-toggle[aria-expanded='true'] .advanced-chevron { transform: rotate(0deg); margin-left: auto; }
+.server-advanced-hint { margin-left: auto; font-size: var(--text-xs); color: var(--muted-foreground); }
+.server-advanced-body { display: grid; gap: 14px; padding-bottom: 14px; }
 .advanced-group {
   display: grid;
   min-width: 0;
   gap: 9px;
-  padding: 14px 16px;
-  border-radius: var(--radius-window);
-  border: 1px solid color-mix(in srgb, var(--foreground) 17%, transparent);
-  background: color-mix(in srgb, var(--surface-raised-bg) 60%, transparent);
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .advanced-header, .advanced-title, .hop-row {
   display: flex;

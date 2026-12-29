@@ -1,13 +1,14 @@
-import {computed, onUnmounted, ref, shallowRef, watch} from 'vue'
+import {computed, onUnmounted, ref, watch} from 'vue'
 import {GetIdleLockState, ReportWorkspaceActivity, SetIdleLockMinutes} from '../../bindings/ding-ssh/internal/apphost/app'
 import type {IdleLockState} from '../../bindings/ding-ssh/internal/apphost/models'
 import {EventsOn} from '../services/desktop'
 import {isWebMode} from '../services/web-runtime'
 
-const state = shallowRef<IdleLockState>()
+import {idleState as state, idleLocked} from './idleState'
+
+export {idleLocked}
 const checking = ref(false)
 export const idleMinutes = computed(() => state.value?.minutes ?? 0)
-export const idleLocked = computed(() => !!state.value?.locked)
 export const workspaceShielded = computed(() => checking.value || idleLocked.value)
 
 function apply(next: IdleLockState) {

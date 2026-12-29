@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ding-ssh/internal/appdir"
+	"ding-ssh/internal/cryptox"
 	"ding-ssh/internal/models"
 )
 
@@ -49,4 +50,18 @@ func TestVaultInitializationFailureBlocksSecretWrites(t *testing.T) {
 	if err := app.DeleteCredential("blocked"); err == nil {
 		t.Error("credential deletion accepted after vault failure")
 	}
+}
+
+func unlockedTestVault(t *testing.T) *cryptox.Vault {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv(appdir.EnvDevConfigDir, dir)
+	v, err := cryptox.OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := v.EnableMasterPassword("test-only"); err != nil {
+		t.Fatal(err)
+	}
+	return v
 }

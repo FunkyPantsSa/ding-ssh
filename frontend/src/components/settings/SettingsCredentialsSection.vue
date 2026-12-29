@@ -16,6 +16,8 @@ const {
   editing,
   revealId,
   revealKey,
+  revealPassword,
+  hide,
   copiedId,
   openNew,
   openEdit,
@@ -53,16 +55,18 @@ onMounted(() => {
             <p class="text-[13px] text-slate-200 truncate">{{ c.name }}</p>
             <p class="text-[12px] text-slate-500 truncate">
               {{ c.user }} · {{ c.authType === 'privateKey' ? t('RSA 私钥') : t('密码') }}
-              <span class="font-mono text-slate-400">
-                {{ c.authType === 'privateKey' ? '••••••••' : revealId === c.id ? c.password || '' : '••••••••' }}
+              <span data-sensitive class="font-mono text-slate-400">
+                {{ c.authType === 'privateKey' ? '••••••••' : revealId === c.id ? revealPassword : '••••••••' }}
               </span>
             </p>
           </div>
           <div v-if="confirmId !== c.id" class="flex items-center gap-1 shrink-0">
-            <Button variant="ghost" size="icon" :title="revealId === c.id ? t('隐藏') : t('查看密码')" :aria-label="revealId === c.id ? t('隐藏密码') : t('查看密码')" @click="toggleReveal(c)">
+            <Button variant="ghost" size="icon" :disabled="c.authType === 'privateKey' ? !c.savedLogin?.hasKey : !c.savedLogin?.hasPassword"
+              :title="c.authType === 'privateKey' ? t('查看私钥') : revealId === c.id ? t('隐藏') : t('查看密码')"
+              :aria-label="c.authType === 'privateKey' ? t('查看私钥') : revealId === c.id ? t('隐藏密码') : t('查看密码')" @click="toggleReveal(c)">
               <Icon name="eye" :size="14" />
             </Button>
-            <Button variant="ghost" size="icon" :title="c.authType === 'privateKey' ? t('复制私钥') : t('复制密码')" :aria-label="c.authType === 'privateKey' ? t('复制私钥') : t('复制密码')" @click="copy(c)">
+            <Button variant="ghost" size="icon" :disabled="c.authType === 'privateKey' ? !c.savedLogin?.hasKey : !c.savedLogin?.hasPassword" :title="c.authType === 'privateKey' ? t('复制私钥') : t('复制密码')" :aria-label="c.authType === 'privateKey' ? t('复制私钥') : t('复制密码')" @click="copy(c)">
               <Icon :name="copiedId === c.id ? 'check' : 'copy'" :size="14" :class="copiedId === c.id ? 'text-[var(--success)]' : ''" />
             </Button>
             <Button variant="ghost" size="icon" :title="$t('编辑')" :aria-label="$t('编辑凭证')" @click="openEdit(c)">
@@ -83,12 +87,12 @@ onMounted(() => {
 
     <CredentialDialog v-model="showDialog" :editing="editing" />
 
-    <Dialog :model-value="!!revealKey" :title="$t('RSA 私钥内容')" :width="560" @update:model-value="(v) => { if (!v) revealKey = null }">
-      <p class="text-[12px] text-mist mb-3">「{{ revealKey?.name }} {{ $t('」保存的私钥明文，仅保存在本机。') }}</p>
-      <Textarea :model-value="revealKey?.keyContent || ''" readonly :rows="10" class="font-mono" :aria-label="$t('RSA 私钥内容')" />
+    <Dialog :model-value="!!revealKey" :title="$t('RSA 私钥内容')" :width="560" @update:model-value="(v) => { if (!v) hide() }">
+      <p class="text-[12px] text-mist mb-3">「{{ revealKey?.name }} {{ $t('」的私钥将在 30 秒后隐藏。') }}</p>
+      <Textarea data-sensitive :model-value="revealKey?.keyContent || ''" readonly :rows="10" class="font-mono" :aria-label="$t('RSA 私钥内容')" />
       <template #footer>
-        <Button variant="ghost" @click="revealKey = null">{{ $t('关闭') }}</Button>
-        <Button variant="primary" @click="revealKey && copy(revealKey); revealKey = null">{{ $t('复制私钥') }}</Button>
+        <Button variant="ghost" @click="hide">{{ $t('关闭') }}</Button>
+        <Button variant="primary" @click="revealKey && copy(revealKey)">{{ $t('复制私钥') }}</Button>
       </template>
     </Dialog>
   </section>

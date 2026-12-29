@@ -3,8 +3,13 @@ import {createPinia, setActivePinia} from 'pinia'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import ServerDialog from './ServerDialog.vue'
 import {useServersStore} from '../stores/servers'
-import type {ServerNode} from '../types'
+import {useCredentialsStore} from '../stores/credentials'
+import {securityService} from '../services/security'
+import {copyText} from '../utils/clipboard'
+import type {Credential, ServerNode} from '../types'
 
+vi.mock('../services/security', () => ({securityService: {revealSecret: vi.fn()}}))
+vi.mock('../utils/clipboard', () => ({copyText: vi.fn()}))
 vi.mock('../services/ssh', () => ({
   sshService: {
     selectKeyFile: vi.fn(),
@@ -57,6 +62,190 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.innerHTML = ''
+})
+
+const passwordCred: Credential = {id: 'c1', name: '开发账号', user: 'dev', authType: 'password', password: ' test password '}
+const keyCred: Credential = {id: 'c2', name: '部署密钥', user: 'deploy', authType: 'privateKey', keyContent: 'fixture-key', password: 'test phrase'}
+const input = (id: string) => document.querySelector<HTMLInputElement>('#server-' + id)!
+async function clickButton(text: string) {
+  const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent?.trim() === text || el.getAttribute('aria-label') === text)
+  expect(button, text).toBeDefined()
+  button!.click()
+  await flushPromises()
+}
+
+async function selectCredential(name: string) {
+  input('credential').click()
+  await flushPromises()
+  const option = Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find(el => el.textContent?.startsWith(name))
+  expect(option, name).toBeDefined()
+  option!.click()
+  await flushPromises()
+}
+
+describe('server login credentials', () => {
+  beforeEach(() => {
+    vi.mocked(credentialService.list).mockResolvedValue([passwordCred, keyCred])
+    vi.mocked(copyText).mockResolvedValue()
+  })
+
+  it('verifies each view and copy, keeping stored passwords out of the form and save payload', async () => {
+    const savedLogin = {source: 'server', id: node.id, hasKey: false, hasPassword: true} as const
+    const secret = 'saved password'
+    vi.mocked(securityService.revealSecret).mockRejectedValueOnce(new Error('incorrect')).mockResolvedValue(secret)
+    await mountDialog({...node, savedLogin})
+    const check = () => document.querySelector<HTMLInputElement>('[data-master-check]')!
+    async function submitMaster(password: string) {
+      check().value = password
+      check().dispatchEvent(new Event('input', {bubbles: true}))
+      await flushPromises()
+      await clickButton('验证')
+    }
+    expect(input('password').value).toBe('')
+    await clickButton('查看密码')
+    expect(securityService.revealSecret).not.toHaveBeenCalled()
+    await submitMaster('wrong')
+    expect(check().value).toBe('')
+    expect(input('password').value).toBe('')
+    await submitMaster('master')
+    expect(securityService.revealSecret).toHaveBeenLastCalledWith(savedLogin, 'password', 'master')
+    expect(input('password').value).toBe(secret)
+    await clickButton('隐藏密码')
+    expect(input('password').value).toBe('')
+    await clickButton('复制密码')
+    expect(copyText).not.toHaveBeenCalled()
+    await submitMaster('master')
+    expect(securityService.revealSecret).toHaveBeenCalledTimes(3)
+    expect(copyText).toHaveBeenCalledExactlyOnceWith(secret)
+    expect(input('password').value).toBe('')
+    await clickButton('保存')
+    const [payload] = vi.mocked(sshService.saveServer).mock.calls[0]!
+    expect(payload.savedLogin).toEqual(savedLogin)
+    expect(payload.password).toBeFalsy()
+  })
+
+  it('restores the exact credential after save, including when two credentials share the same login', async () => {
+    vi.mocked(credentialService.list).mockResolvedValue([passwordCred, {...passwordCred, id: 'other', name: '同名用户'}])
+    const wrapper = await mountDialog(node)
+    await selectCredential('同名用户')
+    await clickButton('保存')
+    const [saved] = vi.mocked(sshService.saveServer).mock.calls[0]!
+    expect(saved).toMatchObject({user: 'dev', credentialId: 'other', password: passwordCred.password})
+    await wrapper.setProps({modelValue: false})
+    await wrapper.setProps({modelValue: true, editing: saved})
+    expect(input('credential').value).toContain('同名用户')
+    expect(input('password').type).toBe('password')
+    await clickButton('复制密码')
+    expect(copyText).toHaveBeenCalledExactlyOnceWith(passwordCred.password)
+    expect(input('password').type).toBe('password')
+    await clickButton('查看密码')
+    expect(input('password').type).toBe('text')
+    expect(input('password').value).toBe(passwordCred.password)
+    await clickButton('隐藏密码')
+    expect(input('password').type).toBe('password')
+    await clickButton('查看密码')
+    await wrapper.setProps({modelValue: false})
+    await wrapper.setProps({modelValue: true, editing: {...node, password: 'manual'}})
+    expect(input('credential').value).toBe('手动输入')
+    expect(input('password').type).toBe('password')
+    await clickButton('复制密码')
+    expect(copyText).toHaveBeenLastCalledWith('manual')
+  })
+
+  it('keeps saved key contents out of the editor and copies only the passphrase', async () => {
+    const wrapper = await mountDialog(node)
+    await selectCredential(keyCred.name)
+    expect(input('key-content')).toBeNull()
+    await clickButton('保存')
+    const [saved] = vi.mocked(sshService.saveServer).mock.calls[0]!
+    expect(saved).toMatchObject({credentialId: keyCred.id, keyContent: keyCred.keyContent, password: keyCred.password})
+    await wrapper.setProps({modelValue: false})
+    await wrapper.setProps({modelValue: true, editing: saved})
+    expect(input('credential').value).toContain(keyCred.name)
+    expect(input('key-content')).toBeNull()
+    expect(document.body.innerHTML).not.toContain(keyCred.keyContent)
+    await clickButton('查看私钥口令')
+    expect(input('key-passphrase').type).toBe('text')
+    await clickButton('复制私钥口令')
+    expect(copyText).toHaveBeenCalledExactlyOnceWith(keyCred.password)
+    await clickButton('更换私钥')
+    expect(input('credential').value).toBe('手动输入')
+    expect(input('key-content').value).toBe('')
+    await clickButton('保存')
+    expect(sshService.saveServer).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the selected key file for tests and detaches it when another file is chosen', async () => {
+    const file = {...keyCred, keyContent: '', keyPath: '/fixture/key'}
+    vi.mocked(credentialService.list).mockResolvedValue([file])
+    vi.mocked(sshService.testServerLogin).mockResolvedValue({nodeId: node.id, reachable: true, latencyMs: 1})
+    vi.mocked(sshService.selectKeyFile).mockResolvedValue('/fixture/replacement')
+    await mountDialog(node)
+    await selectCredential(file.name)
+    await clickButton('测试连接')
+    expect(sshService.testServerLogin).toHaveBeenCalledWith(expect.objectContaining({
+      credentialId: file.id, keyPath: file.keyPath, password: file.password,
+    }))
+    await clickButton('选择…')
+    expect(input('credential').value).toBe('手动输入')
+    await clickButton('保存')
+    const [saved] = vi.mocked(sshService.saveServer).mock.calls[0]!
+    expect(saved.credentialId).toBeUndefined()
+    expect(saved).toMatchObject({keyPath: '/fixture/replacement', keyContent: '', password: ''})
+  })
+
+  it('preserves the connection snapshot when the source has changed or disappeared', async () => {
+    await mountDialog({...node, user: keyCred.user, authType: 'privateKey', credentialId: keyCred.id, keyContent: 'saved-key', password: 'saved-phrase'})
+    expect(document.querySelector('#credential-hint')?.textContent).toContain('重新选择')
+    expect(input('key-passphrase').value).toBe('saved-phrase')
+    useCredentialsStore().list = []
+    await flushPromises()
+    expect(input('credential').value).toContain('不可用')
+    expect(input('key-content')).toBeNull()
+    await clickButton('保存')
+    expect(sshService.saveServer).toHaveBeenCalledWith(expect.objectContaining({
+      keyContent: 'saved-key', password: 'saved-phrase', credentialId: keyCred.id,
+    }))
+  })
+
+  it('hints at a unique legacy match without silently claiming or saving a credential', async () => {
+    await mountDialog({...node, user: passwordCred.user, password: passwordCred.password})
+    expect(document.getElementById('credential-hint')?.textContent).toContain(passwordCred.name)
+    expect(input('credential').value).toBe('手动输入')
+    useCredentialsStore().list.push({...passwordCred, id: 'duplicate'})
+    await flushPromises()
+    expect(document.getElementById('credential-hint')).toBeNull()
+    await clickButton('保存')
+    expect(vi.mocked(sshService.saveServer).mock.calls[0]![0].credentialId).toBeUndefined()
+  })
+
+  it.each(['user', 'password'] as const)('detaches an edited %s without changing the credential in the library', async field => {
+    await mountDialog(node)
+    await selectCredential(passwordCred.name)
+    input(field).value = 'custom'
+    input(field).dispatchEvent(new Event('input', {bubbles: true}))
+    await flushPromises()
+    expect(input('credential').value).toBe('手动输入')
+    await clickButton('保存')
+    const [saved] = vi.mocked(sshService.saveServer).mock.calls[0]!
+    expect(saved.credentialId).toBeUndefined()
+    expect(saved[field]).toBe('custom')
+    expect(credentialService.save).not.toHaveBeenCalled()
+  })
+
+  it('resets the reveal state and clears secrets when switching source or authentication method', async () => {
+    await mountDialog({...node, password: 'manual'})
+    await clickButton('查看密码')
+    await selectCredential(passwordCred.name)
+    expect(input('password').type).toBe('password')
+    await selectCredential('手动输入')
+    expect(input('password').value).toBe('')
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="复制密码"]')?.disabled).toBe(true)
+    await selectCredential(keyCred.name)
+    await clickButton('密码')
+    expect(input('password').value).toBe('')
+    expect(input('credential').value).toBe('手动输入')
+  })
 })
 
 describe('server dialog', () => {

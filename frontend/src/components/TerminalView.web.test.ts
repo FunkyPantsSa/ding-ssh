@@ -12,7 +12,8 @@ import {reconnect, sshService} from '../services/ssh'
 import type {ServerNode, SessionStatus} from '../types'
 
 const mocks = vi.hoisted(() => ({
-  webMode: true, takenOver: false, write: vi.fn(),
+  webMode: true, takenOver: false, write: vi.fn(), copy: vi.fn().mockResolvedValue(undefined),
+  keyHandler: undefined as undefined | ((event: KeyboardEvent) => boolean),
   status: undefined as undefined | ((event: {status: SessionStatus; message?: string}) => void),
   progress: undefined as undefined | ((event: {step: string; status: string}) => void),
   sftpSync: undefined as undefined | ((path: string) => void),
@@ -45,6 +46,7 @@ vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, o
 vi.mock('../services/zmodem', () => ({attachZmodem: () => ({consume: vi.fn(), dispose: vi.fn(), active: () => false})}))
 vi.mock('../services/recent', () => ({recordRecentServer: vi.fn()}))
 vi.mock('../services/desktop', () => ({ClipboardGetText: vi.fn(), EventsOn: () => () => {}}))
+vi.mock('../utils/clipboard', () => ({copyText: mocks.copy}))
 vi.mock('../theme/terminal-fonts', async importOriginal => ({
   ...await importOriginal<typeof import('../theme/terminal-fonts')>(),
   loadTerminalFonts: () => Promise.resolve(),
@@ -67,7 +69,7 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   scrollToBottom() {this.buffer.active.viewportY = this.buffer.active.baseY}
   dispose() {}
   clearTextureAtlas() {}
-  attachCustomKeyEventHandler() {}
+  attachCustomKeyEventHandler(handler: typeof mocks.keyHandler) {mocks.keyHandler = handler}
   private dataHandler?: (data: string) => void
   input(data: string) { this.dataHandler?.(data) }
   onData(handler: (data: string) => void) {this.dataHandler = handler; return {dispose() {}}}
@@ -84,6 +86,7 @@ const node: ServerNode = {id: 'node', name: 'remote', host: 'example.com', port:
 let wrapper: ReturnType<typeof mount> | undefined
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.keyHandler = undefined
   mocks.status = undefined
   mocks.progress = undefined
   mocks.sftpSync = undefined
@@ -180,6 +183,39 @@ it.each([false, true])('returns to the cursor without dropping or duplicating th
   expect(term.buffer.active.viewportY).toBe(100)
   expect(focus).toHaveBeenCalledOnce()
   expect(mocks.stream.send).toHaveBeenCalledExactlyOnceWith('A')
+})
+
+it.each([false, true])('keeps Command, copy and search out of xterm input while reading history, web=%s', async web => {
+  useUIStore().showWorkspace()
+  const {tab} = await setup()
+  mocks.webMode = web
+  const {term} = getDebugTerminal(tab.clientId)!
+  Object.assign(term.buffer.active, {baseY: 100, viewportY: 20})
+  const xterm = document.createElement('div')
+  xterm.className = 'xterm'
+  const textarea = xterm.appendChild(document.createElement('textarea'))
+  wrapper!.get('[data-keyboard-native]').element.appendChild(xterm)
+  Object.assign(term, {textarea, hasSelection: () => true, getSelection: () => 'history'})
+  textarea.focus()
+  // Simulate xterm's eager scroll on keyCode 229, even when the IME emits no text.
+  textarea.addEventListener('keydown', event => {
+    if (mocks.keyHandler!(event) && event.keyCode === 229) term.scrollToBottom()
+  })
+  const press = (key: string, code: string, keyCode: number) =>
+    textarea.dispatchEvent(new KeyboardEvent('keydown', {key, code, keyCode, metaKey: true, bubbles: true, cancelable: true}))
+  expect(press('Meta', 'MetaLeft', 229)).toBe(true)
+  expect(press('Process', 'MetaRight', 229)).toBe(true)
+  expect(mocks.keyHandler!(new KeyboardEvent('keyup', {key: 'Meta', code: 'MetaLeft'}))).toBe(false)
+  expect(press('c', 'KeyC', 229)).toBe(web)
+  if (web) expect(mocks.copy).not.toHaveBeenCalled()
+  else expect(mocks.copy).toHaveBeenCalledExactlyOnceWith('history')
+  expect(press('f', 'KeyF', 70)).toBe(false)
+  await flushPromises()
+  expect(document.activeElement).toBe(wrapper!.get('[role=search] input').element)
+  expect(term.buffer.active.viewportY).toBe(20)
+  expect(mocks.stream.send).not.toHaveBeenCalled()
+  expect(mocks.keyHandler!(new KeyboardEvent('keydown', {key: 'c', ctrlKey: true}))).toBe(true)
+  expect(mocks.keyHandler!(new KeyboardEvent('keydown', {key: 'Process', keyCode: 229, isComposing: true}))).toBe(true)
 })
 
 it('leaves focused xterm input, shortcuts, IME and other fields to their native handlers', async () => {

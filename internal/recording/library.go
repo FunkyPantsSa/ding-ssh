@@ -18,6 +18,7 @@ import (
 
 var fileName = regexp.MustCompile(`^(\d{6})-(\d{3})_t(\d{2,})_([0-9a-f]{32})_p(\d{6})\.(events|txt|dingrec|sealed|owned)$`)
 var folderName = regexp.MustCompile(`^(ssh|local|serial|srv)-[A-Za-z0-9_-]*[0-9a-f]{16}$`)
+var namedSSHFolder = regexp.MustCompile(`^[\p{L}\p{N}\p{M} _@().-]+-((?:ssh|srv)-[0-9a-f]{16})$`)
 var dayName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 type Entry struct {
@@ -287,7 +288,7 @@ func (s *Service) ApplySavedDisplayNames(list *Library, known []Terminal) {
 	}
 	names := make(map[string]string, len(known))
 	for _, term := range known {
-		names[serverFolder(Metadata{Kind: term.Kind, Target: term.Target}, s.config.GroupKey)] = term.Name
+		names[serverBucket(Metadata{Kind: term.Kind, Target: term.Target}, s.config.GroupKey)] = term.Name
 	}
 	for i := range list.Entries {
 		item := &list.Entries[i]
@@ -312,7 +313,7 @@ func scanRoot(path string, index map[string]*libraryEntry) error {
 		}
 		parts := strings.Split(name, "/")
 		if d.IsDir() {
-			if (len(parts) == 1 && folderName.MatchString(parts[0])) || (len(parts) == 2 && dayName.MatchString(parts[1])) {
+			if (len(parts) == 1 && (folderName.MatchString(parts[0]) || namedSSHFolder.MatchString(parts[0]))) || (len(parts) == 2 && dayName.MatchString(parts[1])) {
 				return nil
 			}
 			return fs.SkipDir
@@ -349,9 +350,13 @@ func scanRoot(path string, index map[string]*libraryEntry) error {
 		}
 		record := index[id]
 		if record == nil {
-			record = &libraryEntry{Entry: Entry{ID: id, Bucket: parts[0], Name: parts[0], Status: "complete",
+			bucket := parts[0]
+			if match := namedSSHFolder.FindStringSubmatch(bucket); match != nil && strings.HasPrefix(match[1], "srv-") {
+				bucket = match[1]
+			}
+			record = &libraryEntry{Entry: Entry{ID: id, Bucket: bucket, Name: parts[0], Status: "complete",
 				Started: at.UnixMilli(), Number: number, Directory: path}, sealed: map[string]string{}}
-			if ext == "dingrec" || strings.HasPrefix(parts[0], "srv-") {
+			if ext == "dingrec" || strings.HasPrefix(bucket, "srv-") && len(bucket) == 20 {
 				record.Name = ""
 				record.Format = "dingrec"
 			}
@@ -426,12 +431,12 @@ func inspect(file source) (Metadata, error) {
 		return m, err
 	}
 	if file.format == "dingrec" {
-		if string(magic) != encryptedMagic {
+		if string(magic) != encryptedMagic && string(magic) != legacyEncryptedMagic {
 			return m, ErrFormat
 		}
 		return m, nil
 	}
-	if string(magic) != plainMagic {
+	if string(magic) != plainMagic && string(magic) != legacyPlainMagic {
 		return m, ErrFormat
 	}
 	frames, err := readHeader(r, "", nil)

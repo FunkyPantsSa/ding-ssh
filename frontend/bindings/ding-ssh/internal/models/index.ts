@@ -10,6 +10,7 @@ export {
     ImportConfigResult,
     SFTPEntry,
     SFTPFolderDestination,
+    SavedLogin,
     SecurityStatus,
     SerialConnection,
     SerialDeviceHint,

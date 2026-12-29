@@ -13,7 +13,7 @@ func TestSSHImportAtomicGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	app := &App{store: store.NewSQLiteStore(db)}
+	app := &App{vault: unlockedTestVault(t), store: store.NewSQLiteStore(db)}
 	file := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(file, []byte("Host jump\n HostName 192.0.2.1\nHost target\n HostName 10.0.0.2\n ProxyJump jump\n"), 0600); err != nil {
 		t.Fatal(err)

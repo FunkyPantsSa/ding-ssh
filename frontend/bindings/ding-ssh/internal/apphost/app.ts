@@ -189,7 +189,7 @@ export function DeleteServer(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DisableMasterPassword 关闭主密码（需验证当前密码）。
+ * DisableMasterPassword rejects requests from older clients.
  */
 export function DisableMasterPassword(password: string): $CancellablePromise<void> {
     return $Call.ByID(1834055636, password);
@@ -223,8 +223,8 @@ export function EnableMasterPassword(password: string): $CancellablePromise<void
 /**
  * ExportConfig 导出加密 .dingpack 到用户选择的路径（口令绝不记录）。
  */
-export function ExportConfig(passphrase: string): $CancellablePromise<string> {
-    return $Call.ByID(1618734505, passphrase);
+export function ExportConfig(masterPassword: string): $CancellablePromise<string> {
+    return $Call.ByID(1618734505, masterPassword);
 }
 
 /**
@@ -398,8 +398,8 @@ export function HandleExternalLaunch(args: string[]): $CancellablePromise<void> 
 /**
  * ImportConfig 从用户选择的 .dingpack 导入配置；overwrite=true 时同 ID 覆盖。
  */
-export function ImportConfig(passphrase: string, overwrite: boolean): $CancellablePromise<models$0.ImportConfigResult> {
-    return $Call.ByID(1304044794, passphrase, overwrite).then(($result: any) => {
+export function ImportConfig(masterPassword: string, overwrite: boolean, originalPassword: string): $CancellablePromise<models$0.ImportConfigResult> {
+    return $Call.ByID(1304044794, masterPassword, overwrite, originalPassword).then(($result: any) => {
         return $$createType20($result);
     });
 }
@@ -621,6 +621,13 @@ export function RestartTunnel(id: string): $CancellablePromise<void> {
  */
 export function RevealLocalPath(path: string): $CancellablePromise<void> {
     return $Call.ByID(89724260, path);
+}
+
+/**
+ * RevealSecret returns only the requested field after a fresh password check.
+ */
+export function RevealSecret(source: string, id: string, field: string, password: string): $CancellablePromise<string> {
+    return $Call.ByID(2328142484, source, id, field, password);
 }
 
 export function RevokeDebugClient(id: string): $CancellablePromise<void> {

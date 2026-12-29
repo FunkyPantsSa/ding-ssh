@@ -138,7 +138,7 @@ func (c *Capture) startLocked(midway bool) {
 			Name: c.term.Name, Encoding: enc, Number: c.number, OutputOnly: s.config.OutputOnly, Started: now.UnixMilli(), Zone: zone, Midway: midway},
 	}
 	if w.key != nil {
-		s.rememberDisplayNameLocked(serverFolder(w.metadata, w.groupKey), w.metadata.Name)
+		s.rememberDisplayNameLocked(serverBucket(w.metadata, w.groupKey), w.metadata.Name)
 	}
 	c.current = w
 	c.previous = w.metadata.ID

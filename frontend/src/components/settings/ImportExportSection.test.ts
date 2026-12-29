@@ -2,22 +2,24 @@ import {mount} from '@vue/test-utils'
 import {describe, expect, it} from 'vitest'
 import ImportExportSection from './ImportExportSection.vue'
 
-const props = {exportPass: '', exportPassConfirm: '', exportError: '', exportMsg: '', exportBusy: false, importPass: '', importError: '', importMsg: '', importBusy: false, overwrite: false}
+const props = {exportError: '', exportMsg: '', exportBusy: false, importError: '', importMsg: '', importBusy: false, overwrite: false}
 
 describe('settings import/export contract', () => {
-  it('forwards password values and export action', async () => {
+  it('uses the master prompt for both operations without asking for a separate password', async () => {
     const wrapper = mount(ImportExportSection, {props})
-    await wrapper.get('[data-testid="settings-export-password"]').setValue('secret')
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('当前主密码加密')
     await wrapper.get('[data-testid="settings-export"]').trigger('click')
-    expect(wrapper.emitted('update:exportPass')?.[0]).toEqual(['secret'])
+    await wrapper.get('[data-testid="settings-import"]').trigger('click')
     expect(wrapper.emitted('export')).toHaveLength(1)
+    expect(wrapper.emitted('import')).toHaveLength(1)
+    wrapper.unmount()
   })
 
-  it('associates every password input with an explicit label', () => {
+  it('keeps overwrite an explicit import choice', async () => {
     const wrapper = mount(ImportExportSection, {props})
-    for (const id of ['settings-export-password', 'settings-export-password-confirm', 'settings-import-password']) {
-      expect(wrapper.find(`#${id}`).exists()).toBe(true)
-      expect(wrapper.find(`label[for="${id}"]`).exists()).toBe(true)
-    }
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(wrapper.emitted('update:overwrite')?.[0]).toEqual([true])
+    wrapper.unmount()
   })
 })

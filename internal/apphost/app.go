@@ -167,9 +167,6 @@ func (a *App) startup(ctx context.Context) {
 	a.local = localterm.NewManager(notify)
 	logx.Debugf("[apphost] SSH 会话管理器与本机终端管理器已初始化: elapsed=%s", time.Since(start))
 
-	// 调试模式（可选）：HTTP 控制面 + 前端桥，供 AI / 自动化调用。
-	a.startDebug()
-
 	// 安全保险库（主密钥 / 主密码）
 	vault, err := cryptox.OpenVault(a.dataDir)
 	a.vaultErr = err
@@ -184,9 +181,9 @@ func (a *App) startup(ctx context.Context) {
 	// 存储层：优先 SQLite（含旧版 JSON 数据一次性迁移），失败时回退 JSON。
 	db, err := store.OpenSQLite(store.DefaultSQLitePath())
 	if err != nil {
-		logx.Errorf("[apphost] 初始化 SQLite 存储失败，回退 JSON: err=%v", err)
+		logx.Errorf("[apphost] 初始化 SQLite 存储失败，禁止以明文保存凭证: err=%v", err)
+		a.vaultErr = err
 		a.initJSONStores()
-		a.initRecordings()
 		return
 	}
 	a.db = db
@@ -201,10 +198,10 @@ func (a *App) startup(ctx context.Context) {
 	}
 	sqlStore := store.NewSQLiteStore(db)
 	sqlCreds := store.NewSQLiteCredentialStore(db)
-	if a.vault != nil && a.vault.Status().Unlocked {
+	if a.vault != nil {
 		sqlStore.SetCipher(a.vault)
 		sqlCreds.SetCipher(a.vault)
-		if a.vault.NeedsMigration() {
+		if a.vault.Status().Unlocked && a.vault.NeedsMigration() {
 			if n, err := store.MigratePlaintextSecrets(db, a.vault); err != nil {
 				logx.Errorf("[apphost] 明文敏感字段加密迁移失败: err=%v", err)
 			} else {
@@ -236,6 +233,7 @@ func (a *App) startup(ctx context.Context) {
 	a.applyLogSettings(settings)
 	a.syncNativeAppearance(settings.Appearance)
 	a.syncSystemTray(settings.TrayIconEnabled)
+	a.startDebug()
 	a.configureDebugAudit(settings.Debug)
 	logx.Debugf("[apphost] 设置已加载并应用日志开关: elapsed=%s", time.Since(start))
 	// 启动自检：把版本 / 日志目录 / 各项开关写进日志，便于排查「日志页没内容」
@@ -275,10 +273,10 @@ func (a *App) ensureUnlocked() error {
 		return fmt.Errorf("%s: %w", i18n.T("保险库未初始化"), a.vaultErr)
 	}
 	if a.vault == nil {
-		return nil
+		return cryptox.ErrLocked
 	}
 	st := a.vault.Status()
-	if st.NeedsUnlock || !st.Unlocked {
+	if !st.MasterPasswordEnabled || st.NeedsUnlock || !st.Unlocked || a.idleLocked() {
 		logx.Debugf("[apphost] 操作被拒（保险库未解锁）: needsUnlock=%v", st.NeedsUnlock)
 		return fmt.Errorf("%s", i18n.T("请先解锁主密码"))
 	}
@@ -382,6 +380,14 @@ func (a *App) shutdown() {
 
 // GetServers 返回已保存的服务器节点列表。
 func (a *App) GetServers() []models.ServerNode {
+	nodes := a.savedServers()
+	for i := range nodes {
+		nodes[i] = publicServer(nodes[i])
+	}
+	return nodes
+}
+
+func (a *App) savedServers() []models.ServerNode {
 	if err := a.ensureUnlocked(); err != nil {
 		logx.Debugf("[apphost] 读取服务器列表被拒: err=%v", err)
 		return []models.ServerNode{}
@@ -415,17 +421,19 @@ func (a *App) SaveServer(node models.ServerNode) (models.ServerNode, error) {
 	}
 	logx.Debugf("[apphost] 保存服务器: id=%s name=%s host=%s port=%d user=%s auth=%s jumps=%d",
 		node.ID, node.Name, node.Host, node.Port, node.User, node.AuthType, len(node.JumpServerIDs))
-	if _, err := a.resolveSSHNode(node); err != nil {
+	resolved, err := a.resolveSSHNode(node)
+	if err != nil {
 		logx.Warnf("[apphost] 保存服务器被拒（连接路径校验失败）: id=%s name=%s err=%v", node.ID, node.Name, err)
 		return models.ServerNode{}, err
 	}
+	node.Password, node.KeyContent, node.SavedLogin = resolved.Password, resolved.KeyContent, nil
 	if err := a.store.Save(node); err != nil {
 		logx.Errorf("[apphost] 保存服务器失败: id=%s name=%s host=%s err=%v", node.ID, node.Name, node.Host, err)
 		return models.ServerNode{}, fmt.Errorf(i18n.T("保存服务器失败: %w"), err)
 	}
 	logx.Infof("[apphost] 保存服务器完成: id=%s name=%s host=%s port=%d elapsed=%s",
 		node.ID, node.Name, node.Host, node.Port, time.Since(start))
-	return node, nil
+	return publicServer(node), nil
 }
 
 // SelectKeyFile 弹出系统文件选择框，返回私钥文件路径。
@@ -495,6 +503,9 @@ func (a *App) DeleteServer(id string) error {
 
 // TestServer 测试单台服务器在线状态（TCP 延迟 + SSH 端口连通性）。
 func (a *App) TestServer(node models.ServerNode) models.ServerTestResult {
+	if err := a.ensureUnlocked(); err != nil {
+		return models.ServerTestResult{NodeID: node.ID, Error: err.Error()}
+	}
 	if len(node.JumpServerIDs) > 0 {
 		logx.Debugf("[apphost] 服务器含跳板机，改用登录测试: id=%s name=%s jumps=%d",
 			node.ID, node.Name, len(node.JumpServerIDs))
@@ -567,6 +578,9 @@ func (a *App) TestServers(nodes []models.ServerNode) []models.ServerTestResult {
 
 // GetSettings 返回应用设置。
 func (a *App) GetSettings() models.Settings {
+	if err := a.ensureUnlocked(); err != nil {
+		return models.Settings{ConfirmTerminalUpload: true}
+	}
 	settings, err := a.settings.Get()
 	if err != nil {
 		logx.Errorf("[apphost] 读取设置失败: err=%v", err)
@@ -580,6 +594,9 @@ func (a *App) GetSettings() models.Settings {
 
 // SaveSettings 保存应用设置并立即生效（无需重启）。
 func (a *App) SaveSettings(settings models.Settings) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	start := time.Now()
 	logx.Debugf("[apphost] 保存设置开始: autoStart=%v keepAlive=%v sysInfoCollect=%v debugEnabled=%v logLevel=%s",
 		settings.AutoStart, settings.KeepAliveEnabled, settings.SysInfoCollectEnabled,
@@ -723,6 +740,14 @@ func appVersion() string {
 
 // GetCredentials 返回已保存的常用凭证列表。
 func (a *App) GetCredentials() []models.Credential {
+	list := a.savedCredentials()
+	for i := range list {
+		list[i] = publicCredential(list[i])
+	}
+	return list
+}
+
+func (a *App) savedCredentials() []models.Credential {
 	if err := a.ensureUnlocked(); err != nil {
 		logx.Debugf("[apphost] 读取凭证列表被拒: err=%v", err)
 		return []models.Credential{}
@@ -743,6 +768,15 @@ func (a *App) SaveCredential(c models.Credential) (models.Credential, error) {
 		logx.Warnf("[apphost] 保存凭证被拒（保险库未解锁）: name=%s err=%v", c.Name, err)
 		return models.Credential{}, err
 	}
+	if c.SavedLogin != nil {
+		if c.SavedLogin.Source != "credential" || c.SavedLogin.ID != c.ID {
+			return models.Credential{}, cryptox.ErrLocked
+		}
+		if err := a.restoreLogin(c.SavedLogin, nil, &c.Password, &c.KeyContent); err != nil {
+			return models.Credential{}, err
+		}
+		c.SavedLogin = nil
+	}
 	if c.ID == "" {
 		c.ID = uuid.NewString()
 	}
@@ -752,7 +786,7 @@ func (a *App) SaveCredential(c models.Credential) (models.Credential, error) {
 		return models.Credential{}, fmt.Errorf(i18n.T("保存凭证失败: %w"), err)
 	}
 	logx.Infof("[apphost] 保存凭证完成: id=%s name=%s auth=%s", c.ID, c.Name, c.AuthType)
-	return c, nil
+	return publicCredential(c), nil
 }
 
 // DeleteCredential 删除常用凭证。
@@ -1151,6 +1185,9 @@ func serverGroupPaths(nodes []models.ServerNode) []string {
 
 // GetGroups 返回全部分组路径：手动创建的空分组、服务器使用的分组，以及它们的隐式祖先。
 func (a *App) GetGroups() []string {
+	if err := a.ensureUnlocked(); err != nil {
+		return []string{}
+	}
 	set := map[string]struct{}{}
 	addPath := func(raw string) {
 		if strings.TrimSpace(raw) == "" {
@@ -1206,11 +1243,17 @@ func (a *App) GetGroups() []string {
 
 // AddGroup 新增分组路径及其所有祖先；已存在时幂等。
 func (a *App) AddGroup(path string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	return a.groups.Add(path)
 }
 
 // AddGroups 保存整批分组路径及其缺失的祖先。
 func (a *App) AddGroups(paths []string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	a.connectionGroupsMu.Lock()
 	defer a.connectionGroupsMu.Unlock()
 	return a.groups.AddMany(paths)
@@ -1219,6 +1262,9 @@ func (a *App) AddGroups(paths []string) error {
 // RenameGroup 只修改分组路径的最后一段，并级联更新子分组与服务器分组。
 // newLeaf 是新的叶子名称，不能包含 '/'。
 func (a *App) RenameGroup(path, newLeaf string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	a.connectionGroupsMu.Lock()
 	defer a.connectionGroupsMu.Unlock()
 	start := time.Now()
@@ -1325,6 +1371,9 @@ func (a *App) syncServersAfterGroupRename(nodes []models.ServerNode, oldPath, ta
 //   - keepChildren=true：删除该组，直属服务器移到父级（根组置空），子孙分组整体上移一级；
 //     上移后与已有分组冲突时拒绝。
 func (a *App) RemoveGroup(path string, keepChildren bool) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	a.connectionGroupsMu.Lock()
 	defer a.connectionGroupsMu.Unlock()
 	start := time.Now()
@@ -1466,6 +1515,9 @@ func (a *App) Connect(sessionID string, node models.ServerNode, cols, rows int) 
 func (a *App) ConnectLocal(sessionID string, cols, rows int) (models.ConnectResult, error) {
 	if strings.HasPrefix(sessionID, "serial-") {
 		return models.ConnectResult{}, errSerialSession
+	}
+	if err := a.ensureUnlocked(); err != nil {
+		return models.ConnectResult{}, err
 	}
 	start := time.Now()
 	if a.local == nil {
@@ -1933,6 +1985,9 @@ func (a *App) SyncSftpToTerminal(ctx context.Context, sessionID, path string) er
 
 // AddCommandHistory 记录一条已执行命令（写库失败静默忽略，不影响终端）。
 func (a *App) AddCommandHistory(serverID, command string) {
+	if err := a.ensureUnlocked(); err != nil {
+		return
+	}
 	if a.history == nil {
 		return
 	}
@@ -1944,6 +1999,9 @@ func (a *App) AddCommandHistory(serverID, command string) {
 
 // ClearCommandHistory 清理命令历史；serverID 为空则清空全部。
 func (a *App) ClearCommandHistory(serverID string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	if a.history == nil {
 		return nil
 	}
@@ -1957,6 +2015,9 @@ func (a *App) ClearCommandHistory(serverID string) error {
 
 // QueryCommandHistory 按前缀查询高频历史命令，供智能补全使用。
 func (a *App) QueryCommandHistory(serverID, prefix string, limit int) []models.CommandSuggestion {
+	if err := a.ensureUnlocked(); err != nil {
+		return []models.CommandSuggestion{}
+	}
 	if a.history == nil {
 		return []models.CommandSuggestion{}
 	}
@@ -1977,6 +2038,9 @@ func (a *App) QueryCommandHistory(serverID, prefix string, limit int) []models.C
 
 // ReadLocalFileBase64 读取本地文件并返回 base64 内容（Zmodem 传输用，日志只记路径与字节数）。
 func (a *App) ReadLocalFileBase64(path string) (string, error) {
+	if err := a.ensureUnlocked(); err != nil {
+		return "", err
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		logx.Warnf("[apphost] 读取本地文件被拒（路径为空）")
@@ -1993,6 +2057,9 @@ func (a *App) ReadLocalFileBase64(path string) (string, error) {
 
 // WriteLocalFileBase64 将 base64 内容写入本地文件（日志只记路径与字节数，绝不记录内容）。
 func (a *App) WriteLocalFileBase64(path, dataBase64 string) error {
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		logx.Warnf("[apphost] 写入本地文件被拒（路径为空）")
@@ -2020,9 +2087,13 @@ func (a *App) GetSecurityStatus() models.SecurityStatus {
 	}
 	if a.vault == nil {
 		logx.Debugf("[apphost] 读取安全状态: vault=unavailable")
-		return models.SecurityStatus{Unlocked: true, KeyringAvailable: false}
+		return models.SecurityStatus{NeedsUnlock: true, InitializationError: i18n.T("保险库未初始化")}
 	}
 	st := a.vault.Status()
+	if !st.MasterPasswordEnabled || a.idleLocked() {
+		st.Unlocked = false
+		st.NeedsUnlock = true
+	}
 	logx.Debugf("[apphost] 读取安全状态: unlocked=%v masterPassword=%v keyring=%v needsUnlock=%v",
 		st.Unlocked, st.MasterPasswordEnabled, st.KeyringAvailable, st.NeedsUnlock)
 	return models.SecurityStatus{
@@ -2043,27 +2114,15 @@ func (a *App) UnlockWithMasterPassword(password string) error {
 	}
 	a.unlockMu.Lock()
 	defer a.unlockMu.Unlock()
-	if time.Now().Before(a.unlockLockedUntil) {
-		remain := int(time.Until(a.unlockLockedUntil).Seconds())
-		logx.Warnf("[apphost] 解锁保险库被拒（尝试过多，仍在锁定中）: remainSec=%d", remain)
-		return fmt.Errorf(i18n.T("尝试过多，请 %d 秒后再试"), remain)
+	if a.vaultErr != nil {
+		return cryptox.ErrLocked
 	}
-
 	wasIdle := a.idleLocked()
-	if err := a.vault.Unlock(password); err != nil {
-		a.unlockFails++
-		fails := a.unlockFails
-		locked := false
-		if a.unlockFails >= 3 {
-			a.unlockLockedUntil = time.Now().Add(30 * time.Second)
-			a.unlockFails = 0
-			locked = true
-		}
-		logx.Warnf("[apphost] 解锁保险库失败: attempt=%d locked=%v err=%v", fails, locked, err)
+	if err := a.checkPassword(func() error { return a.vault.Unlock(password) }); err != nil {
 		return err
 	}
-	a.unlockFails = 0
 	a.resumeIdleLock()
+	a.resumeEncryptedRecording(password)
 	if wasIdle {
 		return nil
 	}
@@ -2091,9 +2150,8 @@ func (a *App) EnableMasterPassword(password string) error {
 		logx.Errorf("[apphost] 开启主密码失败（保险库未初始化）")
 		return errors.New(i18n.T("保险库未初始化"))
 	}
-	if err := a.ensureUnlocked(); err != nil {
-		logx.Warnf("[apphost] 开启主密码被拒（保险库未解锁）: err=%v", err)
-		return err
+	if a.vaultErr != nil || a.db == nil {
+		return cryptox.ErrLocked
 	}
 	logx.Debugf("[apphost] 开启主密码: 开始重加密敏感字段")
 	_, _, err := a.vault.EnableMasterPasswordWithMigration(password, a.migrateVaultKey)
@@ -2101,32 +2159,15 @@ func (a *App) EnableMasterPassword(password string) error {
 		logx.Errorf("[apphost] 开启主密码失败: err=%v", err)
 		return err
 	}
+	a.resumeEncryptedRecording(password)
 	a.attachCipher()
 	logx.Infof("[apphost] 主密码已开启")
 	return nil
 }
 
-// DisableMasterPassword 关闭主密码（需验证当前密码）。
+// DisableMasterPassword rejects requests from older clients.
 func (a *App) DisableMasterPassword(password string) error {
-	a.unlockMu.Lock()
-	defer a.unlockMu.Unlock()
-	if a.idleLocked() {
-		return cryptox.ErrLocked
-	}
-	if a.vault == nil {
-		logx.Errorf("[apphost] 关闭主密码失败（保险库未初始化）")
-		return errors.New(i18n.T("保险库未初始化"))
-	}
-	logx.Debugf("[apphost] 关闭主密码: 开始重加密敏感字段")
-	_, _, err := a.vault.DisableMasterPasswordWithMigration(password, a.migrateVaultKey)
-	if err != nil {
-		logx.Warnf("[apphost] 关闭主密码失败（校验当前密码未通过）: err=%v", err)
-		return err
-	}
-	a.attachCipher()
-	a.resumeIdleLock()
-	logx.Infof("[apphost] 主密码已关闭")
-	return nil
+	return errors.New(i18n.T("主密码为必填项，不能关闭"))
 }
 
 // ChangeMasterPassword 更换主密码。
@@ -2141,11 +2182,18 @@ func (a *App) ChangeMasterPassword(oldPassword, newPassword string) error {
 		return errors.New(i18n.T("保险库未初始化"))
 	}
 	logx.Debugf("[apphost] 更换主密码: 开始重加密敏感字段")
-	_, _, err := a.vault.ChangeMasterPasswordWithMigration(oldPassword, newPassword, a.migrateVaultKey)
+	if err := a.ensureUnlocked(); err != nil {
+		return err
+	}
+	err := a.checkPassword(func() error {
+		_, _, err := a.vault.ChangeMasterPasswordWithMigration(oldPassword, newPassword, a.migrateVaultKey)
+		return err
+	})
 	if err != nil {
 		logx.Warnf("[apphost] 更换主密码失败（校验旧密码未通过）: err=%v", err)
 		return err
 	}
+	a.resumeEncryptedRecording(newPassword)
 	a.attachCipher()
 	logx.Infof("[apphost] 主密码已更换")
 	return nil
@@ -2153,7 +2201,7 @@ func (a *App) ChangeMasterPassword(oldPassword, newPassword string) error {
 
 func (a *App) migrateVaultKey(oldKey, newKey []byte) error {
 	if a.db == nil {
-		return nil
+		return cryptox.ErrLocked
 	}
 	if err := store.ReencryptAllSecrets(a.db, oldKey, newKey); err != nil {
 		return fmt.Errorf(i18n.T("重加密敏感字段失败: %w"), err)
@@ -2201,10 +2249,10 @@ func (a *App) SetSysInfoRealtime(sessionID string, enabled bool) error {
 }
 
 // ExportConfig 导出加密 .dingpack 到用户选择的路径（口令绝不记录）。
-func (a *App) ExportConfig(passphrase string) (string, error) {
+func (a *App) ExportConfig(masterPassword string) (string, error) {
 	start := time.Now()
 	logx.Debugf("[apphost] 导出配置包开始")
-	if err := a.ensureUnlocked(); err != nil {
+	if err := a.verifyMaster(masterPassword); err != nil {
 		logx.Warnf("[apphost] 导出配置包被拒（保险库未解锁）: err=%v", err)
 		return "", err
 	}
@@ -2232,7 +2280,7 @@ func (a *App) ExportConfig(passphrase string) (string, error) {
 		return "", err
 	}
 	groups, _ := a.groups.List()
-	if err := store.WriteDingpackFile(path, passphrase, servers, creds, groups); err != nil {
+	if err := store.WriteDingpackFile(path, masterPassword, servers, creds, groups); err != nil {
 		logx.Errorf("[apphost] 导出配置包失败: path=%q servers=%d credentials=%d err=%v",
 			path, len(servers), len(creds), err)
 		return "", err
@@ -2247,12 +2295,14 @@ func (a *App) ExportConfig(passphrase string) (string, error) {
 }
 
 // ImportConfig 从用户选择的 .dingpack 导入配置；overwrite=true 时同 ID 覆盖。
-func (a *App) ImportConfig(passphrase string, overwrite bool) (models.ImportConfigResult, error) {
+func (a *App) ImportConfig(masterPassword string, overwrite bool, originalPassword string) (models.ImportConfigResult, error) {
 	var empty models.ImportConfigResult
 	logx.Debugf("[apphost] 导入配置包开始: overwrite=%v", overwrite)
-	if err := a.ensureUnlocked(); err != nil {
-		logx.Warnf("[apphost] 导入配置包被拒（保险库未解锁）: err=%v", err)
+	if err := a.verifyMaster(masterPassword); err != nil {
 		return empty, err
+	}
+	if originalPassword == "" {
+		originalPassword = masterPassword
 	}
 	path, err := a.openFile(application.OpenFileDialogOptions{
 		Title:   i18n.T("导入配置包"),
@@ -2267,7 +2317,10 @@ func (a *App) ImportConfig(passphrase string, overwrite bool) (models.ImportConf
 		return empty, err
 	}
 	logx.Infof("[apphost] 导入配置包: path=%q overwrite=%v", path, overwrite)
-	payload, err := store.ReadDingpackFile(path, passphrase)
+	payload, err := store.ReadDingpackFile(path, originalPassword)
+	if errors.Is(err, cryptox.ErrBadPassword) {
+		return empty, errors.New(i18n.T("文件解密失败，请检查文件是否完整，旧文件需提供原文件密码"))
+	}
 	if err != nil {
 		logx.Errorf("[apphost] 导入配置包失败（读取或解密）: path=%q err=%v", path, err)
 		return empty, err

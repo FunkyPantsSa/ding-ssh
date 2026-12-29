@@ -46,11 +46,8 @@ type storedConfig struct {
 }
 
 type Settings struct {
-	SystemAuth     bool `json:"systemAuth"`
-	MasterPassword bool `json:"masterPassword"`
 	Config
 	DefaultDirectory string `json:"defaultDirectory"`
-	HasPassword      bool   `json:"hasPassword"`
 	Unlocked         bool   `json:"unlocked"`
 	Online           int    `json:"online"`
 	Traced           int    `json:"traced"`
@@ -143,7 +140,7 @@ func NewService(store Store, logRoot string) (*Service, error) {
 func (s *Service) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Settings{Config: s.config.Config, DefaultDirectory: s.defaultRoot, HasPassword: len(s.config.Verifier) != 0,
+	return Settings{Config: s.config.Config, DefaultDirectory: s.defaultRoot,
 		Unlocked: len(s.key) != 0, Online: len(s.live)}
 }
 
@@ -289,7 +286,42 @@ func sameConfig(a, b Config) bool {
 	return bytes.Equal(left, right)
 }
 
+// Change is used by standalone recorders. The desktop bridge only exposes
+// ConfigureMaster, which cannot accept a caller-selected recording password.
 func (s *Service) Change(change Change) error {
+	return s.change(change, nil, nil)
+}
+
+func (s *Service) ConfigureMaster(cfg Config, token string, salt [16]byte, key []byte) error {
+	return s.change(Change{Config: cfg, PlainToken: token}, salt[:], key)
+}
+
+// SetMasterKey rolls active captures at a master-password change. Existing
+// writers retain their own key copies until they finish flushing.
+func (s *Service) SetMasterKey(salt [16]byte, key []byte) error {
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.locked || !s.config.Enabled || s.config.Format != "encrypted" {
+		return ErrLocked
+	}
+	if len(key) == 32 && bytes.Equal(s.key, key) && bytes.Equal(s.config.Salt, salt[:]) {
+		return nil
+	}
+	s.lockCaptures()
+	if len(key) != 32 {
+		return ErrLocked
+	}
+	s.config.Salt, s.config.Verifier = bytes.Clone(salt[:]), nil
+	s.key = bytes.Clone(key)
+	for _, c := range s.live {
+		c.startLocked(true)
+	}
+	return nil
+}
+
+func (s *Service) change(change Change, masterSalt, masterKey []byte) error {
 	s.op.Lock()
 	defer s.op.Unlock()
 	s.mu.Lock()
@@ -330,7 +362,16 @@ func (s *Service) Change(change Change) error {
 	}
 	var key []byte
 	defer func() { clear(key) }()
-	if change.Password != "" || change.Confirmation != "" {
+	if masterSalt != nil {
+		if next.Enabled && next.Format == "encrypted" {
+			if len(masterKey) == 32 {
+				key = bytes.Clone(masterKey)
+				candidate.Salt, candidate.Verifier = bytes.Clone(masterSalt), nil
+			} else if !old.Enabled || old.Format != "encrypted" {
+				return ErrLocked
+			}
+		}
+	} else if change.Password != "" || change.Confirmation != "" {
 		if next.Format != "encrypted" || len(change.Password) < 8 || len(change.Password) > 1024 ||
 			change.Password != change.Confirmation {
 			return errors.New("请输入至少 8 字节且两次一致的录制密码")
@@ -351,7 +392,7 @@ func (s *Service) Change(change Change) error {
 		}
 		candidate.Verifier = wrapper.Seal(nil, nil, []byte("DING-SSH recordings"), []byte("recording password v1"))
 	}
-	if next.Enabled && next.Format == "encrypted" && len(candidate.Verifier) == 0 {
+	if masterSalt == nil && next.Enabled && next.Format == "encrypted" && len(candidate.Verifier) == 0 {
 		return errors.New("请先设置录制密码")
 	}
 	if next.Enabled && next.Format == "encrypted" && len(key) == 0 && (!old.Enabled || old.Format != "encrypted") {

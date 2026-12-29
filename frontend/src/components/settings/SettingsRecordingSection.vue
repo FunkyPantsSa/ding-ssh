@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed, onMounted, onBeforeUnmount, ref} from 'vue'
+import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {Button, Checkbox, Dialog, Input, Select, Switch} from '../ui'
 import {errorText, t} from '../../i18n'
 import * as native from '../../../bindings/ding-ssh/internal/apphost/recordingservice'
-import {Change, Config, Filter, type Library, type Settings} from '../../../bindings/ding-ssh/internal/recording/models'
+import {Config, Filter, type Library, type Settings} from '../../../bindings/ding-ssh/internal/recording/models'
 import {useRecordingsStore} from '../../stores/recordings'
 import {workspaceShielded} from '../../composables/useIdleLock'
 import {useUIStore} from '../../stores/ui'
@@ -31,30 +31,19 @@ const exclusions = ref(false)
 const dialog = ref<'confirm' | 'plain' | 'unlock' | null>(null)
 const dialogOpen = computed({get: () => dialog.value !== null, set: open => { if (!open) closeDialog() }})
 const ack = ref(false)
-const password = ref('')
-const confirmation = ref('')
-const currentPassword = ref('')
 const master = ref('')
 const plainToken = ref('')
-const rotate = ref(false)
 let disposed = false
 
 const directory = computed(() => draft.value.directory || state.value?.defaultDirectory || t('请选择录制目录'))
-const needsPassword = computed(() => draft.value.format === 'encrypted' &&
-  (rotate.value || (draft.value.enabled && !state.value?.hasPassword)))
 const enabling = computed(() => draft.value.enabled && !state.value?.enabled)
 const switchingToEncrypted = computed(() => draft.value.enabled && draft.value.format === 'encrypted' &&
   state.value?.enabled && state.value?.format === 'plain')
-const needsExistingPassword = computed(() => !needsPassword.value && !!state.value?.hasPassword &&
-  draft.value.format === 'encrypted' && (switchingToEncrypted.value || enabling.value))
+const needsMaster = computed(() => draft.value.enabled && draft.value.format === 'encrypted' &&
+  (enabling.value || switchingToEncrypted.value || !state.value?.unlocked))
 const captureTabs = computed(() => sessions.tabs.filter(tab => recordings.get(tab)))
-const canConfirm = computed(() => {
-  if (busy.value) return false
-  if (dialog.value === 'unlock' || needsExistingPassword.value) return !!password.value
-  if (needsPassword.value) return !!password.value && password.value === confirmation.value &&
-    (!rotate.value || !!currentPassword.value)
-  return true
-})
+const canConfirm = computed(() => !busy.value &&
+  (!(dialog.value === 'unlock' || needsMaster.value) || !!master.value))
 const plainGrant = computed(() => {
   const previous = state.value
   const next = draft.value
@@ -91,18 +80,15 @@ async function load() {
   }
 }
 onMounted(load)
+watch(workspaceShielded, locked => { if (locked) closeDialog() })
 onBeforeUnmount(() => { disposed = true; closeDialog() })
 
 function closeDialog() {
   dialog.value = null
   dialogError.value = ''
   ack.value = false
-  password.value = ''
-  confirmation.value = ''
   master.value = ''
   plainToken.value = ''
-  currentPassword.value = ''
-  rotate.value = false
 }
 
 async function chooseDirectory() {
@@ -125,16 +111,15 @@ function exclude(id: string, value: boolean) {
   draft.value.excluded = value ? [...current, id] : current
 }
 
-function requestSave(changePassword = false, previewed = false) {
+function requestSave(previewed = false) {
   if (!previewed && draft.value.auto && (!state.value?.auto || draft.value.days !== state.value.days ||
     draft.value.limitGiB !== state.value.limitGiB)) {
     autoPreview.value = {days: draft.value.days, limit: draft.value.limitGiB}
     cleanup.value = true
     return
   }
-  rotate.value = changePassword
   error.value = ''
-  if (plainGrant.value || enabling.value || switchingToEncrypted.value || needsPassword.value) dialog.value = 'confirm'
+  if (plainGrant.value || enabling.value || needsMaster.value) dialog.value = 'confirm'
   else void save()
 }
 
@@ -145,16 +130,11 @@ async function save() {
   dialogError.value = ''
   const action = dialog.value
   const switching = switchingToEncrypted.value
+  const secret = master.value
+  master.value = ''
   try {
-    if (action === 'unlock') await native.Unlock(password.value)
-    else await native.Configure(new Change({
-      config: new Config(draft.value),
-      password: needsPassword.value ? password.value : '',
-      confirmation: confirmation.value,
-      currentPassword: currentPassword.value,
-      unlockPassword: needsExistingPassword.value ? password.value : '',
-      plainToken: plainToken.value,
-    }))
+    if (action === 'unlock') await native.Unlock(secret)
+    else await native.Configure(new Config(draft.value), plainToken.value, secret)
     if (disposed) return
     closeDialog()
     await load()
@@ -174,14 +154,14 @@ async function save() {
 }
 
 async function verifyPlain() {
-  if (busy.value || (!master.value && !state.value?.systemAuth) || workspaceShielded.value) return
+  if (busy.value || !master.value || workspaceShielded.value) return
   busy.value = true
   dialogError.value = ''
   const secret = master.value
   master.value = ''
   try {
     const token = await native.AuthorizePlain(new Config(draft.value), ack.value, secret)
-    if (!disposed) plainToken.value = token
+    if (!disposed && !workspaceShielded.value && dialog.value === 'plain') plainToken.value = token
   } catch (e) {
     if (!disposed) dialogError.value = errorText(e)
   } finally {
@@ -225,13 +205,17 @@ function submitDialog() {
         <Select v-model="draft.format" class="recording-choice" :aria-label="t('保存格式')">
           <option value="encrypted">{{ t('加密保存') }}</option><option value="plain">{{ t('明文 TXT') }}</option>
         </Select>
-        <Button v-if="draft.format === 'encrypted' && state.hasPassword" size="sm" variant="secondary"
-          :disabled="busy" @click="requestSave(true)">{{ t('更改录制密码') }}</Button>
         <Button v-if="state.enabled && state.format === 'encrypted' && !state.unlocked" size="sm" variant="secondary"
           @click="dialog = 'unlock'">{{ t('解锁录制') }}</Button>
       </fieldset>
+      <p class="text-xs text-[var(--text-muted)]">
+        {{ t('回放文件自动压缩，明文 TXT 保持可读。SSH 文件夹以终端名开头，加密录制也会显示该名称。') }}
+      </p>
+      <p v-if="draft.format === 'encrypted'" class="text-xs text-[var(--text-muted)]">
+        {{ t('加密录制使用主密码。解锁工作台后自动恢复录制，查看加密回放时需再次验证。') }}
+      </p>
       <p v-if="switchingToEncrypted" class="text-sm text-[var(--text-muted)]">
-        {{ t('保存时验证录制密码，正在录制的终端会自动接续为加密录制。') }}
+        {{ t('保存时验证主密码，正在录制的终端会自动接续为加密录制。') }}
       </p>
       <p v-if="state.format === 'encrypted' && plainCount" class="text-sm">
         {{ t('仍有 {0} 条本地明文录制。', [plainCount]) }}
@@ -294,7 +278,7 @@ function submitDialog() {
       <template #footer><Button variant="primary" @click="exclusions = false">{{ t('完成') }}</Button></template>
     </Dialog>
     <Dialog v-model="dialogOpen" :title="t(dialog === 'plain' ? '验证明文录制授权' : dialog === 'unlock' ? '解锁录制' : switchingToEncrypted ? '切换为加密录制' : '确认录制设置')"
-      :close-disabled="busy" :initial-focus="dialog === 'unlock' || switchingToEncrypted ? '[data-recording-password]' : '[data-recording-cancel]'" :width="560">
+      :close-disabled="busy" :initial-focus="dialog === 'unlock' || needsMaster ? '[data-recording-password]' : '[data-recording-cancel]'" :width="560">
       <form id="recording-change-form" class="space-y-3" @submit.prevent="submitDialog">
         <template v-if="dialog === 'confirm'">
           <p class="break-all">{{ directory }} · {{ scope }} · {{ t(draft.format === 'plain' ? '明文 TXT' : '加密保存') }}</p>
@@ -311,21 +295,13 @@ function submitDialog() {
             <Checkbox v-model="ack">{{ t('我了解明文保存的风险') }}</Checkbox>
           </template>
         </template>
-        <template v-if="dialog === 'unlock' || (dialog === 'confirm' && (needsPassword || needsExistingPassword))">
-          <p v-if="dialog !== 'unlock' && needsPassword">{{ t('请使用独立录制密码。忘记密码后，旧加密录制无法恢复。') }}</p>
-          <label v-if="rotate" class="block">{{ t('当前录制密码') }}
-            <Input v-model="currentPassword" type="password" autocomplete="off" />
-          </label>
-          <label class="block">{{ t(dialog === 'unlock' || needsExistingPassword ? '录制密码' : '新录制密码') }}
-            <Input v-model="password" type="password" autocomplete="off" data-recording-password />
-          </label>
-          <label v-if="dialog !== 'unlock' && needsPassword" class="block">{{ t('再次输入录制密码') }}
-            <Input v-model="confirmation" type="password" autocomplete="off" />
-          </label>
-        </template>
+        <label v-if="dialog === 'unlock' || (dialog === 'confirm' && needsMaster)" class="block">
+          {{ t('主密码') }}
+          <Input v-model="master" type="password" autocomplete="current-password" data-recording-password data-sensitive />
+        </label>
         <template v-if="dialog === 'plain'">
-          <p>{{ t(state?.systemAuth ? '系统将要求验证本机身份。' : '请重新验证应用主密码。尚未设置时，请先打开安全设置。') }}</p>
-          <label v-if="!plainToken && state?.masterPassword" class="block">{{ t('应用主密码') }}<Input v-model="master" type="password" autocomplete="off" /></label>
+          <p>{{ t('启用明文录制需要重新验证主密码。') }}</p>
+          <label v-if="!plainToken" class="block">{{ t('应用主密码') }}<Input v-model="master" type="password" data-sensitive autocomplete="off" /></label>
           <p v-if="plainToken" role="status">{{ t('身份验证成功') }}</p>
         </template>
         <p v-if="dialogError" role="alert" class="text-[var(--status-error)]">{{ dialogError }}</p>
@@ -334,13 +310,13 @@ function submitDialog() {
         <Button data-recording-cancel variant="ghost" :disabled="busy" @click="closeDialog">{{ t('取消') }}</Button>
         <Button v-if="dialog === 'plain'" variant="ghost" :disabled="busy" @click="closeDialog(); ui.showSettings('security')">{{ t('安全设置') }}</Button>
         <Button v-if="dialog === 'confirm' && plainGrant" type="submit" form="recording-change-form" variant="primary" :disabled="!ack">{{ t('继续验证') }}</Button>
-        <Button v-else-if="dialog === 'plain' && !plainToken" type="submit" form="recording-change-form" variant="primary" :disabled="busy || (!master && !state?.systemAuth)">{{ t('验证身份') }}</Button>
+        <Button v-else-if="dialog === 'plain' && !plainToken" type="submit" form="recording-change-form" variant="primary" :disabled="busy || !master">{{ t('验证身份') }}</Button>
         <Button v-else type="submit" form="recording-change-form" variant="primary" :disabled="!canConfirm">
           {{ t(dialog === 'plain' ? '启用明文保存' : dialog === 'unlock' ? '解锁' : switchingToEncrypted ? '切换并继续录制' : '确认保存') }}
         </Button>
       </template>
     </Dialog>
-    <RecordingCleanup v-model="cleanup" :filter="new Filter()" :automatic="autoPreview" @changed="stats" @confirm-automatic="requestSave(false, true)" />
+    <RecordingCleanup v-model="cleanup" :filter="new Filter()" :automatic="autoPreview" @changed="stats" @confirm-automatic="requestSave(true)" />
   </section>
 </template>
 

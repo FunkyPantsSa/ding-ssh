@@ -3,28 +3,23 @@ import {t as $t} from '../../i18n'
 
 import {t} from '../../i18n'
 
-import {Button, Field, Input} from '../ui'
+import {Button} from '../ui'
 
-const props = defineProps<{ exportPass: string; exportPassConfirm: string; exportError: string; exportMsg: string; exportBusy: boolean; importPass: string; importError: string; importMsg: string; importBusy: boolean; overwrite: boolean }>()
-const emit = defineEmits<{ 'update:exportPass': [value: string]; 'update:exportPassConfirm': [value: string]; 'update:importPass': [value: string]; 'update:overwrite': [value: boolean]; export: []; import: [] }>()
+const props = defineProps<{ exportError: string; exportMsg: string; exportBusy: boolean; importError: string; importMsg: string; importBusy: boolean; overwrite: boolean }>()
+const emit = defineEmits<{ 'update:overwrite': [value: boolean]; export: []; import: [] }>()
 </script>
 
 <template>
   <section class="max-w-2xl space-y-6 fade-rise" aria-labelledby="settings-import-export-title">
     <div>
       <h3 id="settings-import-export-title" class="text-[18px] font-semibold text-white tracking-tight">{{ $t('导入导出') }}</h3>
-      <p class="text-[13px] text-mist mt-1.5 leading-relaxed">{{ $t('使用加密的 .dingpack 在设备间迁移服务器、凭证与设置。') }}</p>
+      <p class="text-[13px] text-mist mt-1.5 leading-relaxed">{{ $t('导入和导出 .dingpack 都需要验证主密码。配置包包含 SSH 连接、凭证和分组。') }}</p>
     </div>
     <div class="grid gap-4 md:grid-cols-2">
       <div class="neo">
         <div class="px-5 py-4 border-b border-slate-800/60"><p class="text-sm font-medium text-slate-200">{{ $t('导出 .dingpack') }}</p></div>
         <div class="px-5 py-4 space-y-3">
-          <Field :label="$t('导出密码')" html-for="settings-export-password">
-            <Input id="settings-export-password" :model-value="props.exportPass" type="password" :placeholder="$t('导出密码')" data-testid="settings-export-password" @update:model-value="emit('update:exportPass', String($event))" />
-          </Field>
-          <Field :label="$t('确认导出密码')" html-for="settings-export-password-confirm">
-            <Input id="settings-export-password-confirm" :model-value="props.exportPassConfirm" type="password" :placeholder="$t('再次输入导出密码')" @update:model-value="emit('update:exportPassConfirm', String($event))" />
-          </Field>
+          <p class="text-xs text-mist leading-relaxed">{{ t('配置包使用当前主密码加密。更换主密码后，请重新导出备份。') }}</p>
           <div class="flex items-center justify-between gap-3">
             <p v-if="props.exportError" class="text-xs text-rose-400 break-all" role="alert">{{ props.exportError }}</p>
             <p v-else-if="props.exportMsg" class="text-xs text-emerald-400 break-all" role="status">{{ props.exportMsg }}</p>
@@ -35,9 +30,7 @@ const emit = defineEmits<{ 'update:exportPass': [value: string]; 'update:exportP
       <div class="neo">
         <div class="px-5 py-4 border-b border-slate-800/60"><p class="text-sm font-medium text-slate-200">{{ $t('导入 .dingpack') }}</p></div>
         <div class="px-5 py-4 space-y-3">
-          <Field :label="$t('导入密码')" html-for="settings-import-password">
-            <Input id="settings-import-password" :model-value="props.importPass" type="password" :placeholder="$t('导入密码')" data-testid="settings-import-password" @update:model-value="emit('update:importPass', String($event))" />
-          </Field>
+          <p class="text-xs text-mist leading-relaxed">{{ t('先用当前主密码解密。如果文件使用其他密码，会提示输入原文件密码。') }}</p>
           <label class="flex items-center gap-2 text-xs text-slate-400">
             <input :checked="props.overwrite" type="checkbox" class="rounded border-slate-600" @change="emit('update:overwrite', ($event.target as HTMLInputElement).checked)" />{{ $t('同 ID 覆盖已有服务器 / 凭证') }}</label>
           <div class="flex items-center justify-between gap-3">

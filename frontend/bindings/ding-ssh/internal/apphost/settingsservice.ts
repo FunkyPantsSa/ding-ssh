@@ -64,8 +64,8 @@ export function EnableMasterPassword(password: string): $CancellablePromise<void
     return $Call.ByID(2027746036, password);
 }
 
-export function ExportConfig(passphrase: string): $CancellablePromise<string> {
-    return $Call.ByID(3449863140, passphrase);
+export function ExportConfig(masterPassword: string): $CancellablePromise<string> {
+    return $Call.ByID(3449863140, masterPassword);
 }
 
 export function GetCredentials(): $CancellablePromise<models$0.Credential[]> {
@@ -104,8 +104,8 @@ export function GetSettings(): $CancellablePromise<models$0.Settings> {
     });
 }
 
-export function ImportConfig(passphrase: string, overwrite: boolean): $CancellablePromise<models$0.ImportConfigResult> {
-    return $Call.ByID(1056469235, passphrase, overwrite).then(($result: any) => {
+export function ImportConfig(masterPassword: string, overwrite: boolean, originalPassword: string): $CancellablePromise<models$0.ImportConfigResult> {
+    return $Call.ByID(1056469235, masterPassword, overwrite, originalPassword).then(($result: any) => {
         return $$createType9($result);
     });
 }

@@ -1,7 +1,7 @@
 import {flushPromises, mount} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {expect, it, vi} from 'vitest'
-import {Library, Settings, type Change} from '../../../bindings/ding-ssh/internal/recording/models'
+import {Library, Settings, type Config} from '../../../bindings/ding-ssh/internal/recording/models'
 import SettingsRecordingSection from './SettingsRecordingSection.vue'
 
 const native = vi.hoisted(() => ({
@@ -14,17 +14,18 @@ const native = vi.hoisted(() => ({
 vi.mock('../../../bindings/ding-ssh/internal/apphost/recordingservice', () => native)
 
 it('keeps the existing password prompt open on failure and submits the retry with the same recording scope', async () => {
-  const settings = new Settings({enabled:true, local:true, format:'plain', hasPassword:true})
+  const settings = new Settings({enabled:true, local:true, format:'plain'})
   native.Settings.mockResolvedValue(settings)
   native.Library.mockResolvedValue(new Library())
   native.States.mockResolvedValue({})
-  native.Configure.mockRejectedValueOnce(new Error('录制密码不正确'))
-    .mockImplementationOnce(async (change: Change) => {
-      native.Settings.mockResolvedValue(new Settings({...settings, ...change.config, unlocked:true}))
+  native.Configure.mockRejectedValueOnce(new Error('主密码错误'))
+    .mockImplementationOnce(async (config: Config) => {
+      native.Settings.mockResolvedValue(new Settings({...settings, ...config, unlocked:true}))
     })
   const wrapper = mount(SettingsRecordingSection, {attachTo:document.body, global:{plugins:[createPinia()]}})
   try {
     await flushPromises()
+    expect(wrapper.text()).not.toContain('更改录制密码')
     await wrapper.get('[aria-label="保存格式"]').setValue('encrypted')
     await wrapper.findAll('button').find(button => button.text() === '切换为加密录制')!.trigger('click')
     const password = document.querySelector<HTMLInputElement>('[data-recording-password]')!
@@ -39,13 +40,11 @@ it('keeps the existing password prompt open on failure and submits the retry wit
       await flushPromises()
     }
     await enter('incorrect-password')
-    expect(document.querySelector('[role=dialog] [role=alert]')?.textContent).toBe('录制密码不正确')
-    await enter('recording-fixture-password')
-    expect(native.Configure).toHaveBeenLastCalledWith(expect.objectContaining({
-      config:expect.objectContaining({enabled:true, local:true, format:'encrypted'}),
-      password:'',
-      unlockPassword:'recording-fixture-password',
-    }))
+    expect(document.querySelector('[role=dialog] [role=alert]')?.textContent).toBe('主密码错误')
+    expect(password.value).toBe('')
+    await enter('test-master')
+    expect(native.Configure).toHaveBeenLastCalledWith(
+      expect.objectContaining({enabled:true, local:true, format:'encrypted'}), '', 'test-master')
     expect(document.querySelector('[role=dialog]')).toBeNull()
   } finally {
     wrapper.unmount()

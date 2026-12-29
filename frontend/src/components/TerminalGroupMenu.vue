@@ -34,7 +34,13 @@ const group = computed(() => {
   const key = 'key' in request ? request.key : member.value && terminalGroupKey(member.value)
   return sessions.groups.find(group => group.key === key)
 })
-const issues = computed(() => group.value?.tabs.filter(tab => ['closed', 'disconnected', 'error'].includes(tab.status)) ?? [])
+const groupScope = ref(false)
+const members = computed(() => {
+  const tabs = group.value?.tabs ?? []
+  return context.value && 'split' in context.value && context.value.split
+    ? tabs.filter(tab => sessions.leafByTabId(tab.clientId)) : tabs
+})
+const issues = computed(() => members.value.filter(tab => ['closed', 'disconnected', 'error'].includes(tab.status)))
 const anchorCandidates = computed(() => group.value?.tabs.filter(tab => sessions.canGroupSplit(memberId.value, tab.clientId)) ?? [])
 const directionOptions = [
   {direction:'left', text:'放到左侧'}, {direction:'right', text:'放到右侧'},
@@ -54,8 +60,10 @@ async function open(request: TabContextMenuRequest | TerminalGroupMenuRequest) {
   context.value = request
   stage.value = 'issues' in request && request.issues ? 'issues' : 'options'
   anchorId.value = ''
-  memberId.value = 'clientId' in request ? request.clientId : group.value?.tabs.length === 1 ? group.value.tabs[0]!.clientId : ''
-  if (!group.value) { close(); return }
+  groupScope.value = 'key' in request
+  memberId.value = 'clientId' in request ? request.clientId :
+    (members.value.find(tab => tab.clientId === sessions.groupFocus[request.key]) ?? members.value[0])?.clientId ?? ''
+  if (!group.value || !memberId.value) { close(); return }
   await place(request.x, request.y)
   await nextTick()
   focusAt(0)
@@ -75,8 +83,8 @@ onBeforeUnmount(() => {
   window.removeEventListener(TERMINAL_GROUP_MENU_REQUEST, onGroupRequest)
   document.removeEventListener('pointerdown', outside)
 })
-watch([group, member], ([currentGroup, currentMember]) => {
-  if (context.value && (!currentGroup || (memberId.value && !currentMember))) close()
+watch([members, member], ([tabs, currentMember]) => {
+  if (context.value && (!currentMember || !tabs.includes(currentMember))) close()
 })
 
 async function showStage(value: typeof stage.value) {
@@ -86,6 +94,7 @@ async function showStage(value: typeof stage.value) {
   focusAt(0)
 }
 function chooseMember(tab: SessionTab) {
+  groupScope.value = false
   memberId.value = tab.clientId
   void showStage('options')
 }
@@ -190,7 +199,8 @@ function closeScope(scope: 'member' | 'others' | 'group' | 'all') {
   const ids = scope === 'all' ? sessions.tabs.map(tab => tab.clientId)
     : target.tabs.filter(tab => scope !== 'others' || tab.clientId !== id).map(tab => tab.clientId)
   const name = scope === 'all' || (scope === 'group' && sessions.groups.length === 1) ? t('所有连接') : target.name
-  sessions.closeTabs(ids, false, [name])
+  if (scope === 'group' || scope === 'all') void sessions.closeTerminalGroup(ids, name)
+  else sessions.closeTabs(ids, false, [name])
 }
 
 defineExpose({addTerminal, requestSplit: (memberId: string, anchor: string, direction: SplitDirection) => {
@@ -214,16 +224,16 @@ defineExpose({addTerminal, requestSplit: (memberId: string, anchor: string, dire
           :disabled="!anchorId" @click="placeSplit(option.direction)">{{ t(option.text) }}</button>
       </template>
       <template v-else-if="stage === 'member' || stage === 'issues'">
-        <button type="button" role="menuitem" @click="memberId = ''; showStage('options')">{{ t('返回') }}</button>
-        <button v-for="tab in stage === 'issues' ? issues : group.tabs" :key="tab.clientId" type="button" role="menuitem" @click="chooseMember(tab)">
+        <button type="button" role="menuitem" @click="showStage('options')">{{ t('返回') }}</button>
+        <button v-for="tab in stage === 'issues' ? issues : members" :key="tab.clientId" type="button" role="menuitem" @click="chooseMember(tab)">
           {{ terminalName(tab) }} · {{ t('终端 {0}', [tab.terminalNumber ?? 1]) }} · {{ terminalStatus(tab) }}
         </button>
       </template>
       <template v-else>
-        <RecordingActions workspace :tabs="member ? [member] : group.tabs" menu-role @done="close" />
+        <RecordingActions workspace :tabs="groupScope || !member ? members : [member]" menu-role @done="close" />
         <button type="button" role="menuitem" @click="addTerminal((member ?? group.tabs[0]!).clientId)">{{ t('新建终端') }}</button>
-        <button v-if="group.tabs.length > 1" type="button" role="menuitem" @click="showStage('member')">{{ t('选择组内终端') }}</button>
-        <button v-if="issues.length && !member" type="button" role="menuitem" @click="showStage('issues')">{{ t('查看异常终端（{0}）', [issues.length]) }}</button>
+        <button v-if="members.length > 1" type="button" role="menuitem" @click="showStage('member')">{{ t('选择组内终端') }}</button>
+        <button v-if="issues.length && groupScope" type="button" role="menuitem" @click="showStage('issues')">{{ t('查看异常终端（{0}）', [issues.length]) }}</button>
         <template v-if="member">
           <button type="button" role="menuitem" @click="selectMember">{{ t('切换会话') }}</button>
           <button type="button" role="menuitem" @click="rename">{{ t('重命名') }}</button>
@@ -237,6 +247,7 @@ defineExpose({addTerminal, requestSplit: (memberId: string, anchor: string, dire
         </template>
         <button type="button" role="menuitem" :disabled="!groupIsSplit" @click="sessions.cancelSplit(); close()">{{ t('取消整个分屏（保留终端）') }}</button>
         <div role="separator" class="group-menu-separator" />
+        <button v-if="'split' in context && context.split" type="button" role="menuitem" class="group-menu-danger" @click="sessions.closeSplitGroup(); close()">{{ t('关闭分屏组') }}</button>
         <button v-if="member && sessions.tabs.length > 1" type="button" role="menuitem" class="group-menu-danger" @click="closeScope('member')">{{ t('关闭当前终端') }}</button>
         <button v-if="member" type="button" role="menuitem" class="group-menu-danger" :disabled="group.tabs.length < 2" @click="closeScope('others')">{{ t('关闭本组其他终端（{0}）', [group.tabs.length - 1]) }}</button>
         <button v-if="sessions.groups.length > 1 && (group.tabs.length > 1 || !member)" type="button" role="menuitem" class="group-menu-danger" @click="closeScope('group')">{{ t('关闭本组全部终端（{0}）', [group.tabs.length]) }}</button>

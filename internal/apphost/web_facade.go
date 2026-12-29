@@ -244,6 +244,10 @@ func (f *WebFacade) UpdateTunnelWithListenHost(id string, node models.ServerNode
 	return f.app.UpdateTunnelWithListenHost(id, node, name, mode, localPort, remoteHost, remotePort, listenHost, phrases)
 }
 
+func (f *WebFacade) RevealSecret(source, id, field, password string) (string, error) {
+	return f.app.RevealSecret(source, id, field, password)
+}
+
 func (f *WebFacade) GetServers() []models.ServerNode { return f.app.GetServers() }
 
 func (f *WebFacade) DeleteServer(id string) error { return f.app.DeleteServer(id) }
