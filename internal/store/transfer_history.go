@@ -70,6 +70,16 @@ func ReadTransferHistory(db *sql.DB, since int64) (TransferHistory, error) {
 // Each window submits only a delta. Acquire the SQLite writer lock before
 // checking the legacy migration marker, even when two windows start together.
 func UpdateTransferHistory(db *sql.DB, action, id string, records []TransferRecord) (int64, error) {
+	return updateTransferHistory(db, action, id, records, false)
+}
+
+// Commit completion and retire the resumable job in one transaction. A crash
+// cannot resurrect a completed transfer as an interrupted job.
+func FinishFileJob(db *sql.DB, record TransferRecord) (int64, error) {
+	return updateTransferHistory(db, "add", record.ID, []TransferRecord{record}, true)
+}
+
+func updateTransferHistory(db *sql.DB, action, id string, records []TransferRecord, finished bool) (int64, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return 0, err
@@ -119,6 +129,11 @@ func UpdateTransferHistory(db *sql.DB, action, id string, records []TransferReco
 	}
 	if err != nil {
 		return 0, err
+	}
+	if finished {
+		if _, err := tx.Exec("DELETE FROM file_jobs WHERE task_id=?", id); err != nil {
+			return 0, err
+		}
 	}
 	return revision, tx.Commit()
 }

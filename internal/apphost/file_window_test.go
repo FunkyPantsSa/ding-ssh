@@ -22,7 +22,7 @@ func TestFileWindowScope(t *testing.T) {
 		if err := s.ChangeLocalEntry(ctx, "a", dir, "test", "mkdir", nil); err == nil {
 			t.Fatalf("%s can change local files", name)
 		}
-		if _, err := s.TransferFiles(ctx, "a", sshx.FileTransferRequest{}); err == nil {
+		if err := s.QueueFileTransfer(ctx, "a", sshx.FileTransferRequest{}, 0); err == nil {
 			t.Fatalf("%s can transfer local files", name)
 		}
 	}

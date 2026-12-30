@@ -1,20 +1,23 @@
-import {computed, onBeforeUnmount, reactive, ref} from 'vue'
-import {TransferFiles, PauseFileTransfer} from '../../../bindings/ding-ssh/internal/apphost/sftpservice'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {QueueFileTransfer, ControlFileTransfer, FileTransferQueue} from '../../../bindings/ding-ssh/internal/apphost/sftpservice'
 import type {FileTransferRequest} from '../../../bindings/ding-ssh/internal/sshx/models'
 import {t, errorText} from '../../i18n'
 import {useToast} from '../../composables/useToast'
-import {onSftpTransfer, sshService} from '../../services/ssh'
+import {EventsOn} from '../../services/desktop'
+import {onSftpTransfer} from '../../services/ssh'
 import {useTransfersStore} from '../../stores/transfers'
 import type {ServerSessionTab, TransferRecord} from '../../types'
-import {childPath, type Side} from './files'
+import {childPath, parentPath, type Side} from './files'
 
 export type Transfer = Omit<FileTransferRequest, 'id' | 'overwrite' | 'direction'> & {size: number; direction: TransferRecord['direction']}
 export interface Job extends Transfer {
   id: string
   overwrite: boolean
-  startedAt: number
-  state: 'waiting' | 'running' | 'paused' | 'cancelling'
+  state: string
   transferred: number
+  scanning: boolean
+  scanned: number
+  error: string
   speed: number
   sampleTime: number
   sampleBytes: number
@@ -25,29 +28,80 @@ function pathOf(job: Transfer, side: Side) {
   return childPath(side === 'local' ? job.localDir : job.remoteDir, job.name)
 }
 
+// Go owns task ordering, lifecycle, interruption checkpoints and history.
+// A view can be destroyed mid-transfer and reconnect using a single snapshot.
 export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, dir: string) => void) {
   const toast = useToast()
   const store = useTransfersStore()
   const jobs = ref<Job[]>([])
+  const session = tab.sessionId
   const endpoint = JSON.stringify([tab.node.id, tab.user, tab.host, tab.node.port])
   const history = computed(() => store.records.filter(record => record.endpoint === endpoint))
   const showHistory = ref(false)
   const collapsed = ref(false)
-  const off = onSftpTransfer(tab.sessionId, event => {
-    const job = jobs.value.find(item => item.id === event.transferId)
-    if (!job || event.sessionId !== tab.sessionId) return
-    job.transferred = event.transferred
-    job.size = event.total
-    const elapsed = Date.now() - job.sampleTime
-    if (elapsed >= 500 && job.state === 'running') {
-      job.speed = Math.max(0, (job.transferred - job.sampleBytes) * 1000 / elapsed)
-      job.sampleBytes = job.transferred
-      job.sampleTime = Date.now()
+  let disposed = false
+  let reading = false
+  let dirty = false
+  async function sync() {
+    if (disposed) return
+    if (reading) { dirty = true; return }
+    reading = true
+    try {
+      const list = await FileTransferQueue(session)
+      if (disposed || dirty) return
+      const before = new Map(jobs.value.map(job => [job.id, job]))
+      jobs.value = list.map(task => {
+        const prev = before.get(task.request.id)
+        const direction = task.request.direction as Transfer['direction']
+        const running = task.state === 'running' && prev?.state === 'running'
+        return {
+          ...task.request, direction, size: task.size, state: task.state, transferred: task.transferred,
+          scanning: task.scanning, scanned: task.scanned, error: task.error, busy: false,
+          sampleTime: running ? prev.sampleTime : Date.now(), sampleBytes: running ? prev.sampleBytes : task.transferred,
+          speed: running ? prev.speed : 0,
+        }
+      })
+    } catch (e) {
+      if (!disposed && tab.status === 'connected') toast.error(t('无法读取传输队列'), errorText(e))
+    } finally {
+      reading = false
+      if (dirty) {dirty = false; void sync()}
     }
-    // The final rename may still fail after the last progress event.
-    // Only the RPC result commits a record to history.
+  }
+  const off = [
+    EventsOn('sftp:queue:' + session, sync),
+    EventsOn('sftp:queue-recovery', sync),
+    EventsOn<string>('sftp:history-error:' + session, message => toast.error(t('无法更新传输历史'), message)),
+    EventsOn<TransferRecord>('sftp:queue-done:' + session, record => {
+      if (record.endpoint !== endpoint) return
+      if (record.direction === 'upload') refresh('remote', parentPath(record.remotePath))
+      else refresh('local', parentPath(record.localPath))
+      if (record.status === 'error') toast.error(t('传输失败'), record.name + ' · ' + errorText(record.error), record.id)
+      if (record.status === 'done' && jobs.value.length <= 1 && !showHistory.value) toast.success(t('传输完成'), record.name)
+      void sync()
+    }),
+    onSftpTransfer(session, event => {
+      const job = jobs.value.find(item => item.id === event.transferId)
+      if (!job || event.sessionId !== session || job.state === 'interrupted') return
+      job.transferred = event.transferred
+      job.size = event.total
+      job.scanning = !!event.scanning
+      job.scanned = event.scanned ?? 0
+      const elapsed = Date.now() - job.sampleTime
+      if (elapsed >= 500 && job.state === 'running') {
+        job.speed = Math.max(0, (job.transferred - job.sampleBytes) * 1000 / elapsed)
+        job.sampleBytes = job.transferred
+        job.sampleTime = Date.now()
+      }
+    }),
+    watch(() => tab.status, status => {if (status === 'connected') void sync()}, {immediate: true}),
+  ]
+  window.addEventListener('focus', sync)
+  onBeforeUnmount(() => {
+    disposed = true
+    off.forEach(dispose => dispose())
+    window.removeEventListener('focus', sync)
   })
-  onBeforeUnmount(off)
 
   function conflict(side: Side, path: string) {
     return jobs.value.some(job => {
@@ -56,88 +110,34 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
     })
   }
 
-  function finish(job: Job, status: TransferRecord['status'], error = '') {
-    const finishedAt = Date.now()
-    const startedAt = job.startedAt || finishedAt
-    const durationMs = Math.max(1, finishedAt - startedAt)
-    store.add({
-      id: job.id, endpoint, direction: job.direction, name: job.name, isDir: job.isDir,
-      size: job.size, transferred: job.transferred, startedAt, finishedAt, durationMs,
-      avgBytesPerSec: job.transferred * 1000 / durationMs, serverName: tab.serverName, host: tab.host,
-      remotePath: pathOf(job, 'remote'), localPath: pathOf(job, 'local'), status, error,
-    })
-    jobs.value = jobs.value.filter(item => item.id !== job.id)
-    if (job.startedAt) {
-      if (job.direction === 'upload') refresh('remote', job.remoteDir)
-      else refresh('local', job.localDir)
-    }
-    if (status === 'error') toast.error(t('传输失败'), job.name + ' · ' + error, job.id)
-    if (status === 'done' && !jobs.value.length && !showHistory.value) toast.success(t('传输完成'), job.name)
-    pump()
-  }
-
-  async function run(job: Job) {
-    job.sampleTime = job.startedAt = Date.now()
-    try {
-      const {id, direction, name, localDir, remoteDir, isDir, overwrite, expected} = job
-      job.size = await TransferFiles(tab.sessionId, {id, direction, name, localDir, remoteDir, isDir, overwrite, expected})
-      job.transferred = job.size
-      finish(job, 'done')
-    } catch (e) {
-      const cancelled = job.state === 'cancelling'
-      finish(job, cancelled ? 'cancelled' : 'error', cancelled ? '' : errorText(e))
-    }
-  }
-
-  function pump() {
-    const slots = 2 - jobs.value.filter(job => job.state !== 'waiting').length
-    for (const job of jobs.value.filter(job => job.state === 'waiting').slice(0, slots)) {
-      job.state = 'running'
-      void run(job)
-    }
-  }
-
-  function add(transfer: Transfer, overwrite = false) {
+  async function add(transfer: Transfer, overwrite = false) {
     if (conflict('local', pathOf(transfer, 'local')) || conflict('remote', pathOf(transfer, 'remote'))) {
       toast.error(t('该路径正在传输中'))
       return
     }
-    const job = reactive<Job>({
-      ...transfer, id: crypto.randomUUID(), overwrite, state: 'waiting', startedAt: 0,
-      transferred: 0, speed: 0, sampleTime: 0, sampleBytes: 0, busy: false,
-    })
-    jobs.value.push(job)
-    showHistory.value = collapsed.value = false
-    pump()
+    const {size, ...request} = transfer
+    try {
+      await QueueFileTransfer(session, {...request, id: crypto.randomUUID(), overwrite}, size)
+      showHistory.value = collapsed.value = false
+      await sync()
+    } catch (e) {
+      toast.error(t('操作失败'), errorText(e))
+    }
   }
 
   async function control(job: Job, cancel: boolean) {
     if (job.busy || job.state === 'cancelling') return
-    if (job.state === 'waiting') {
-      if (cancel) finish(job, 'cancelled')
-      return
-    }
-    const previous = job.state
     job.busy = true
+    const action = job.state === 'interrupted' ? (cancel ? 'discard' : 'retry')
+      : cancel ? 'cancel' : job.state === 'paused' ? 'resume' : 'pause'
     try {
-      if (cancel) {
-        job.state = 'cancelling'
-        await sshService.sftpCancelTransfer(tab.sessionId, job.direction, '@id:' + job.id)
-      } else {
-        const pause = previous !== 'paused'
-        await PauseFileTransfer(tab.sessionId, job.id, pause)
-        job.state = pause ? 'paused' : 'running'
-        job.sampleTime = Date.now()
-        job.sampleBytes = job.transferred
-        job.speed = 0
-      }
+      await ControlFileTransfer(session, job.id, action)
+      await sync()
     } catch (e) {
-      job.state = previous
-      if (jobs.value.includes(job)) toast.error(t('操作失败'), errorText(e))
+      toast.error(t('操作失败'), errorText(e))
     } finally {
       job.busy = false
     }
   }
-
   return {jobs, history, showHistory, collapsed, add, control, conflict}
 }

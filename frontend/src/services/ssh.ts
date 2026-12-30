@@ -204,6 +204,8 @@ function normalizeTransferEvent(payload: unknown): SFTPTransferEvent | null {
     sessionId: String(obj.sessionId ?? obj.SessionID ?? ''),
     direction,
     name,
+    scanning: Boolean(obj.scanning ?? obj.Scanning),
+    scanned: Number(obj.scanned ?? obj.Scanned ?? 0) || 0,
     transferred: Number(obj.transferred ?? obj.Transferred ?? 0) || 0,
     total: Number(obj.total ?? obj.Total ?? 0) || 0,
     done: Boolean(obj.done ?? obj.Done),

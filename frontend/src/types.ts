@@ -371,6 +371,8 @@ export interface SFTPEntry {
 
 // SFTP 传输进度事件（对应 Go 端 models.SFTPTransferEvent）。
 export interface SFTPTransferEvent {
+  scanning?: boolean
+  scanned?: number
   transferId?: string
   sessionId: string
   direction: 'upload' | 'download'
@@ -381,7 +383,7 @@ export interface SFTPTransferEvent {
   error?: string
 }
 
-// SFTP 传输记录（历史上传 / 下载）：前端在每次传输结束后落本地存储。
+// 本机传输记录只包含元数据。
 export type TransferStatus = 'done' | 'error' | 'cancelled'
 
 export interface TransferRecord {

@@ -25,6 +25,7 @@ export {
 export {
     AgentIdentity,
     DesktopSession,
+    FileTask,
     IdleLockState,
     LocalDirectory,
     SSHImportChoice,

@@ -94,11 +94,22 @@ func (m *Manager) HasFileTransfers(sessionID string) bool {
 	return false
 }
 
-func (m *Manager) TransferFiles(sessionID string, req FileTransferRequest) (int64, error) {
+// Validate performs the same basic checks before queuing and on every attempt.
+func (req FileTransferRequest) Validate() error {
 	if _, err := uuid.Parse(req.ID); err != nil || !ValidTransferName(req.Name) ||
 		!filepath.IsAbs(req.LocalDir) || !path.IsAbs(req.RemoteDir) || path.Clean(req.RemoteDir) != req.RemoteDir ||
 		strings.ContainsRune(req.RemoteDir, 0) || (req.Direction != "upload" && req.Direction != "download") {
-		return 0, errors.New("无效的传输路径或任务")
+		return errors.New("无效的传输路径或任务")
+	}
+	if req.Overwrite && (req.IsDir || req.Expected == nil || req.Expected.IsDir || req.Expected.Name != req.Name || req.Expected.Revision == "") {
+		return ErrEntryChanged
+	}
+	return nil
+}
+
+func (m *Manager) TransferFiles(sessionID string, req FileTransferRequest) (int64, error) {
+	if err := req.Validate(); err != nil {
+		return 0, err
 	}
 	local := filepath.Join(req.LocalDir, req.Name)
 	remote := path.Join(req.RemoteDir, req.Name)
@@ -220,9 +231,14 @@ func (j *fileJob) publishLocal(temp, target string) error {
 	if j == nil || j.request.Overwrite {
 		return replaceLocalFile(temp, target)
 	}
-	// A file created while the download was running must not be overwritten.
-	if err := os.Link(temp, target); err != nil {
+	// Exclusive rename works on volumes without hard links. Never fall back
+	// to os.Rename, which can overwrite a late arrival on Unix.
+	err := renameExclusive(temp, target)
+	if err == nil || j.request.IsDir || errors.Is(err, os.ErrExist) {
 		return err
+	}
+	if linkErr := os.Link(temp, target); linkErr != nil {
+		return errors.Join(err, linkErr)
 	}
 	return os.Remove(temp)
 }

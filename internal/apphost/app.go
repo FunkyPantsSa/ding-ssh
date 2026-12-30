@@ -43,6 +43,7 @@ type serialLifecycle interface {
 
 // App 是 Wails 绑定到前端的应用对象。
 type App struct {
+	fileQueue            fileQueue
 	workspace            desktopWorkspace
 	serial               serialLifecycle
 	recordings           *recording.Service
@@ -149,6 +150,9 @@ func (a *App) startup(ctx context.Context) {
 	notify := func(eventName string, payload interface{}) {
 		// 事件推送是高频路径：只采样记录事件名，不记录 payload 内容。
 		logx.DebugSampled(eventPushLog, "[apphost] 推送事件: event=%s", eventName)
+		if event, ok := payload.(models.SFTPTransferEvent); ok && event.TransferID != "" {
+			a.fileQueue.progress(event)
+		}
 		if a.web == nil || !strings.HasPrefix(eventName, "ssh:output:") {
 			a.emit(eventName, payload)
 		}
@@ -340,6 +344,9 @@ func (a *App) initJSONStores() {
 
 // shutdown 在应用退出时清理资源。
 func (a *App) shutdown() {
+	a.fileQueue.mu.Lock()
+	a.fileQueue.stopping = true
+	a.fileQueue.mu.Unlock()
 	a.idle.stop()
 	if a.stopRecordingMonitor != nil {
 		a.stopRecordingMonitor()
@@ -371,6 +378,7 @@ func (a *App) shutdown() {
 	}
 	if a.manager != nil {
 		a.manager.CloseAll()
+		a.fileQueue.workers.Wait()
 		logx.Debugf("[apphost] SSH 会话与隧道已全部关闭")
 	}
 	if a.recordings != nil {
@@ -1911,7 +1919,7 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 	win := a.desktop.Window.NewWithOptions(opts)
 	if settings.IndependentSFTP {
 		win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-			if !a.quitting.Load() && a.manager.HasFileTransfers(sessionID) {
+			if !a.quitting.Load() && (a.fileQueue.active(sessionID) || a.manager.HasFileTransfers(sessionID)) {
 				event.Cancel()
 				win.EmitEvent("sftp:busy:" + sessionID)
 			}

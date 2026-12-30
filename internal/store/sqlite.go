@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS groups (
 );
 
 -- Local-only metadata, never part of settings or dingpack exports.
+CREATE TABLE IF NOT EXISTS file_jobs (
+    task_id TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL,
+    task BLOB NOT NULL,
+    checkpoint BLOB
+);
 CREATE TABLE IF NOT EXISTS transfer_history (
     task_id TEXT PRIMARY KEY,
     finished_at INTEGER NOT NULL,

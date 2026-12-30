@@ -10,6 +10,9 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as models$0 from "../models/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as sshx$0 from "../sshx/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as updater$0 from "../updater/models.js";
 
 export class AgentIdentity {
@@ -94,6 +97,63 @@ export class DesktopSession {
 }
 
 /**
+ * The window owns a view. The process owns the workers. A checkpoint never
+ * crosses the Wails boundary, including on a retry or cleanup request.
+ */
+export class FileTask {
+    "request": sshx$0.FileTransferRequest;
+    "state": string;
+    "startedAt": number;
+    "transferred": number;
+    "size": number;
+    "scanning": boolean;
+    "scanned": number;
+    "error": string;
+
+    /** Creates a new FileTask instance. */
+    constructor($$source: Partial<FileTask> = {}) {
+        if (!("request" in $$source)) {
+            this["request"] = (new sshx$0.FileTransferRequest());
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = 0;
+        }
+        if (!("transferred" in $$source)) {
+            this["transferred"] = 0;
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("scanning" in $$source)) {
+            this["scanning"] = false;
+        }
+        if (!("scanned" in $$source)) {
+            this["scanned"] = 0;
+        }
+        if (!("error" in $$source)) {
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileTask instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileTask {
+        const $$createField0_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("request" in $$parsedSource) {
+            $$parsedSource["request"] = $$createField0_0($$parsedSource["request"]);
+        }
+        return new FileTask($$parsedSource as Partial<FileTask>);
+    }
+}
+
+/**
  * IdleLockState is shared by the main window and detached desktop windows.
  * The screen lock keeps live transports running without reinitializing the vault.
  */
@@ -150,7 +210,7 @@ export class LocalDirectory {
      * Creates a new LocalDirectory instance from a string or object.
      */
     static createFrom($$source: any = {}): LocalDirectory {
-        const $$createField1_0 = $$createType2;
+        const $$createField1_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
@@ -216,7 +276,7 @@ export class UpdateInfo {
      * Creates a new UpdateInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): UpdateInfo {
-        const $$createField0_0 = $$createType3;
+        const $$createField0_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
@@ -249,7 +309,7 @@ export class WorkspaceSnapshot {
      * Creates a new WorkspaceSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceSnapshot {
-        const $$createField2_0 = $$createType5;
+        const $$createField2_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sessions" in $$parsedSource) {
             $$parsedSource["sessions"] = $$createField2_0($$parsedSource["sessions"]);
@@ -260,8 +320,9 @@ export class WorkspaceSnapshot {
 
 // Private type creation functions
 const $$createType0 = models$0.ServerNode.createFrom;
-const $$createType1 = models$0.SFTPEntry.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = updater$0.Manifest.createFrom;
-const $$createType4 = DesktopSession.createFrom;
-const $$createType5 = $Create.Array($$createType4);
+const $$createType1 = sshx$0.FileTransferRequest.createFrom;
+const $$createType2 = models$0.SFTPEntry.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = updater$0.Manifest.createFrom;
+const $$createType5 = DesktopSession.createFrom;
+const $$createType6 = $Create.Array($$createType5);

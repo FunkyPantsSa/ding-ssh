@@ -761,6 +761,8 @@ type SFTPFolderDestination struct {
 
 // SFTPTransferEvent SFTP 传输进度事件。
 type SFTPTransferEvent struct {
+	Scanning    bool   `json:"scanning,omitempty"`
+	Scanned     int64  `json:"scanned,omitempty"`
 	TransferID  string `json:"transferId,omitempty"`
 	SessionID   string `json:"sessionId"`
 	Direction   string `json:"direction"` // upload | download

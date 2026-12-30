@@ -133,20 +133,6 @@ func changeLocalEntry(dir, name, action string, expected *models.SFTPEntry) erro
 	return os.ErrInvalid
 }
 
-func (s *SFTPService) TransferFiles(ctx context.Context, id string, request sshx.FileTransferRequest) (int64, error) {
-	if err := s.checkFileWindow(ctx, id); err != nil {
-		return 0, err
-	}
-	return s.app.manager.TransferFiles(id, request)
-}
-
-func (s *SFTPService) PauseFileTransfer(ctx context.Context, id, transferID string, paused bool) error {
-	if err := s.checkFileWindow(ctx, id); err != nil {
-		return err
-	}
-	return s.app.manager.PauseFileTransfer(id, transferID, paused)
-}
-
 func (s *SFTPService) FocusWorkspace(ctx context.Context, id string, settings bool) error {
 	if err := s.checkFileWindow(ctx, id); err != nil {
 		return err
