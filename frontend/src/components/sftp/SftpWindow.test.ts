@@ -86,7 +86,7 @@ it('requires confirmation on overwrite and on each side of a permanent deletion'
   expect(mocks.transfer).not.toHaveBeenCalled()
   await wrapper.get('[role=dialog] footer .ui-button-danger').trigger('click')
   await flushPromises()
-  expect(mocks.transfer).toHaveBeenCalledWith('one', expect.objectContaining({overwrite: true}))
+  expect(mocks.transfer).toHaveBeenCalledWith('one', expect.objectContaining({overwrite: true, expected: entry('/srv/test', 'shared')}))
   await wrapper.get(local + ' [aria-label=删除]').trigger('click')
   expect(wrapper.get('[role=dialog]').text()).toContain('/home/shared')
   await wrapper.get('[role=dialog] footer button').trigger('click')
@@ -96,7 +96,8 @@ it('requires confirmation on overwrite and on each side of a permanent deletion'
   expect(mocks.remove).not.toHaveBeenCalled()
   await wrapper.get('[role=dialog] footer .ui-button-danger').trigger('click')
   await flushPromises()
-  expect(mocks.remove).toHaveBeenCalledWith('one', '/srv/test/folder')
+  expect(mocks.remove).toHaveBeenCalledWith('one', entry('/srv/test', 'folder', true))
+  expect(mocks.remote).toHaveBeenLastCalledWith('one', '/srv/test', true)
   wrapper.unmount()
 })
 
@@ -132,4 +133,45 @@ it('keeps drive and share roots intact when navigating or retrying on Windows', 
   expect(parentPath('D:/report.txt')).toBe('D:/')
   expect(parentPath('//host/share/users')).toBe('//host/share/')
   expect(breadcrumbs('/home/test').map(item => item.path)).toEqual(['/', '/home', '/home/test'])
+})
+
+it('bounds both lists by screen height, navigates by sorted index and drags an off-screen selection', async () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(340)
+  const counts: number[] = []
+  try {
+    for (const total of [1_000, 10_000]) {
+      const files = Array.from({length: total}, (_, i) => entry('/home', '文件' + (total - i)))
+      mocks.list.mockResolvedValue({path: '/home', entries: files})
+      mocks.remote.mockResolvedValue(files.map((_, i) => entry('/srv/test', 'data' + i)))
+      const wrapper = await open()
+      try {
+        counts.push(wrapper.findAll('.entries *').length)
+        expect(wrapper.findAll('.entry').length).toBeLessThan(50)
+        const list = wrapper.get<HTMLElement>(local + ' .entries')
+        expect(list.get('.entry').attributes('title')).toBe('文件1')
+        await list.get('.entry').trigger('keydown', {key: 'End'})
+        const last = list.get('[aria-pressed=true]')
+        expect(last.attributes('title')).toBe('文件' + total)
+        expect(list.element.scrollTop).toBe(total * 34 - 340)
+        await last.trigger('keydown', {key: 'Home'})
+        expect(list.element.scrollTop).toBe(0)
+
+        const dataTransfer = {setData: vi.fn()}
+        await list.get('.entry').trigger('dragstart', {dataTransfer})
+        list.element.scrollTop = 34 * 500
+        await list.trigger('scroll')
+        expect(list.get('[aria-pressed=true]').attributes('title')).toBe('文件1')
+        expect(list.find('[title="文件501"]').exists()).toBe(true)
+        await wrapper.get(remote).trigger('drop', {dataTransfer})
+        await flushPromises()
+        expect(mocks.transfer).toHaveBeenLastCalledWith('one',
+          expect.objectContaining({name: '文件1', direction: 'upload', remoteDir: '/srv/test'}))
+      } finally {
+        wrapper.unmount()
+      }
+    }
+    expect(counts[1]).toBe(counts[0])
+  } finally {
+    height.mockRestore()
+  }
 })

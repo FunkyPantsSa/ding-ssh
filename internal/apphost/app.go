@@ -819,12 +819,12 @@ func (a *App) TerminalDirectory(sessionID string) (string, error) {
 }
 
 // SftpList 列出指定会话的远程目录。
-func (a *App) SftpList(ctx context.Context, sessionID, path string) ([]models.SFTPEntry, error) {
+func (a *App) SftpList(ctx context.Context, sessionID, path string, force bool) ([]models.SFTPEntry, error) {
 	if err := a.validateSFTPWindowPath(ctx, sessionID, path, false, false); err != nil {
 		return nil, err
 	}
 	logx.Debugf("[apphost] 列出远端目录: session=%s path=%q", sessionID, path)
-	entries, err := a.manager.SftpList(sessionID, path)
+	entries, err := a.manager.SftpList(sessionID, path, force)
 	if err != nil {
 		logx.Errorf("[apphost] 列出远端目录失败: session=%s path=%q err=%v", sessionID, path, err)
 		return nil, err
@@ -1026,12 +1026,13 @@ func (a *App) SftpMkdir(ctx context.Context, sessionID, path string) error {
 }
 
 // SftpRemove 删除远程文件或目录（目录递归删除）。
-func (a *App) SftpRemove(ctx context.Context, sessionID, path string) error {
+func (a *App) SftpRemove(ctx context.Context, sessionID string, expected models.SFTPEntry) error {
+	path := expected.Path
 	if err := a.validateSFTPWindowPath(ctx, sessionID, path, true, true); err != nil {
 		return err
 	}
 	logx.Debugf("[apphost] SFTP 删除: session=%s path=%q", sessionID, path)
-	if err := a.manager.SftpRemove(sessionID, path); err != nil {
+	if err := a.manager.SftpRemoveEntry(sessionID, expected); err != nil {
 		logx.Errorf("[apphost] SFTP 删除失败: session=%s path=%s err=%v", sessionID, path, err)
 		return err
 	}

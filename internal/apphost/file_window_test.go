@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"ding-ssh/internal/models"
 	"ding-ssh/internal/sshx"
 )
 
@@ -18,7 +19,7 @@ func TestFileWindowScope(t *testing.T) {
 		if _, err := s.ListLocalDirectory(ctx, "a", dir); err == nil {
 			t.Fatalf("%s can list local directories", name)
 		}
-		if err := s.ChangeLocalEntry(ctx, "a", dir, "test", "mkdir"); err == nil {
+		if err := s.ChangeLocalEntry(ctx, "a", dir, "test", "mkdir", nil); err == nil {
 			t.Fatalf("%s can change local files", name)
 		}
 		if _, err := s.TransferFiles(ctx, "a", sshx.FileTransferRequest{}); err == nil {
@@ -29,16 +30,16 @@ func TestFileWindowScope(t *testing.T) {
 	if err := a.validateSFTPWindowPath(ctx, "a", "/home/demo", false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.SftpList(ctx, "b", "/home"); err == nil {
+	if _, err := a.SftpList(ctx, "b", "/home", false); err == nil {
 		t.Fatal("read another session")
 	}
-	if err := a.SftpRemove(ctx, "a", "/"); err == nil {
+	if err := a.SftpRemove(ctx, "a", models.SFTPEntry{Path: "/"}); err == nil {
 		t.Fatal("removed root")
 	}
 	if err := a.SyncSftpToTerminal(ctx, "a", "/home"); err == nil {
 		t.Fatal("changed terminal directory")
 	}
-	if err := s.ChangeLocalEntry(ctx, "a", dir, "folder", "mkdir"); err != nil {
+	if err := s.ChangeLocalEntry(ctx, "a", dir, "folder", "mkdir", nil); err != nil {
 		t.Fatal(err)
 	}
 	files, err := s.ListLocalDirectory(ctx, "a", dir)
@@ -46,7 +47,7 @@ func TestFileWindowScope(t *testing.T) {
 		t.Fatalf("%+v %v", files, err)
 	}
 	for _, caller := range []context.Context{ctx, context.Background(), nil} {
-		if err := NewSFTPService(&App{}).ChangeLocalEntry(caller, "a", dir, "folder", "remove"); err == nil {
+		if err := NewSFTPService(&App{}).ChangeLocalEntry(caller, "a", dir, "folder", "remove", nil); err == nil {
 			t.Fatal("locked vault allowed deletion")
 		}
 	}
@@ -61,12 +62,24 @@ func TestChangeLocalEntryOnlyDeletesSelectedChild(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	selected := func(dir, name string) *models.SFTPEntry {
+		files, err := listLocalDirectory(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range files.Entries {
+			if e.Name == name {
+				return &e
+			}
+		}
+		return nil
+	}
 	for _, name := range []string{"", ".", "..", "home", "../other", "/absolute", "a/b", "a\\b"} {
-		if err := changeLocalEntry(dir, name, "remove"); err == nil {
+		if err := changeLocalEntry(dir, name, "remove", selected(dir, name)); err == nil {
 			t.Fatalf("allowed %q", name)
 		}
 	}
-	if err := changeLocalEntry(parent, "dir", "remove"); err == nil {
+	if err := changeLocalEntry(parent, "dir", "remove", selected(parent, "dir")); err == nil {
 		t.Fatal("removed a parent of the home directory")
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "folder", "child"), 0700); err != nil {
@@ -75,7 +88,7 @@ func TestChangeLocalEntryOnlyDeletesSelectedChild(t *testing.T) {
 	if err := os.Symlink(home, filepath.Join(dir, "folder", "link")); err != nil {
 		t.Skip(err)
 	}
-	if err := changeLocalEntry(dir, "folder", "remove"); err != nil {
+	if err := changeLocalEntry(dir, "folder", "remove", selected(dir, "folder")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(home); err != nil {
@@ -83,5 +96,29 @@ func TestChangeLocalEntryOnlyDeletesSelectedChild(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "folder")); !os.IsNotExist(err) {
 		t.Fatal("folder not deleted")
+	}
+}
+
+func TestLocalDeletionRejectsChangedEntry(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "item")
+	if err := os.WriteFile(target, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := listLocalDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(target, "keep"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = changeLocalEntry(dir, "item", "remove", &list.Entries[0]); err != sshx.ErrEntryChanged {
+		t.Fatal("accepted changed target", err)
+	}
+	if _, err = os.Stat(filepath.Join(target, "keep")); err != nil {
+		t.Fatal("deleted replacement directory", err)
 	}
 }

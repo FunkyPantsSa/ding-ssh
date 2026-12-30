@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"ding-ssh/internal/i18n"
+	"ding-ssh/internal/models"
 
 	"github.com/google/uuid"
 	"github.com/pkg/sftp"
@@ -19,13 +20,14 @@ import (
 // The file window always copies one immediate child to the opposite directory.
 // Neither side accepts a filename supplied by the other as a relative path.
 type FileTransferRequest struct {
-	ID        string `json:"id"`
-	Direction string `json:"direction"`
-	Name      string `json:"name"`
-	LocalDir  string `json:"localDir"`
-	RemoteDir string `json:"remoteDir"`
-	IsDir     bool   `json:"isDir"`
-	Overwrite bool   `json:"overwrite"`
+	Expected  *models.SFTPEntry `json:"expected,omitempty"`
+	ID        string            `json:"id"`
+	Direction string            `json:"direction"`
+	Name      string            `json:"name"`
+	LocalDir  string            `json:"localDir"`
+	RemoteDir string            `json:"remoteDir"`
+	IsDir     bool              `json:"isDir"`
+	Overwrite bool              `json:"overwrite"`
 }
 
 func ValidTransferName(name string) bool {
@@ -132,17 +134,23 @@ func (j *fileJob) check(client *sftp.Client) error {
 		return errors.New("来源已改变或不支持传输此类型的文件")
 	}
 	j.size = info.Size()
-	existing, err := targetStat(targetPath)
+	if req.Overwrite {
+		if req.IsDir {
+			return ErrEntryChanged
+		}
+		if req.Direction == "download" {
+			return checkOverwrite(nil, targetPath, req.Expected)
+		}
+		return checkOverwrite(client, targetPath, req.Expected)
+	}
+	_, err = targetStat(targetPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if req.IsDir || !req.Overwrite || !existing.Mode().IsRegular() {
-		return errors.New("目标已存在，请刷新目录后重试")
-	}
-	return nil
+	return errors.New("目标已存在，请刷新目录后重试")
 }
 
 // Both the drawer and the desktop window use the same session lifetime,
@@ -204,6 +212,11 @@ func (m *Manager) beginTransfer(ctx context.Context, sessionID, direction, name 
 }
 
 func (j *fileJob) publishLocal(temp, target string) error {
+	if j != nil && j.request.Overwrite {
+		if err := checkOverwrite(nil, target, j.request.Expected); err != nil {
+			return err
+		}
+	}
 	if j == nil || j.request.Overwrite {
 		return replaceLocalFile(temp, target)
 	}
@@ -215,6 +228,11 @@ func (j *fileJob) publishLocal(temp, target string) error {
 }
 
 func (j *fileJob) publishRemote(client *sftp.Client, temp, target string) error {
+	if j != nil && j.request.Overwrite {
+		if err := checkOverwrite(client, target, j.request.Expected); err != nil {
+			return err
+		}
+	}
 	if j == nil || j.request.Overwrite {
 		return replaceRemoteFile(client, temp, target)
 	}

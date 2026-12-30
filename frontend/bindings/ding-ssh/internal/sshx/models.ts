@@ -5,11 +5,16 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as models$0 from "../models/models.js";
+
 /**
  * The file window always copies one immediate child to the opposite directory.
  * Neither side accepts a filename supplied by the other as a relative path.
  */
 export class FileTransferRequest {
+    "expected"?: models$0.SFTPEntry | null;
     "id": string;
     "direction": string;
     "name": string;
@@ -49,7 +54,11 @@ export class FileTransferRequest {
      * Creates a new FileTransferRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): FileTransferRequest {
+        const $$createField0_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("expected" in $$parsedSource) {
+            $$parsedSource["expected"] = $$createField0_0($$parsedSource["expected"]);
+        }
         return new FileTransferRequest($$parsedSource as Partial<FileTransferRequest>);
     }
 }
@@ -94,3 +103,7 @@ export class HostTrustRecord {
         return new HostTrustRecord($$parsedSource as Partial<HostTrustRecord>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = models$0.SFTPEntry.createFrom;
+const $$createType1 = $Create.Nullable($$createType0);

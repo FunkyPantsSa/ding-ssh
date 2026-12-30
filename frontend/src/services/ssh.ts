@@ -78,8 +78,8 @@ export const sshService = {
   testServers: (nodes: ServerNode[]): Promise<ServerTestResult[]> => TestServers(nodes),
   selectKeyFile: (): Promise<string> => SelectKeyFile(),
   selectImageFile: (): Promise<string> => SelectImageFile(),
-  sftpList: (sessionID: string, path: string): Promise<SFTPEntry[]> =>
-    SftpList(sessionID, path),
+  sftpList: (sessionID: string, path: string, force = false): Promise<SFTPEntry[]> =>
+    SftpList(sessionID, path, force),
   selectLocalFile: (): Promise<string> => SelectLocalFile(),
   selectLocalFiles: (): Promise<string[]> => SelectLocalFiles(),
   selectLocalFolder: (): Promise<string> => SelectLocalFolder(),
@@ -100,8 +100,8 @@ export const sshService = {
     SftpMkdir(sessionID, path),
   sftpRename: (sessionID: string, oldPath: string, newPath: string): Promise<void> =>
     SftpRename(sessionID, oldPath, newPath),
-  sftpRemove: (sessionID: string, path: string): Promise<void> =>
-    SftpRemove(sessionID, path),
+  sftpRemove: (sessionID: string, expected: SFTPEntry): Promise<void> =>
+    SftpRemove(sessionID, expected),
   sftpCancelTransfer: (sessionID: string, direction: string, name: string): Promise<void> =>
     SftpCancelTransfer(sessionID, direction, name),
   startTunnel: (
@@ -286,9 +286,10 @@ function extractSyncPath(payload: unknown): string {
 }
 
 // 目录缓存更新事件（SWR 增量推送）
-export function onSftpDirUpdated(sessionId: string, handler: (evt: { path: string; entries: SFTPEntry[] }) => void): () => void {
+export type DirectoryUpdate = {path: string; entries: SFTPEntry[]; error?: string}
+export function onSftpDirUpdated(sessionId: string, handler: (evt: DirectoryUpdate) => void): () => void {
   const event = `sftp:dir-updated:${sessionId}`
-  return EventsOn(event, (payload: { path: string; entries: SFTPEntry[] }) => handler(payload))
+  return EventsOn(event, (payload: DirectoryUpdate) => handler(payload))
 }
 
 // Only explicit UI actions call this wrapper; reconnect and backend API calls

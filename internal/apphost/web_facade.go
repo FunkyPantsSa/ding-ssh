@@ -386,8 +386,8 @@ func (f *WebFacade) TerminalDirectory(sessionID string) (string, error) {
 	return f.app.TerminalDirectory(sessionID)
 }
 
-func (f *WebFacade) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
-	return f.app.SftpList(context.Background(), sessionID, path)
+func (f *WebFacade) SftpList(sessionID, path string, force bool) ([]models.SFTPEntry, error) {
+	return f.app.SftpList(context.Background(), sessionID, path, force)
 }
 
 func (f *WebFacade) SftpMkdir(sessionID, path string) error {
@@ -398,8 +398,8 @@ func (f *WebFacade) SftpRename(sessionID, oldPath, newPath string) error {
 	return f.app.SftpRename(context.Background(), sessionID, oldPath, newPath)
 }
 
-func (f *WebFacade) SftpRemove(sessionID, path string) error {
-	return f.app.SftpRemove(context.Background(), sessionID, path)
+func (f *WebFacade) SftpRemove(sessionID string, expected models.SFTPEntry) error {
+	return f.app.SftpRemove(context.Background(), sessionID, expected)
 }
 
 func (f *WebFacade) SftpCancelTransfer(sessionID, direction, name string) error {

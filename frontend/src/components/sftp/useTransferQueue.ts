@@ -79,8 +79,8 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
   async function run(job: Job) {
     job.sampleTime = job.startedAt = Date.now()
     try {
-      const {id, direction, name, localDir, remoteDir, isDir, overwrite} = job
-      job.size = await TransferFiles(tab.sessionId, {id, direction, name, localDir, remoteDir, isDir, overwrite})
+      const {id, direction, name, localDir, remoteDir, isDir, overwrite, expected} = job
+      job.size = await TransferFiles(tab.sessionId, {id, direction, name, localDir, remoteDir, isDir, overwrite, expected})
       job.transferred = job.size
       finish(job, 'done')
     } catch (e) {

@@ -745,11 +745,12 @@ type ImportConfigResult struct {
 
 // SFTPEntry 远程目录条目。
 type SFTPEntry struct {
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	IsDir   bool   `json:"isDir"`
-	Size    int64  `json:"size"`
-	ModTime int64  `json:"modTime"`
+	Revision string `json:"revision,omitempty"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	IsDir    bool   `json:"isDir"`
+	Size     int64  `json:"size"`
+	ModTime  int64  `json:"modTime"`
 }
 
 type SFTPFolderDestination struct {

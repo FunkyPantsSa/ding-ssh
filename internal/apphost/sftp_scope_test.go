@@ -2,6 +2,7 @@ package apphost
 
 import (
 	"context"
+	"ding-ssh/internal/models"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -40,9 +41,9 @@ func TestEverySFTPEntryPointRejectsEscapeBeforeAccessingSession(t *testing.T) {
 	ctx := windowContext("sftp-one")
 	for _, target := range []string{"/etc", "/tmp-other/file", "/tmp/../etc", "/tmp/sub/../../etc", "relative"} {
 		calls := map[string]func() error{
-			"list":            func() error { _, e := a.SftpList(ctx, "one", target); return e },
+			"list":            func() error { _, e := a.SftpList(ctx, "one", target, true); return e },
 			"mkdir":           func() error { return a.SftpMkdir(ctx, "one", target) },
-			"remove":          func() error { return a.SftpRemove(ctx, "one", target) },
+			"remove":          func() error { return a.SftpRemove(ctx, "one", models.SFTPEntry{Path: target}) },
 			"rename-source":   func() error { return a.SftpRename(ctx, "one", target, "/tmp/new") },
 			"upload":          func() error { return a.SftpUpload(ctx, "one", "local", target) },
 			"download":        func() error { return a.SftpDownload(ctx, "one", target, "local") },
@@ -58,7 +59,7 @@ func TestEverySFTPEntryPointRejectsEscapeBeforeAccessingSession(t *testing.T) {
 		}
 	}
 	for _, call := range []func() error{
-		func() error { return a.SftpRemove(ctx, "one", "/tmp") },
+		func() error { return a.SftpRemove(ctx, "one", models.SFTPEntry{Path: "/tmp"}) },
 		func() error { return a.SftpRename(ctx, "one", "/tmp", "/tmp/renamed") },
 		func() error { return a.SftpRename(ctx, "one", "/tmp", "/tmp") },
 		func() error { return a.SyncSftpToTerminal(ctx, "one", "/tmp") },

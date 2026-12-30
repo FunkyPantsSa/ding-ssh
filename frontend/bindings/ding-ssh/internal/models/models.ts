@@ -410,6 +410,7 @@ export class ImportConfigResult {
  * SFTPEntry 远程目录条目。
  */
 export class SFTPEntry {
+    "revision"?: string;
     "name": string;
     "path": string;
     "isDir": boolean;

@@ -18,7 +18,6 @@ import Icon from './components/Icon.vue'
 import {createWorkspaceCollectors, sysInfoService} from './services/sysinfo'
 import {useWorkspaceLayout} from './composables/useWorkspaceLayout'
 import {usePageMeta} from './composables/usePageMeta'
-import {TRANSFER_HISTORY_KEY} from './services/transfers'
 import {useTransfersStore} from './stores/transfers'
 import SftpPanel from './components/SftpPanel.vue'
 import SysInfoPanel from './components/SysInfoPanel.vue'
@@ -160,12 +159,7 @@ function onWorkspaceAction<T>(name: string, handler: (data: T) => void) {
 }
 
 onMounted(() => {
-  const history = useTransfersStore()
-  const refreshHistory = (event: StorageEvent) => {
-    if (event.key === TRANSFER_HISTORY_KEY) history.load()
-  }
-  window.addEventListener('storage', refreshHistory)
-  appEventDisposers = [() => window.removeEventListener('storage', refreshHistory)]
+  appEventDisposers = []
   if (detachedMode.value) {
     appEventDisposers.push(EventsOn('settings:appearance', () => { void settings.load() }))
     if (detachedMode.value === 'detached-sftp') return
@@ -306,6 +300,9 @@ const effectiveNavCollapsed = computed({
 const {onSchemeChange} = useTheme(settings)
 
 const needsUnlock = ref<boolean | null>(null)
+watch(() => needsUnlock.value === false && !workspaceShielded.value, (ready, _, cleanup) => {
+  if (ready && detachedMode.value !== 'detached-terminal') cleanup(useTransfersStore().observe())
+})
 const needsSetup = ref(false)
 const recordings = useRecordingsStore()
 let offRecordingScreen: (() => void) | undefined

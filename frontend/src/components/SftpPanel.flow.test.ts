@@ -57,6 +57,42 @@ beforeEach(() => {
 })
 
 describe('SFTP flow', () => {
+  it('navigates a large virtual directory by keyboard without losing the selected path or inline editor', async () => {
+    const files = Array.from({length: 10_000}, (_, i) => ({
+      name: '文件' + i, path: '/home/文件' + i, isDir: false, size: i, modTime: 0,
+    }))
+    vi.mocked(sshService.sftpList).mockResolvedValue(files)
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360)
+    const wrapper = mount(SftpPanel, {
+      attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [createPinia()]},
+    })
+    try {
+      await flushPromises()
+      const list = wrapper.get<HTMLElement>('[data-testid="sftp-file-list"]')
+      expect(list.findAll('[data-path]').length).toBeLessThan(30)
+      await list.trigger('keydown', {key: 'End'})
+      expect(document.activeElement).toBe(list.get('[data-path="/home/文件9999"]').element)
+      await list.get('[aria-pressed=true]').trigger('keydown', {key: 'PageUp'})
+      expect(document.activeElement).toBe(list.get('[data-path="/home/文件9989"]').element)
+      await list.get('[aria-pressed=true]').trigger('keydown', {key: 'ArrowDown'})
+      expect(document.activeElement).toBe(list.get('[data-path="/home/文件9990"]').element)
+      await wrapper.get('[aria-label="刷新目录"]').trigger('click')
+      await flushPromises()
+      expect(list.get('[aria-pressed=true]').attributes('data-path')).toBe('/home/文件9990')
+      await list.get('[aria-pressed=true]').trigger('keydown', {key: 'F2'})
+      const editor = list.get<HTMLInputElement>('input')
+      expect(editor.element.value).toBe('文件9990')
+      list.element.scrollTop = 0
+      await list.trigger('scroll')
+      expect(list.get('input').element).toBe(editor.element)
+      expect(list.find('[data-path="/home/文件2"]').exists()).toBe(true)
+      expect(list.findAll('[data-path]').length).toBeLessThan(30)
+    } finally {
+      wrapper.unmount()
+      height.mockRestore()
+    }
+  })
+
   it('returns to the open SFTP panel when closing history', async () => {
     const pinia = createPinia()
     const sessions = useSessionsStore(pinia)
@@ -235,6 +271,7 @@ it('offers directory actions on blank space and refresh on entries', async () =>
   refresh.click()
   await flushPromises()
   expect(vi.mocked(sshService.sftpList).mock.calls.length).toBeGreaterThan(previous)
+  expect(sshService.sftpList).toHaveBeenLastCalledWith('sess-1', '/home', true)
   await wrapper.get('[data-testid="sftp-entry"]').trigger('contextmenu')
   menu = document.querySelector('[data-ui="context-menu"]')!
   expect(menu.textContent).toContain('刷新')

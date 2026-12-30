@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, reactive, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, shallowReactive, ref} from 'vue'
 import {ChangeLocalEntry, FocusWorkspace, ListLocalDirectory} from '../../../bindings/ding-ssh/internal/apphost/sftpservice'
 import {TerminalDirectory} from '../../services/backend'
 import {EventsOn} from '../../services/desktop'
-import {onSessionStatus, onSftpDirUpdated, sshService} from '../../services/ssh'
+import {onSessionStatus, onSftpDirUpdated, sshService, type DirectoryUpdate} from '../../services/ssh'
 import {useSessionsStore} from '../../stores/sessions'
 import {useToast} from '../../composables/useToast'
 import {errorText, t} from '../../i18n'
@@ -22,11 +22,14 @@ const sessions = useSessionsStore()
 const toast = useToast()
 const connected = computed(() => tab.status === 'connected')
 const sides = ['local', 'remote'] as const
-const panes = reactive<Record<Side, Directory>>({
-  local: {side: 'local', path: '', entries: [], loading: true, error: ''},
-  remote: {side: 'remote', path: '/', entries: [], loading: true, error: ''},
-})
+// Directory listings are replaced as a whole. Avoid proxying every file during sorting.
+const panes: Record<Side, Directory> = {
+  local: shallowReactive<Directory>({side: 'local', path: '', entries: [], loading: true, error: ''}),
+  remote: shallowReactive<Directory>({side: 'remote', path: '/', entries: [], loading: true, error: ''}),
+}
 const sequence = {local: 0, remote: 0}
+let remoteLoad: {path: string; update?: DirectoryUpdate} | undefined
+const refreshPending = new Set<Side>()
 const drag = ref<Side>()
 const {jobs, history, showHistory, collapsed, add, control, conflict} = useTransferQueue(tab, refresh)
 const dialog = ref<
@@ -45,7 +48,9 @@ function writable(side: Side) {
 }
 
 function refresh(side: Side, dir: string) {
-  if (panes[side].path === dir && !panes[side].loading) void navigate(side, dir)
+  if (panes[side].path !== dir) return
+  if (panes[side].loading) refreshPending.add(side)
+  else void navigate(side, dir)
 }
 function setEntries(pane: Directory, entries: SFTPEntry[]) {
   pane.entries = entries
@@ -68,7 +73,13 @@ async function navigate(side: Side, dir: string, initial = false) {
     } else {
       if (!dir.startsWith('/')) throw new Error(t('请输入绝对路径'))
       path = normalizeRemotePath(dir)
-      entries = await sshService.sftpList(session, path)
+      const current: NonNullable<typeof remoteLoad> = {path}
+      remoteLoad = current
+      entries = !initial && pane.path === path
+        ? await sshService.sftpList(session, path, true)
+        : await sshService.sftpList(session, path)
+      if (current.update?.error) throw new Error(current.update.error)
+      if (current.update) entries = current.update.entries
     }
     if (version !== sequence[side]) return
     pane.path = path
@@ -78,7 +89,11 @@ async function navigate(side: Side, dir: string, initial = false) {
     if (initial && dir !== '/') return navigate('remote', '/')
     pane.error = errorText(e)
   } finally {
-    if (version === sequence[side]) pane.loading = false
+    if (version === sequence[side]) {
+      pane.loading = false
+      if (side === 'remote') remoteLoad = undefined
+      if (refreshPending.delete(side)) refresh(side, pane.path)
+    }
   }
 }
 
@@ -92,7 +107,7 @@ function prepare(transfer: Transfer) {
     toast.error(t('存在同名文件夹或类型冲突，请更换目标目录'), target.path)
   } else {
     promptError.value = ''
-    dialog.value = {action: 'overwrite', side, dir: pane.path, transfer}
+    dialog.value = {action: 'overwrite', side, dir: pane.path, transfer: {...transfer, expected: {...target}}}
   }
 }
 
@@ -156,13 +171,17 @@ async function submit() {
   }
   saving.value = true
   try {
-    if (side === 'local') await ChangeLocalEntry(session, dir, name, action)
+    if (side === 'local') await ChangeLocalEntry(session, dir, name, action, request.action === 'remove' ? request.entry : null)
     else if (action === 'mkdir') await sshService.sftpMkdir(session, path)
-    else await sshService.sftpRemove(session, path)
+    else await sshService.sftpRemove(session, request.entry)
     dialog.value = undefined
     refresh(side, dir)
   } catch (e) {
-    promptError.value = errorText(e)
+    if (action === 'remove') {
+      dialog.value = undefined
+      toast.error(t('操作失败'), errorText(e))
+      refresh(side, dir)
+    } else promptError.value = errorText(e)
   } finally {
     saving.value = false
   }
@@ -174,13 +193,21 @@ function focusMain(settings: boolean) {
 const off = [
   onSftpDirUpdated(session, event => {
     const pane = panes.remote
-    if (pane.path === event.path && !pane.loading && !pane.error) setEntries(pane, event.entries)
+    if (!connected.value) return
+    if (remoteLoad?.path === event.path) remoteLoad.update = event
+    else if (pane.path === event.path && !pane.loading) {
+      pane.error = event.error ? errorText(event.error) : ''
+      setEntries(pane, event.error ? [] : event.entries)
+    }
   }),
   onSessionStatus(session, event => {
     sessions.setStatus(tab.clientId, event.status, event.message)
     if (event.status === 'connected') void navigate('remote', panes.remote.path)
     else {
       ++sequence.remote
+      remoteLoad = undefined
+      refreshPending.delete('remote')
+      if (dialog.value?.side === 'remote' || dialog.value?.action === 'overwrite') dialog.value = undefined
       panes.remote.loading = false
       panes.remote.error = t('会话已断开，请在终端重新连接')
       setEntries(panes.remote, [])

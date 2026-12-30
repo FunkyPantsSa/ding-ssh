@@ -54,6 +54,10 @@ func listLocalDirectory(dir string) (LocalDirectory, error) {
 		return LocalDirectory{}, errors.New("请输入绝对路径")
 	}
 	dir = filepath.Clean(dir)
+	parent, err := os.Stat(dir)
+	if err != nil {
+		return LocalDirectory{}, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return LocalDirectory{}, err
@@ -64,22 +68,19 @@ func listLocalDirectory(dir string) (LocalDirectory, error) {
 		if err != nil {
 			continue
 		}
-		result.Entries = append(result.Entries, models.SFTPEntry{
-			Name: item.Name(), Path: filepath.ToSlash(filepath.Join(dir, item.Name())), IsDir: info.IsDir(),
-			Size: info.Size(), ModTime: info.ModTime().UnixMilli(),
-		})
+		result.Entries = append(result.Entries, sshx.LocalEntry(dir, parent, info))
 	}
 	return result, nil
 }
 
-func (s *SFTPService) ChangeLocalEntry(ctx context.Context, id, dir, name, action string) error {
+func (s *SFTPService) ChangeLocalEntry(ctx context.Context, id, dir, name, action string, expected *models.SFTPEntry) error {
 	if err := s.checkFileWindow(ctx, id); err != nil {
 		return err
 	}
-	return changeLocalEntry(dir, name, action)
+	return changeLocalEntry(dir, name, action, expected)
 }
 
-func changeLocalEntry(dir, name, action string) error {
+func changeLocalEntry(dir, name, action string, expected *models.SFTPEntry) error {
 	if !filepath.IsAbs(dir) || !sshx.ValidTransferName(name) {
 		return errors.New("无效的本地路径")
 	}
@@ -95,6 +96,13 @@ func changeLocalEntry(dir, name, action string) error {
 		info, err := root.Lstat(name)
 		if err != nil {
 			return err
+		}
+		parent, err := root.Stat(".")
+		if err != nil {
+			return err
+		}
+		if expected == nil || *expected != sshx.LocalEntry(dir, parent, info) {
+			return sshx.ErrEntryChanged
 		}
 		if !info.IsDir() {
 			return root.Remove(name)

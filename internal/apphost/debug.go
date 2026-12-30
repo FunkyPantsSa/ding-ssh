@@ -3749,7 +3749,7 @@ func (c *debugController) sftpHostRemove(ctx context.Context, args map[string]an
 	switch {
 	case fi.IsDir() && recursive:
 		// 复用既有实现：sshx.Manager.SftpRemove 内部就是「先删子项再删自身」的递归删除。
-		if rerr := c.app.SftpRemove(context.Background(), sess, target); rerr != nil {
+		if rerr := c.app.SftpRemove(ctx, sess, sshx.RemoteEntry(client, target, fi)); rerr != nil {
 			return nil, fmt.Errorf(i18n.T("递归删除远端目录 %q 失败：%w"), target, rerr)
 		}
 	case fi.IsDir():

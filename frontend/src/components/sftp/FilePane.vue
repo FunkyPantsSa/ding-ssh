@@ -5,7 +5,8 @@ import {t} from '../../i18n'
 import type {SFTPEntry} from '../../types'
 import Icon from '../Icon.vue'
 import {Button} from '../ui'
-import {breadcrumbs, bytes, dateTime, type Directory} from './files'
+import {breadcrumbs, bytes, dateTime, sortDirectory, type Directory} from './files'
+import {useFileRows} from './useFileRows'
 
 const props = defineProps<{
   pane: Directory
@@ -31,23 +32,19 @@ const reverse = ref(false)
 const columns = computed(() => [
   {key: 'name', label: t('名称')}, {key: 'size', label: t('大小')}, {key: 'modTime', label: t('修改时间')},
 ] as const)
-const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'})
-const rows = computed(() => [...props.pane.entries].sort((a, b) => {
-  if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-  const diff = sort.value === 'name' ? 0 : a[sort.value] - b[sort.value]
-  return (diff || collator.compare(a.name, b.name)) * (reverse.value ? -1 : 1)
-}))
+const rows = computed(() => sortDirectory(props.pane.entries, sort.value, reverse.value))
+const {viewport, content, contentStyle, visibleRows, measure, resetScroll, navigateRows} =
+  useFileRows(rows, 34, () => props.pane.selected?.path, row => emit('select', row))
 const crumbList = computed(() => breadcrumbs(props.pane.path))
 const crumbs = ref<HTMLElement>()
 const input = ref<HTMLInputElement>()
-const list = ref<HTMLElement>()
 const editing = ref(false)
 const value = ref('')
 const over = ref(false)
 watch(() => props.pane.path, async () => {
+  resetScroll()
   await nextTick()
   if (crumbs.value) crumbs.value.scrollLeft = crumbs.value.scrollWidth
-  if (list.value) list.value.scrollTop = 0
 })
 watch(() => props.canDrop, can => { if (!can) over.value = false })
 
@@ -82,12 +79,7 @@ function dragOver(event: DragEvent) {
 function changeSort(field: typeof sort.value) {
   reverse.value = field === sort.value && !reverse.value
   sort.value = field
-}
-function move(index: number) {
-  const row = rows.value[index]
-  if (!row) return
-  emit('select', row)
-  list.value?.querySelectorAll('button')[index]?.focus()
+  resetScroll()
 }
 </script>
 
@@ -130,21 +122,22 @@ function move(index: number) {
       </button>
     </div>
     <p v-if="pane.error" role="alert">{{ pane.error }}</p>
-    <div ref="list" class="entries" :aria-busy="pane.loading">
-      <button v-for="(row, index) in rows" :key="row.path" class="row entry"
-        :aria-pressed="row.path === pane.selected?.path" :title="row.name"
-        :tabindex="pane.selected ? (row.path === pane.selected.path ? 0 : -1) : (index === 0 ? 0 : -1)"
-        :draggable="canTransfer" @dragstart="drag($event, row)" @dragend="emit('dragFile')"
-        @click="emit('select', row)" @dblclick="row.isDir && emit('navigate', row.path)"
-        @keydown.down.prevent="move(index + 1)" @keydown.up.prevent="move(index - 1)"
-        @keydown.enter.prevent="row.isDir ? emit('navigate', row.path) : emit('select', row)">
-        <span class="filename">
-          <Icon :name="row.isDir ? 'folder' : 'file'" :class="row.isDir ? 'folder' : 'muted'" :size="16" />
-          <span>{{ row.name }}</span><Icon v-if="pane.selected?.path === row.path" name="check" class="accent" :size="13" />
-        </span>
-        <span>{{ row.isDir ? '—' : bytes(row.size) }}</span>
-        <time>{{ dateTime(row.modTime) }}</time>
-      </button>
+    <div ref="viewport" class="entries" :aria-busy="pane.loading" @scroll.passive="measure" @keydown="navigateRows">
+      <div ref="content" :style="contentStyle">
+        <button v-for="{entry: row, index, style, tabIndex} in visibleRows" :key="row.path" class="row entry"
+          :data-file-index="index" :style="style" :tabindex="tabIndex"
+          :aria-pressed="row.path === pane.selected?.path" :title="row.name"
+          :draggable="canTransfer" @dragstart="drag($event, row)" @dragend="emit('dragFile')"
+          @click="emit('select', row)" @dblclick="row.isDir && emit('navigate', row.path)"
+          @keydown.enter.prevent="row.isDir ? emit('navigate', row.path) : emit('select', row)">
+          <span class="filename">
+            <Icon :name="row.isDir ? 'folder' : 'file'" :class="row.isDir ? 'folder' : 'muted'" :size="16" />
+            <span>{{ row.name }}</span><Icon v-if="pane.selected?.path === row.path" name="check" class="accent" :size="13" />
+          </span>
+          <span>{{ row.isDir ? '—' : bytes(row.size) }}</span>
+          <time>{{ dateTime(row.modTime) }}</time>
+        </button>
+      </div>
       <div v-if="!rows.length && !pane.error" class="empty">{{ pane.loading ? t('加载中…') : t('空文件夹') }}</div>
     </div>
     <footer>
@@ -182,8 +175,8 @@ input {background:var(--surface-bg);font-family:var(--font-mono)}
 .columns {border-block:1px solid var(--border-default)}
 .columns button {gap:4px;height:100%}
 .reverse {transform:rotate(180deg)}
-.entries {overflow:auto;min-height:0;flex:1;user-select:none}
-.entry {height:34px;color:var(--text-secondary);font-size:11px;white-space:nowrap}
+.entries {position:relative;overflow:auto;min-height:0;flex:1;user-select:none}
+.entry {color:var(--text-secondary);font-size:11px;white-space:nowrap}
 .entry:focus-visible {outline-offset:-2px}
 .entry[aria-pressed=true] {background:var(--interactive-active-bg);box-shadow:inset 2px 0 var(--accent-bg);color:var(--text-primary)}
 .entry span:nth-child(2),.columns button:nth-child(2) {justify-self:end}

@@ -829,8 +829,8 @@ export function SftpFolderDownloadDestination(remoteDir: string, localDir: strin
 /**
  * SftpList 列出指定会话的远程目录。
  */
-export function SftpList(sessionID: string, path: string): $CancellablePromise<models$0.SFTPEntry[]> {
-    return $Call.ByID(3744648664, sessionID, path).then(($result: any) => {
+export function SftpList(sessionID: string, path: string, force: boolean): $CancellablePromise<models$0.SFTPEntry[]> {
+    return $Call.ByID(3744648664, sessionID, path, force).then(($result: any) => {
         return $$createType35($result);
     });
 }
@@ -845,8 +845,8 @@ export function SftpMkdir(sessionID: string, path: string): $CancellablePromise<
 /**
  * SftpRemove 删除远程文件或目录（目录递归删除）。
  */
-export function SftpRemove(sessionID: string, path: string): $CancellablePromise<void> {
-    return $Call.ByID(1702540248, sessionID, path);
+export function SftpRemove(sessionID: string, expected: models$0.SFTPEntry): $CancellablePromise<void> {
+    return $Call.ByID(1702540248, sessionID, expected);
 }
 
 /**

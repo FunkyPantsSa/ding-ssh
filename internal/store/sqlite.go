@@ -63,6 +63,19 @@ CREATE TABLE IF NOT EXISTS groups (
 	name TEXT PRIMARY KEY
 );
 
+-- Local-only metadata, never part of settings or dingpack exports.
+CREATE TABLE IF NOT EXISTS transfer_history (
+    task_id TEXT PRIMARY KEY,
+    finished_at INTEGER NOT NULL,
+    record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transfer_history_state (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    revision INTEGER NOT NULL DEFAULT 0,
+    imported INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO transfer_history_state(singleton) VALUES(1);
+
 CREATE TABLE IF NOT EXISTS command_history (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	server_id   TEXT NOT NULL,

@@ -10,6 +10,15 @@ export interface Directory {
   error: string
 }
 
+const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'})
+export function sortDirectory(entries: SFTPEntry[], field: 'name' | 'size' | 'modTime' = 'name', reverse = false) {
+  return [...entries].sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+    const diff = field === 'name' ? 0 : a[field] - b[field]
+    return (diff || collator.compare(a.name, b.name)) * (reverse ? -1 : 1)
+  })
+}
+
 export function childPath(parent: string, name: string) {
   return parent.replace(/\/$/, '') + '/' + name
 }

@@ -484,70 +484,49 @@ func (m *Manager) TerminalDirectory(sessionID string) (string, error) {
 	}
 }
 
-// SftpList 列出指定会话的远程目录条目。
-func (m *Manager) SftpList(sessionID, path string) ([]models.SFTPEntry, error) {
-	start := time.Now()
-	logx.Debugf("[sshx] 列远程目录: session=%s path=%s", sessionID, path)
-	s, err := m.get(sessionID)
-	if err != nil {
-		logx.Debugf("[sshx] 列出目录失败(会话不存在): session=%s path=%s err=%v", sessionID, path, err)
-		return nil, err
+// SftpList returns a fresh listing on explicit refresh. Folder navigation can
+// serve cached entries immediately and publish changes after revalidation.
+func (m *Manager) SftpList(sessionID, dir string, force bool) ([]models.SFTPEntry, error) {
+	// Capture ownership before any network I/O. Session IDs can be reused
+	// and a reconnect can install a new transport in the same Session.
+	m.mu.RLock()
+	s := m.sessions[sessionID]
+	if s == nil {
+		m.mu.RUnlock()
+		return nil, ErrSessionNotFound
 	}
-	client, err := s.SftpClient()
-	if err != nil {
-		logx.Warnf("[sshx] 列出目录失败(SFTP 不可用): session=%s path=%s err=%v", sessionID, path, err)
-		return nil, fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
-	}
-
+	ctx := s.terminalContext()
+	slot := m.cache.keyForConnection(sessionID, dir, ctx)
+	m.mu.RUnlock()
 	readDir := func(p string) ([]models.SFTPEntry, error) {
-		infos, err := client.ReadDir(p)
+		client, err := s.SftpClient()
+		if err != nil {
+			return nil, fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
+		}
+		infos, err := client.ReadDirContext(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		base := p
-		if !strings.HasSuffix(base, "/") {
-			base += "/"
-		}
 		entries := make([]models.SFTPEntry, 0, len(infos))
-		for _, fi := range infos {
-			entries = append(entries, models.SFTPEntry{
-				Name:    fi.Name(),
-				Path:    base + fi.Name(),
-				IsDir:   fi.IsDir(),
-				Size:    fi.Size(),
-				ModTime: fi.ModTime().UnixMilli(),
-			})
+		if len(infos) > 0 {
+			parent := remoteParent(client, p)
+			for _, fi := range infos {
+				entries = append(entries, remoteEntry(p, parent, fi))
+			}
 		}
 		return entries, nil
 	}
-
-	// SWR 模式：优先缓存，后台异步校验
-	var result []models.SFTPEntry
-	m.cache.SWRReadDirForSession(sessionID, context.Background(), path, readDir,
-		func(entries []models.SFTPEntry) {
-			result = entries
-		},
-		func(diff *entryDiff, entries []models.SFTPEntry) {
-			m.notify("sftp:dir-updated:"+sessionID, map[string]interface{}{
-				"sessionId": sessionID,
-				"path":      path,
-				"entries":   entries,
-			})
-		},
-	)
-	if result == nil {
-		// 缓存未命中且异步尚未完成，降级为同步读取
-		logx.Debugf("[sshx] 目录缓存未命中，降级为同步读取: session=%s path=%s", sessionID, path)
-		entries, err := readDir(path)
-		if err != nil {
-			logx.Errorf("[sshx] 列出远程目录失败: session=%s path=%s elapsed=%s err=%v", sessionID, path, time.Since(start), err)
-			return nil, err
+	result, _, err := m.cache.read(ctx, slot, force, readDir, func(entries []models.SFTPEntry, err error) {
+		if m.notify == nil {
+			return
 		}
-		m.cache.SetForSession(sessionID, path, entries)
-		result = entries
-	}
-	logx.Debugf("[sshx] 远程目录已列出: session=%s path=%s entries=%d elapsed=%s", sessionID, path, len(result), time.Since(start))
-	return result, nil
+		event := map[string]any{"sessionId": sessionID, "path": dir, "entries": entries}
+		if err != nil {
+			event["error"] = err.Error()
+		}
+		m.notify("sftp:dir-updated:"+sessionID, event)
+	})
+	return result, err
 }
 
 // SftpRename 重命名远程文件或目录。
@@ -564,6 +543,8 @@ func (m *Manager) SftpRename(sessionID, oldPath, newPath string) error {
 	if err := client.Rename(oldPath, newPath); err != nil {
 		return fmt.Errorf(i18n.T("重命名失败: %w"), err)
 	}
+	m.cache.invalidateTree(sessionID, oldPath)
+	m.cache.invalidateTree(sessionID, newPath)
 	m.cache.InvalidateForSession(sessionID, parentDir(oldPath))
 	m.cache.InvalidateForSession(sessionID, parentDir(newPath))
 	logx.Infof("[sshx] 远程重命名完成: session=%s old=%s new=%s elapsed=%s", sessionID, oldPath, newPath, time.Since(start))
@@ -591,6 +572,14 @@ func (m *Manager) SftpMkdir(sessionID, path string) error {
 
 // SftpRemove 删除远程文件或目录（目录递归删除）。
 func (m *Manager) SftpRemove(sessionID, path string) error {
+	return m.removeEntry(sessionID, path, nil)
+}
+
+func (m *Manager) SftpRemoveEntry(sessionID string, expected models.SFTPEntry) error {
+	return m.removeEntry(sessionID, expected.Path, &expected)
+}
+
+func (m *Manager) removeEntry(sessionID, path string, expected *models.SFTPEntry) error {
 	s, err := m.get(sessionID)
 	if err != nil {
 		return err
@@ -600,19 +589,34 @@ func (m *Manager) SftpRemove(sessionID, path string) error {
 		return fmt.Errorf(i18n.T("建立 SFTP 连接失败: %w"), err)
 	}
 	start := time.Now()
-	if err := removeRemote(client, path); err != nil {
+	defer m.cache.InvalidateForSession(sessionID, parentDir(path))
+	defer m.cache.invalidateTree(sessionID, path)
+	if err := removeRemoteChecked(client, path, expected); err != nil {
 		return fmt.Errorf(i18n.T("删除失败: %w"), err)
 	}
-	m.cache.InvalidateForSession(sessionID, parentDir(path))
 	logx.Infof("[sshx] 远程路径已删除: session=%s path=%s elapsed=%s", sessionID, path, time.Since(start))
 	return nil
 }
 
 // removeRemote 递归删除远程路径：目录先删子项再删自身。
 func removeRemote(client *sftp.Client, path string) error {
+	return removeRemoteChecked(client, path, nil)
+}
+
+func removeRemoteChecked(client *sftp.Client, path string, expected *models.SFTPEntry) error {
+	var parent string
+	if expected != nil {
+		if path == "/" || !strings.HasPrefix(path, "/") || expected.Name == "" || expected.Name == "." || expected.Name == ".." || strings.ContainsAny(expected.Name, "/\x00") || normalizePath(parentDir(path))+expected.Name != path {
+			return os.ErrInvalid
+		}
+		parent = remoteParent(client, parentDir(path))
+	}
 	fi, err := client.Lstat(path)
 	if err != nil {
 		return err
+	}
+	if expected != nil && *expected != remoteEntry(parentDir(path), parent, fi) {
+		return ErrEntryChanged
 	}
 	if !fi.IsDir() {
 		return client.Remove(path)

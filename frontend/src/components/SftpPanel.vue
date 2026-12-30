@@ -6,8 +6,10 @@ import {t as $t} from '../i18n'
 import {t as translate} from '../i18n'
 
 import {copyText as ClipboardSetText} from '../utils/clipboard'
-import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch} from 'vue'
 import Icon from './Icon.vue'
+import {sortDirectory as sortEntries} from './sftp/files'
+import {useFileRows} from './sftp/useFileRows'
 import {normalizeRemotePath, withinRemoteRoot} from '../utils/sftp-path'
 import {onSftpTransfer, onSftpDirUpdated, sshService} from '../services/ssh'
 import {useSessionsStore} from '../stores/sessions'
@@ -45,13 +47,18 @@ function canWrite(): boolean {
   return true
 }
 
-const entries = ref<SFTPEntry[]>([])
+const entries = shallowRef<SFTPEntry[]>([])
 const loading = ref(false)
 const error = ref('')
 
 // 交互状态：选中 / 右键菜单 / 重命名 / 删除确认 / 新建文件夹 / 路径编辑
 const selected = ref('')
-const fileList = ref<HTMLElement | null>(null)
+const {viewport: fileList, content, contentStyle, visibleRows, measure, resetScroll, navigateRows} =
+  useFileRows(entries, 36, () => selected.value, entry => { selected.value = entry.path })
+function onListKey(event: KeyboardEvent) {
+  navigateRows(event)
+  if (!event.defaultPrevented) navigateKeyboardFocus(event, fileList.value)
+}
 let menuTrigger: HTMLElement | null = null
 let focusDirectoryAfterLoad = false
 function restoreDirectoryFocus() {
@@ -91,13 +98,13 @@ watch(menu, async value => {
 const renaming = ref<{path: string; name: string} | null>(null)
 const renameInput = ref('')
 const confirmDeletePath = ref('')
+let deleteSelection: SFTPEntry | undefined
 const newFolderActive = ref(false)
 const newFolderName = ref('')
 const editingPath = ref(false)
 const pathInput = ref('')
 
 type FocusableInput = {focus: () => void; select: () => void}
-const renameInputEl = ref<FocusableInput | null>(null)
 const newFolderInputEl = ref<FocusableInput | null>(null)
 const pathInputEl = ref<FocusableInput | null>(null)
 
@@ -167,18 +174,26 @@ let followedPath: string | undefined
 let failedFollow: {sessionId: string; path: string; retryAt: number} | undefined
 const FOLLOW_FAILURE_COOLDOWN_MS = 30_000
 
-function sortEntries(list: SFTPEntry[]) {
-  return list.sort((a, b) => a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1)
-}
+watch([path, () => props.tab.sessionId], () => {
+  selected.value = ''
+  renaming.value = null
+  confirmDeletePath.value = ''
+  resetScroll()
+})
+watch(entries, list => {
+  if (selected.value && !list.some(entry => entry.path === selected.value)) selected.value = ''
+})
 
-async function load(dir: string) {
+async function load(dir: string, force = false) {
   if (!props.tab.sessionId) return
   if (props.tab.sftpRoot && !withinRemoteRoot(dir, props.tab.sftpRoot)) { error.value = translate('独立 SFTP 仅允许操作 /tmp'); return }
   const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    const list = await sshService.sftpList(props.tab.sessionId, dir)
+    const list = force
+      ? await sshService.sftpList(props.tab.sessionId, dir, true)
+      : await sshService.sftpList(props.tab.sessionId, dir)
     if (sequence !== loadSequence || disposed) return
     entries.value = sortEntries(list)
   } catch (e) {
@@ -218,7 +233,7 @@ async function followTerminalPath(sessionId: string, dir: string, sequence: numb
     props.tab.status === 'connected' && settings.terminalToSftpSync
 
   try {
-    const list = await sshService.sftpList(sessionId, dir)
+    const list = await sshService.sftpList(sessionId, dir, true)
     if (!stillCurrent()) return
     loadSequence++
     followedPath = dir
@@ -237,7 +252,7 @@ function up() {
 }
 
 function refresh() {
-  load(path.value)
+  return load(path.value, true)
 }
 
 // ---- 右键菜单 ----
@@ -287,7 +302,7 @@ function startRename(entry: SFTPEntry) {
   renaming.value = {path: entry.path, name: entry.name}
   renameInput.value = entry.name
   closeMenu()
-  void nextTick(() => renameInputEl.value?.select())
+  void nextTick(() => fileList.value?.querySelector<HTMLInputElement>('[data-sftp-rename-input]')?.select())
 }
 
 async function doRename() {
@@ -308,6 +323,7 @@ async function doRename() {
 
 // ---- 删除 ----
 function requestDelete(entry: SFTPEntry) {
+  deleteSelection = {...entry}
   confirmDeletePath.value = entry.path
   closeMenu()
   void nextTick(() => focusControl(fileList.value?.querySelector<HTMLElement>('[data-testid="sftp-delete-cancel"]')))
@@ -315,15 +331,16 @@ function requestDelete(entry: SFTPEntry) {
 
 async function doDelete() {
   if (!canWrite()) return
-  const target = confirmDeletePath.value
+  const target = deleteSelection
+  if (!target || target.path !== confirmDeletePath.value) return
   confirmDeletePath.value = ''
-  if (!target) return
+  deleteSelection = undefined
   try {
     await sshService.sftpRemove(props.tab.sessionId, target)
-    await refresh()
   } catch (e) {
-    error.value = sftpError(e)
+    toast.error(translate('操作失败'), sftpError(e))
   }
+  await refresh()
 }
 
 // ---- 新建文件夹 ----
@@ -734,8 +751,16 @@ function bindSessionEvents(sessionId: string) {
   if (!sessionId) return
   disposers.push(onSftpTransfer(sessionId, onTransfer))
   disposers.push(onSftpDirUpdated(sessionId, (evt) => {
+    if (props.tab.status !== 'connected' || props.tab.sessionId !== sessionId) return
     if (evt.path === path.value || evt.path === path.value + '/') {
-      entries.value = sortEntries(evt.entries)
+      // A fast SWR notification can arrive before its stale RPC result.
+      if (loading.value) {
+        ++loadSequence
+        loading.value = false
+        restoreDirectoryFocus()
+      }
+      error.value = evt.error ? sftpError(evt.error) : ''
+      entries.value = evt.error ? [] : sortEntries(evt.entries)
     }
   }))
 }
@@ -775,7 +800,13 @@ watch(
   ([dir, status, sid]) => {
     const alreadyLoaded = followedPath === dir
     followedPath = undefined
-    if (!sid || status !== 'connected' || !dir || alreadyLoaded) return
+    if (!sid || status !== 'connected') {
+      ++loadSequence
+      loading.value = false
+      confirmDeletePath.value = ''
+      return
+    }
+    if (!dir || alreadyLoaded) return
     void load(dir)
   },
   {immediate: true},
@@ -916,7 +947,8 @@ onBeforeUnmount(() => {
       role="group"
       tabindex="0"
       :aria-label="$t('SFTP 文件管理')"
-      @keydown="navigateKeyboardFocus($event, fileList!)"
+      @keydown="onListKey"
+      @scroll.passive="measure"
       @contextmenu.prevent="openMenu($event)"
       @dragenter.prevent="dragOver = true"
       @dragover.prevent="dragOver = true"
@@ -928,49 +960,53 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="props.tab.node.jumpServerMode" class="px-2 py-2 text-xs text-mist">{{ $t('JumpServer 模式：请逐级进入资产、账号的文件目录；终端目录不会与此处同步。') }}</p>
       <div v-if="!entries.length && !loading && !error" class="py-6 text-center text-xs text-mist">{{ $t('空目录') }}</div>
-      <div
-        v-for="e in entries"
-        :key="e.path"
-        data-testid="sftp-entry"
-        tabindex="0"
-        role="button"
-        :aria-label="e.name"
-        :aria-pressed="selected === e.path"
-        :data-path="e.path"
-        :data-dir="e.isDir ? 'true' : 'false'"
-        class="grid grid-cols-[20px_1fr_auto] items-center gap-2 h-9 px-2 rounded-[6px] text-xs cursor-pointer"
-        :class="selected === e.path ? 'sftp-entry-selected' : 'hover:bg-[var(--hover)]'"
-        @click="selected = e.path"
-        @focus="selected = e.path"
-        @keydown="onEntryKey($event, e)"
-        @dblclick="onDblClick(e)"
-        @contextmenu.stop.prevent="openMenu($event, e)"
-      >
-        <Icon :name="e.isDir ? 'folder' : 'file'" :size="14" extra-class="text-mist" />
-        <template v-if="renaming?.path === e.path">
-          <Input
-            ref="renameInputEl"
-            v-model="renameInput"
-            class="col-span-2"
-            spellcheck="false"
-            :aria-label="$t('重命名条目')"
-            @click.stop
-            @keyup.enter="doRename"
-            @keyup.esc="renaming = null"
-            @blur="doRename"
-          />
-        </template>
-        <template v-else-if="confirmDeletePath === e.path">
-          <span class="text-[12px] text-danger truncate">{{ $t('删除「') }} {{ e.name }}」？</span>
-          <div class="flex gap-1" data-keyboard-nav="horizontal">
-            <Button variant="danger" size="sm" @click.stop="doDelete">{{ $t('确认') }}</Button>
-            <Button variant="ghost" size="sm" data-testid="sftp-delete-cancel" @click.stop="confirmDeletePath = ''">{{ $t('取消') }}</Button>
-          </div>
-        </template>
-        <template v-else>
-          <span class="truncate text-[var(--foreground)]">{{ e.name }}</span>
-          <span class="font-mono text-[11px] text-mist">{{ e.isDir ? '—' : fmtSize(e.size) }}</span>
-        </template>
+      <div ref="content" :style="contentStyle">
+        <div
+          v-for="{entry: e, index, style, tabIndex} in visibleRows"
+          :key="e.path"
+          data-testid="sftp-entry"
+          :tabindex="tabIndex"
+          :data-file-index="index"
+          :style="style"
+          role="button"
+          :aria-label="e.name"
+          :aria-pressed="selected === e.path"
+          :data-path="e.path"
+          :data-dir="e.isDir ? 'true' : 'false'"
+          class="grid grid-cols-[20px_1fr_auto] items-center gap-2 px-2 rounded-[6px] text-xs cursor-pointer"
+          :class="selected === e.path ? 'sftp-entry-selected' : 'hover:bg-[var(--hover)]'"
+          @click="selected = e.path"
+          @focus="selected = e.path"
+          @keydown="onEntryKey($event, e)"
+          @dblclick="onDblClick(e)"
+          @contextmenu.stop.prevent="openMenu($event, e)"
+        >
+          <Icon :name="e.isDir ? 'folder' : 'file'" :size="14" extra-class="text-mist" />
+          <template v-if="renaming?.path === e.path">
+            <Input
+              data-sftp-rename-input
+              v-model="renameInput"
+              class="col-span-2"
+              spellcheck="false"
+              :aria-label="$t('重命名条目')"
+              @click.stop
+              @keyup.enter="doRename"
+              @keyup.esc="renaming = null"
+              @blur="doRename"
+            />
+          </template>
+          <template v-else-if="confirmDeletePath === e.path">
+            <span class="text-[12px] text-danger truncate">{{ $t('删除「') }} {{ e.name }}」？</span>
+            <div class="flex gap-1" data-keyboard-nav="horizontal">
+              <Button variant="danger" size="sm" @click.stop="doDelete">{{ $t('确认') }}</Button>
+              <Button variant="ghost" size="sm" data-testid="sftp-delete-cancel" @click.stop="confirmDeletePath = ''">{{ $t('取消') }}</Button>
+            </div>
+          </template>
+          <template v-else>
+            <span class="truncate text-[var(--foreground)]">{{ e.name }}</span>
+            <span class="font-mono text-[11px] text-mist">{{ e.isDir ? '—' : fmtSize(e.size) }}</span>
+          </template>
+        </div>
       </div>
       <div v-if="loading" class="sticky bottom-0 flex items-center justify-center gap-2 py-2 text-[12px] text-mist">{{ $t('加载中…') }}</div>
       <div v-if="error" class="sticky bottom-0 px-2 py-2 text-[12px] text-danger break-all">

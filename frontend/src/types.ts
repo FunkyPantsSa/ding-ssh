@@ -359,6 +359,7 @@ export interface Credential {
 
 // SFTP 远程目录条目（对应 Go 端 models.SFTPEntry）。
 export interface SFTPEntry {
+  revision?: string
   name: string
   path: string
   isDir: boolean

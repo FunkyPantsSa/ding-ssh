@@ -14,16 +14,16 @@ func NewSFTPService(app *App) *SFTPService {
 	return &SFTPService{app: app}
 }
 
-func (s *SFTPService) SftpList(ctx context.Context, sessionID, path string) ([]models.SFTPEntry, error) {
-	return s.app.SftpList(ctx, sessionID, path)
+func (s *SFTPService) SftpList(ctx context.Context, sessionID, path string, force bool) ([]models.SFTPEntry, error) {
+	return s.app.SftpList(ctx, sessionID, path, force)
 }
 
 func (s *SFTPService) SftpMkdir(ctx context.Context, sessionID, path string) error {
 	return s.app.SftpMkdir(ctx, sessionID, path)
 }
 
-func (s *SFTPService) SftpRemove(ctx context.Context, sessionID, path string) error {
-	return s.app.SftpRemove(ctx, sessionID, path)
+func (s *SFTPService) SftpRemove(ctx context.Context, sessionID string, expected models.SFTPEntry) error {
+	return s.app.SftpRemove(ctx, sessionID, expected)
 }
 
 func (s *SFTPService) SftpRename(ctx context.Context, sessionID, oldPath, newPath string) error {

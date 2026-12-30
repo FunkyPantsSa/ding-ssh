@@ -52,6 +52,16 @@ func TestFileWindowTransfers(t *testing.T) {
 			t.Fatal("download overwrote without confirmation")
 		}
 		req.Overwrite = true
+		parent, err := os.Stat(req.LocalDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(filepath.Join(req.LocalDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := LocalEntry(req.LocalDir, parent, info)
+		req.Expected = &expected
 		if _, err := m.TransferFiles("a", req); (err != nil) != folder {
 			t.Fatalf("overwrite folder=%v: %v", folder, err)
 		}

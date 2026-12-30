@@ -1,21 +1,17 @@
-// SFTP 传输记录（历史上传 / 下载）的本地存储。
-//
-// 记录只在本机保存，用于「传完之后回看」：方向、文件名、大小、耗时、平均速度、结果与本地路径。
-// 落 localStorage 而不是后端配置文件：这是界面侧的浏览历史（可随时清空），
-// 不需要参与配置迁移 / 加密，也不需要额外 IPC。
+// Web 浏览器本地历史，以及桌面端首次升级时的旧数据导入。
 import type {TransferRecord} from '../types'
 
 export const TRANSFER_HISTORY_KEY = 'ding-ssh:sftp-transfer-history'
 /** 最多保留的记录条数：只留最近的一批，避免 localStorage 无限增长。 */
 export const TRANSFER_HISTORY_LIMIT = 200
 
-function revive(list: unknown): TransferRecord[] {
+export function reviveTransferRecords(list: unknown): TransferRecord[] {
   if (!Array.isArray(list)) return []
   const out: TransferRecord[] = []
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const r = item as Partial<TransferRecord>
-    if (typeof r.id !== 'string' || typeof r.name !== 'string') continue
+    if (typeof r.id !== 'string' || !r.id || typeof r.name !== 'string' || !r.name) continue
     out.push({
       id: r.id,
       isDir: r.isDir === true,
@@ -44,7 +40,7 @@ export function loadTransferHistory(): TransferRecord[] {
   try {
     const raw = localStorage.getItem(TRANSFER_HISTORY_KEY)
     if (!raw) return []
-    return revive(JSON.parse(raw))
+    return reviveTransferRecords(JSON.parse(raw))
   } catch {
     // 存储不可用 / 数据损坏：当作空历史，不影响主流程
     return []

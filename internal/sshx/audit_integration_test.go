@@ -140,7 +140,7 @@ func TestSFTPManagerCRUDAndBinaryTransfers(t *testing.T) {
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatal("binary roundtrip", err)
 	}
-	entries, err := m.SftpList("audit", remoteDir)
+	entries, err := m.SftpList("audit", remoteDir, false)
 	if err != nil || len(entries) != 1 || entries[0].Size != int64(len(payload)) {
 		t.Fatal(entries, err)
 	}
