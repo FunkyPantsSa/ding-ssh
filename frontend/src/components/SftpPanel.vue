@@ -21,7 +21,8 @@ import {focusControl, navigateKeyboardFocus} from '../utils/keyboard-navigation'
 import {useSettingsStore} from '../stores/settings'
 import {useTransfersStore} from '../stores/transfers'
 import {EventsOn} from '../services/desktop'
-import type {SFTPEntry, ServerSessionTab, TransferRecord} from '../types'
+import {skippedDetail} from '../services/transfers'
+import type {SFTPEntry, SFTPSkips, SFTPTransferEvent, ServerSessionTab, TransferRecord} from '../types'
 import {Button, Dialog, Input} from './ui'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles, downloadBrowserFile, uploadBrowserFile} from '../services/browser-files'
@@ -109,7 +110,7 @@ type FocusableInput = {focus: () => void; select: () => void}
 const newFolderInputEl = ref<FocusableInput | null>(null)
 const pathInputEl = ref<FocusableInput | null>(null)
 
-interface TransferItem {
+interface TransferItem extends SFTPSkips {
   transferId?: string
   key: string
   direction: 'upload' | 'download'
@@ -471,7 +472,7 @@ function percent(t: TransferItem): number {
  * 速度用「相邻事件差分 + 指数平滑」估算：事件本身按 100ms 节流，
  * 直接用瞬时差分抖动很大，平滑后读数稳定且能反映实时速率变化。
  */
-function onTransfer(evt: {transferId?: string; direction: 'upload' | 'download'; name: string; transferred: number; total: number; done: boolean; error?: string}) {
+function onTransfer(evt: SFTPTransferEvent) {
   let t = evt.transferId
     ? transfers.value.find(x => x.transferId === evt.transferId)
       ?? transfers.value.find(x => x.direction === evt.direction && x.name === evt.name && !x.done && !x.transferId)
@@ -498,6 +499,10 @@ function onTransfer(evt: {transferId?: string; direction: 'upload' | 'download';
   }
   t.transferred = evt.transferred
   t.total = evt.total || t.total
+  if (evt.skipped) {
+    t.skipped = evt.skipped
+    t.skippedExample = evt.skippedExample
+  }
   if (evt.done) {
     t.done = true
     t.finishedAt = now
@@ -546,6 +551,8 @@ function recordHistory(t: TransferItem, cancelled: boolean, serverName: string, 
     localPath: t.localPath,
     status: t.error ? (cancelled ? 'cancelled' : 'error') : 'done',
     error: t.error,
+    skipped: t.skipped,
+    skippedExample: t.skippedExample,
   }
   transfersStore.add(record)
   return record.id
@@ -555,7 +562,7 @@ async function runTransfer(
   direction: 'upload' | 'download',
   name: string,
   paths: {remotePath: string; localPath: string},
-  task: () => Promise<void>,
+  task: () => Promise<void | SFTPSkips>,
 ) {
   if (transfers.value.some((t) => t.direction === direction && t.name === name && !t.done)) return
   const {serverName, host} = props.tab
@@ -565,7 +572,13 @@ async function runTransfer(
   transfers.value.push(t)
   let cancelled = false
   try {
-    await task()
+    // The final Wails event can arrive after this promise. Use the RPC
+    // result for history even when the panel is no longer listening.
+    const result = await task()
+    if (result?.skipped) {
+      t.skipped = result.skipped
+      t.skippedExample = result.skippedExample
+    }
     if (!t.error) {
       t.done = true
       t.finishedAt = Date.now()
@@ -582,11 +595,14 @@ async function runTransfer(
   // 取消的判定：错误文案由后端在取消时给出「已取消」
   if (t.error && t.error.includes(translate("已取消"))) cancelled = true
   const recordId = recordHistory(t, cancelled, serverName, host)
+  if (direction === 'upload' && !t.error && t.skipped) {
+    toast.show(translate('已跳过 {0} 项', [t.skipped]), {detail: name + ' · ' + skippedDetail(t), duration: DOWNLOAD_NOTICE_MS})
+  }
   if (direction === 'download' && !t.error && t.localPath && !isWebMode()) {
     const target = t.localPath
     toast.show(translate('下载完成'), {
-      tone: 'success',
-      detail: name,
+      tone: t.skipped ? 'info' : 'success',
+      detail: t.skipped ? name + ' · ' + skippedDetail(t) : name,
       key: `sftp-download:${recordId}`,
       duration: DOWNLOAD_NOTICE_MS,
       action: {
@@ -616,9 +632,10 @@ const dropTarget = computed(() => 'sftp-drop-' + props.tab.clientId)
 let disposeFileDrop: (() => void) | undefined
 const overwrite = shallowRef<InstanceType<typeof UploadOverwriteDialog>>()
 let connection = 0
-watch([() => props.tab.sessionId, () => props.tab.status, () => props.tab.createdAt], () => {
+watch([() => props.tab.sessionId, () => props.tab.status, () => props.tab.createdAt, () => props.tab.connectionGeneration], () => {
   connection++
   overwrite.value?.cancel()
+  folderOverwrite.value = undefined
 }, {flush: 'sync'})
 
 // Capture before opening a picker or checking a dropped path. Terminal directory
@@ -699,19 +716,20 @@ let choosingFolderDownload = false
 async function downloadFolder(entry: SFTPEntry) {
   if (isWebMode()) { error.value = translate('浏览器模式暂不支持下载整个文件夹，请选择文件下载。'); return }
   const sessionId = props.tab.sessionId
+  const version = connection
   if (!sessionId || choosingFolderDownload || folderOverwrite.value) return
   choosingFolderDownload = true
   try {
     const localDir = await sshService.selectSaveFolder()
-    if (!localDir || disposed || sessionId !== props.tab.sessionId) return
+    if (!localDir || disposed || version !== connection) return
     error.value = ''
     const {localPath, exists} = await sshService.sftpFolderDownloadDestination(entry.path, localDir)
-    if (disposed || sessionId !== props.tab.sessionId) return
+    if (disposed || version !== connection) return
     const request = {entry, sessionId, localPath}
     if (exists) folderOverwrite.value = request
     else void downloadFolderTo(request, false)
   } catch (e) {
-    if (!disposed && sessionId === props.tab.sessionId) error.value = sftpError(e)
+    if (!disposed && version === connection) error.value = sftpError(e)
   } finally {
     choosingFolderDownload = false
   }
@@ -787,7 +805,6 @@ onMounted(() => {
 watch(
   () => props.tab.sessionId,
   (sid) => {
-    folderOverwrite.value = undefined
     bindSessionEvents(sid)
   },
 )
@@ -1033,6 +1050,7 @@ onBeforeUnmount(() => {
           <span>{{ fmtElapsed(t) }}</span>
           <span v-if="fmtEta(t)">{{ fmtEta(t) }}</span>
         </div>
+        <div v-if="t.skipped" class="col-span-2 break-all text-[var(--warning)]">{{ skippedDetail(t) }}</div>
         <div v-if="t.error" class="col-span-2 flex justify-between text-danger">
           <span class="break-all">{{ t.error }}</span>
           <Button variant="ghost" size="icon" :aria-label="$t('关闭')" @click="dismissTransfer(t.key)"><Icon name="close" :size="12" /></Button>

@@ -10,6 +10,7 @@ export {
     ImportConfigResult,
     SFTPEntry,
     SFTPFolderDestination,
+    SFTPSkips,
     SavedLogin,
     SecurityStatus,
     SerialConnection,

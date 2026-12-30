@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"ding-ssh/internal/models"
 	"github.com/pkg/sftp"
 )
 
@@ -112,14 +113,15 @@ func describeEntry(rel string, info os.FileInfo) resumeEntry {
 
 // Scan once, then copy from the resulting plan. Sort by actual names so a
 // different READDIR order on reconnect is not mistaken for a changed tree.
-func (fs resumeFS) walk(ctx context.Context, root string, source bool, visit func(resumeEntry) error) error {
+func (fs resumeFS) walk(ctx context.Context, root string, skipped *models.SFTPSkips, visit func(resumeEntry) error) error {
 	var walk func(string, os.FileInfo) error
 	walk = func(rel string, info os.FileInfo) error {
 		if err := waitForTransfer(ctx); err != nil {
 			return err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			if source && rel != "" {
+			if skipped != nil && rel != "" {
+				skipped.Add(rel)
 				return nil
 			}
 			return fmt.Errorf("%w: %s", ErrEntryChanged, path.Join(root, rel))

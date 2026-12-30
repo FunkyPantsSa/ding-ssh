@@ -150,6 +150,7 @@ func TestFileQueueHistoryFailureOnlyRetriesHistory(t *testing.T) {
 			a, info, req := newQueueFixture(t)
 			task := persistedQueueTask(t, a, info, req)
 			task.State = "running"
+			task.SFTPSkips = models.SFTPSkips{Skipped: 2, SkippedExample: "alias"}
 			if _, err := a.db.Exec("CREATE TRIGGER fail_history BEFORE INSERT ON transfer_history BEGIN SELECT RAISE(ABORT,'simulated history I/O failure'); END"); err != nil {
 				t.Fatal(err)
 			}
@@ -177,7 +178,7 @@ func TestFileQueueHistoryFailureOnlyRetriesHistory(t *testing.T) {
 				}
 			}
 			h, err := store.ReadTransferHistory(a.db, -1)
-			if err != nil || len(h.Records) != 1 || h.Records[0].Status != status || h.Records[0].ID != req.ID {
+			if err != nil || len(h.Records) != 1 || h.Records[0].Status != status || h.Records[0].ID != req.ID || h.Records[0].Skipped != 2 || h.Records[0].SkippedExample != "alias" {
 				t.Fatal(h, err)
 			}
 			var q fileQueue

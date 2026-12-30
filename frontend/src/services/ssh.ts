@@ -63,6 +63,7 @@ import type {
   ServerNode,
   ServerTestResult,
   SFTPEntry,
+  SFTPSkips,
   SFTPTransferEvent,
   StatusEvent,
   SudoPromptEvent,
@@ -91,12 +92,12 @@ export const sshService = {
   sftpUpload: (sessionID: string, localPath: string, remotePath: string, expected: SFTPEntry | null): Promise<void> =>
     SftpUpload(sessionID, localPath, remotePath, expected),
   // 上传文件夹：后端保留本地文件夹名，作为 remoteDir 下的子目录递归上传。
-  sftpUploadFolder: (sessionID: string, localDir: string, remoteDir: string): Promise<void> =>
+  sftpUploadFolder: (sessionID: string, localDir: string, remoteDir: string): Promise<SFTPSkips> =>
     SftpUploadFolder(sessionID, localDir, remoteDir),
   sftpDownload: (sessionID: string, remotePath: string, localPath: string): Promise<void> =>
     SftpDownload(sessionID, remotePath, localPath),
   sftpFolderDownloadDestination: SftpFolderDownloadDestination,
-  sftpDownloadFolder: (sessionID: string, remoteDir: string, localPath: string, overwrite: boolean): Promise<void> =>
+  sftpDownloadFolder: (sessionID: string, remoteDir: string, localPath: string, overwrite: boolean): Promise<SFTPSkips> =>
     SftpDownloadFolder(sessionID, remoteDir, localPath, overwrite),
   selectSaveFolder: (): Promise<string> => SelectSaveFolder(),
   sftpMkdir: (sessionID: string, path: string): Promise<void> =>
@@ -208,6 +209,8 @@ function normalizeTransferEvent(payload: unknown): SFTPTransferEvent | null {
     direction,
     name,
     scanning: Boolean(obj.scanning ?? obj.Scanning),
+    skipped: Number(obj.skipped ?? obj.Skipped ?? 0) || 0,
+    skippedExample: String(obj.skippedExample ?? obj.SkippedExample ?? ''),
     scanned: Number(obj.scanned ?? obj.Scanned ?? 0) || 0,
     transferred: Number(obj.transferred ?? obj.Transferred ?? 0) || 0,
     total: Number(obj.total ?? obj.Total ?? 0) || 0,

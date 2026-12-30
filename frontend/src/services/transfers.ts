@@ -1,5 +1,12 @@
 // Web 浏览器本地历史，以及桌面端首次升级时的旧数据导入。
-import type {TransferRecord} from '../types'
+import type {SFTPSkips, TransferRecord} from '../types'
+import {t} from '../i18n'
+
+export function skippedDetail(record: SFTPSkips) {
+  if (!record.skipped) return ''
+  const message = t('已跳过 {0} 个符号链接或特殊文件', [record.skipped])
+  return record.skippedExample ? message + ' · ' + record.skippedExample : message
+}
 
 export const TRANSFER_HISTORY_KEY = 'ding-ssh:sftp-transfer-history'
 /** 最多保留的记录条数：只留最近的一批，避免 localStorage 无限增长。 */
@@ -15,6 +22,8 @@ export function reviveTransferRecords(list: unknown): TransferRecord[] {
     out.push({
       id: r.id,
       isDir: r.isDir === true,
+      skipped: Number.isSafeInteger(r.skipped) && r.skipped! > 0 ? r.skipped : undefined,
+      skippedExample: typeof r.skippedExample === 'string' ? r.skippedExample : undefined,
       endpoint: typeof r.endpoint === 'string' ? r.endpoint : '',
       direction: r.direction === 'download' ? 'download' : 'upload',
       name: r.name,

@@ -6,7 +6,7 @@ import {useSessionsStore} from '../stores/sessions'
 import {useSettingsStore} from '../stores/settings'
 import {useUIStore} from '../stores/ui'
 import {getDebugTerminal} from '../debug/registry'
-import {AttachWebSession, DetachWebSession, AttachDesktopSession, ResizeDesktopSession} from '../services/backend'
+import {AttachWebSession, DetachWebSession, AttachDesktopSession, DesktopRecoveryStatus, ResizeDesktopSession} from '../services/backend'
 import {recordRecentServer} from '../services/recent'
 import {reconnect, sshService} from '../services/ssh'
 import type {ServerNode, SessionStatus} from '../types'
@@ -18,11 +18,12 @@ const mocks = vi.hoisted(() => ({
   progress: undefined as undefined | ((event: {step: string; status: string}) => void),
   sftpSync: undefined as undefined | ((path: string) => void),
   output: undefined as undefined | ((bytes: Uint8Array) => void),
+  gap: undefined as undefined | ((missing: number) => void),
   snapshot: undefined as undefined | ((bytes: Uint8Array) => void),
   stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver},
 }))
 vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
-vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
+vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), DesktopRecoveryStatus: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
   onSudoPrompt: () => () => {},
   onSftpSyncPath: (_: string, handler: typeof mocks.sftpSync) => {
@@ -40,7 +41,8 @@ vi.mock('../services/ssh', () => ({
   reconnect: vi.fn(),
   sshService: {connect: vi.fn(), connectLocal: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined)},
 }))
-vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, output: typeof mocks.output, _status: unknown, options: {onSnapshot?: typeof mocks.snapshot}) => {
+vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, output: typeof mocks.output, _status: unknown, options: {onSnapshot?: typeof mocks.snapshot; onGap?: typeof mocks.gap}) => {
+  mocks.gap = options.onGap
   mocks.snapshot = options.onSnapshot
   mocks.output = output
   return mocks.stream
@@ -562,4 +564,70 @@ it.each(['ssh', 'local'] as const)('reopens the existing %s PTY after reload and
   wrapper.unmount()
   wrapper = undefined
   expect(sshService.disconnect).toHaveBeenCalledExactlyOnceWith('live')
+})
+
+async function failedRecovery(kind: 'ssh' | 'local') {
+  mocks.webMode = false
+  const sessions = useSessionsStore()
+  if (kind === 'local') sessions.openLocalTab()
+  else sessions.openTab(node)
+  const tab = sessions.tabs[0]!
+  if (tab.kind === 'serial') throw new Error('expected terminal')
+  tab.sessionId = tab.clientId
+  tab.status = 'connected'
+  tab.recovered = true
+  vi.mocked(AttachDesktopSession).mockRejectedValueOnce(new Error('attach failed'))
+  wrapper = mount(TerminalView, {props: {tab}, global: {stubs: {TerminalConnectionOverlay: true, TerminalSudoPopover: true, TerminalCompletionPanel: true, TerminalContextMenu: true, TerminalTransferOverlay: true}}})
+  await flushPromises()
+  expect(tab.status).toBe('error')
+  expect(sshService.connect).not.toHaveBeenCalled()
+  expect(sshService.connectLocal).not.toHaveBeenCalled()
+  return {tab, retry: async () => {getDebugTerminal(tab.clientId)!.reconnect(); await flushPromises()}}
+}
+
+it.each(['ssh', 'local'] as const)('opens a fresh %s connection on explicit retry after the recovered PTY expired', async kind => {
+  const {tab, retry} = await failedRecovery(kind)
+  vi.mocked(DesktopRecoveryStatus).mockResolvedValueOnce('closed')
+  await retry()
+  expect(DesktopRecoveryStatus).toHaveBeenCalledWith(tab.clientId, kind, tab.createdAt)
+  expect(tab.status).toBe('connected')
+  expect(tab.recovered).toBe(false)
+  expect(AttachDesktopSession).toHaveBeenCalledOnce()
+  expect(kind === 'local' ? sshService.connectLocal : sshService.connect).toHaveBeenCalledOnce()
+  expect(sshService.disconnect).not.toHaveBeenCalled()
+  expect(mocks.snapshot).toBeUndefined()
+})
+
+it('reconnects a retained SSH session and opens the missing stream after a failed attachment', async () => {
+  const {tab, retry} = await failedRecovery('ssh')
+  vi.mocked(DesktopRecoveryStatus).mockResolvedValueOnce('disconnected')
+  await retry()
+  expect(reconnect).toHaveBeenCalledExactlyOnceWith(tab.clientId, 80, 24)
+  expect(tab.status).toBe('connected')
+  expect(tab.bindingPending).toBe(false)
+  expect(mocks.snapshot).toBeTypeOf('function')
+  expect(sshService.connect).not.toHaveBeenCalled()
+})
+
+it('keeps the original connection across a locked retry and resets a split character on a gap', async () => {
+  const {tab, retry} = await failedRecovery('local')
+  vi.mocked(DesktopRecoveryStatus).mockRejectedValueOnce(new Error('locked')).mockResolvedValueOnce('connected')
+  await retry()
+  expect(tab.recovered).toBe(true)
+  expect(tab.status).toBe('error')
+  vi.mocked(AttachDesktopSession).mockResolvedValueOnce({sessionId: tab.clientId, server: 'local'})
+  await retry()
+  expect(tab.status).toBe('connected')
+  expect(sshService.connectLocal).not.toHaveBeenCalled()
+  expect(sshService.disconnect).not.toHaveBeenCalled()
+  const bytes = new TextEncoder().encode('中')
+  mocks.snapshot!(bytes.slice(0, 2))
+  mocks.output!(bytes.slice(2))
+  expect(mocks.write).toHaveBeenLastCalledWith('中')
+  mocks.snapshot!(bytes.slice(0, 2))
+  mocks.gap!(5)
+  mocks.write.mockClear()
+  mocks.output!(bytes.slice(2))
+  expect(mocks.write).not.toHaveBeenCalledWith('中')
+  expect(mocks.stream.send).not.toHaveBeenCalled()
 })

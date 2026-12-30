@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ding-ssh/internal/models"
 )
 
 const transferLimit = 200
@@ -11,6 +13,7 @@ const transferLimit = 200
 // Only these fields may cross the storage boundary. Do not persist server
 // configuration, credentials, or the file contents with the task.
 type TransferRecord struct {
+	models.SFTPSkips
 	ID             string  `json:"id"`
 	Endpoint       string  `json:"endpoint,omitempty"`
 	IsDir          bool    `json:"isDir,omitempty"`

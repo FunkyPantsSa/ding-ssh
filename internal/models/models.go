@@ -759,8 +759,29 @@ type SFTPFolderDestination struct {
 	Exists    bool   `json:"exists"`
 }
 
+// SFTPSkips bounds the detail stored with each transfer, even for huge trees.
+type SFTPSkips struct {
+	Skipped        int64  `json:"skipped,omitempty"`
+	SkippedExample string `json:"skippedExample,omitempty"`
+}
+
+func (s *SFTPSkips) Add(name string) {
+	if s == nil {
+		return
+	}
+	s.Skipped++
+	if s.Skipped == 1 {
+		runes := []rune(name)
+		if len(runes) > 160 {
+			name = string(runes[:159]) + "…"
+		}
+		s.SkippedExample = name
+	}
+}
+
 // SFTPTransferEvent SFTP 传输进度事件。
 type SFTPTransferEvent struct {
+	SFTPSkips
 	Scanning    bool   `json:"scanning,omitempty"`
 	Scanned     int64  `json:"scanned,omitempty"`
 	TransferID  string `json:"transferId,omitempty"`

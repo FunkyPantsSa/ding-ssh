@@ -33,7 +33,7 @@ function invalidate() {
   overwrite.value?.cancel()
   pending.value = undefined
 }
-watch([() => props.tab.sessionId, () => props.tab.status], () => {
+watch([() => props.tab.sessionId, () => props.tab.status, () => props.tab.createdAt, () => props.tab.connectionGeneration], () => {
   if (pending.value) toast.error(t('会话已变更，上传已停止'))
   invalidate()
 }, {flush: 'sync'})

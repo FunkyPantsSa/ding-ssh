@@ -54,6 +54,25 @@ func (w *desktopWorkspace) save(epoch, sequence uint64, layout string) error {
 	return nil
 }
 
+// Only an explicit retry by the owning workspace can turn a missing PTY
+// into a fresh login. A locked vault or a reused ID is not a missing PTY.
+func (a *App) DesktopRecoveryStatus(ctx context.Context, sessionID, kind string, createdAt int64) (models.SessionStatus, error) {
+	if err := a.checkWorkspace(ctx); err != nil {
+		return "", err
+	}
+	info, err := a.GetDesktopSession(sessionID)
+	if errors.Is(err, errDesktopSessionGone) {
+		return models.StatusClosed, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Kind != kind || info.CreatedAt != createdAt {
+		return "", errors.New("会话已变化，请重新打开终端")
+	}
+	return info.Status, nil
+}
+
 func (a *App) SaveDesktopWorkspace(ctx context.Context, epoch, sequence uint64, layout string) error {
 	if err := a.checkWorkspace(ctx); err != nil {
 		return err

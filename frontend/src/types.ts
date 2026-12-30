@@ -369,8 +369,13 @@ export interface SFTPEntry {
   modTime: number
 }
 
+export interface SFTPSkips {
+  skipped?: number
+  skippedExample?: string
+}
+
 // SFTP 传输进度事件（对应 Go 端 models.SFTPTransferEvent）。
-export interface SFTPTransferEvent {
+export interface SFTPTransferEvent extends SFTPSkips {
   scanning?: boolean
   scanned?: number
   transferId?: string
@@ -386,7 +391,7 @@ export interface SFTPTransferEvent {
 // 本机传输记录只包含元数据。
 export type TransferStatus = 'done' | 'error' | 'cancelled'
 
-export interface TransferRecord {
+export interface TransferRecord extends SFTPSkips {
   isDir?: boolean
   endpoint?: string
   id: string

@@ -39,6 +39,8 @@ export class TransferHistory {
  * configuration, credentials, or the file contents with the task.
  */
 export class TransferRecord {
+    "skipped"?: number;
+    "skippedExample"?: string;
     "id": string;
     "endpoint"?: string;
     "isDir"?: boolean;

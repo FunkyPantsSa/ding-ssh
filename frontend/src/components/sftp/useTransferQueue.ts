@@ -4,14 +4,15 @@ import type {FileTransferRequest} from '../../../bindings/ding-ssh/internal/sshx
 import {t, errorText} from '../../i18n'
 import {useToast} from '../../composables/useToast'
 import {EventsOn} from '../../services/desktop'
+import {skippedDetail} from '../../services/transfers'
 import {onSftpTransfer} from '../../services/ssh'
 import {useTransfersStore} from '../../stores/transfers'
-import type {ServerSessionTab, TransferRecord} from '../../types'
+import type {SFTPSkips, ServerSessionTab, TransferRecord} from '../../types'
 import {childPath, parentPath, type Side} from './files'
 
 export type Transfer = Omit<FileTransferRequest, 'id' | 'overwrite' | 'direction'> & {size: number; direction: TransferRecord['direction']}
 export type QueueAction = 'retry' | 'discard' | 'forget' | 'pause' | 'resume' | 'cancel'
-export interface Job extends Transfer {
+export interface Job extends Transfer, SFTPSkips {
   id: string
   overwrite: boolean
   state: string
@@ -57,6 +58,7 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
         const running = task.state === 'running' && prev?.state === 'running'
         return {
           ...task.request, direction, size: task.size, state: task.state, transferred: task.transferred,
+          skipped: task.skipped, skippedExample: task.skippedExample,
           scanning: task.scanning, scanned: task.scanned, error: task.error, busy: false,
           sampleTime: running ? prev.sampleTime : Date.now(), sampleBytes: running ? prev.sampleBytes : task.transferred,
           speed: running ? prev.speed : 0,
@@ -78,7 +80,9 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
       if (record.direction === 'upload') refresh('remote', parentPath(record.remotePath))
       else refresh('local', parentPath(record.localPath))
       if (record.status === 'error') toast.error(t('传输失败'), record.name + ' · ' + errorText(record.error), record.id)
-      if (record.status === 'done' && jobs.value.length <= 1 && !showHistory.value) toast.success(t('传输完成'), record.name)
+      if (record.status === 'done' && record.skipped) {
+        toast.show(t('已跳过 {0} 项', [record.skipped]), {detail: record.name + ' · ' + skippedDetail(record), duration: 10000, key: record.id})
+      } else if (record.status === 'done' && jobs.value.length <= 1 && !showHistory.value) toast.success(t('传输完成'), record.name)
       void sync()
     }),
     onSftpTransfer(session, event => {
@@ -86,6 +90,8 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
       if (!job || event.sessionId !== session || job.state === 'interrupted') return
       job.transferred = event.transferred
       job.size = event.total
+      job.skipped = event.skipped
+      job.skippedExample = event.skippedExample
       job.scanning = !!event.scanning
       job.scanned = event.scanned ?? 0
       const elapsed = Date.now() - job.sampleTime

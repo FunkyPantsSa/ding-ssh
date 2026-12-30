@@ -34,7 +34,7 @@ func (s *SFTPService) SftpUpload(ctx context.Context, sessionID, localPath, remo
 	return s.app.SftpUpload(ctx, sessionID, localPath, remotePath, expected)
 }
 
-func (s *SFTPService) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) error {
+func (s *SFTPService) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) (models.SFTPSkips, error) {
 	return s.app.SftpUploadFolder(ctx, sessionID, localDir, remoteDir)
 }
 
@@ -42,7 +42,7 @@ func (s *SFTPService) SftpDownload(ctx context.Context, sessionID, remotePath, l
 	return s.app.SftpDownload(ctx, sessionID, remotePath, localPath)
 }
 
-func (s *SFTPService) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localPath string, overwrite bool) error {
+func (s *SFTPService) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localPath string, overwrite bool) (models.SFTPSkips, error) {
 	return s.app.SftpDownloadFolder(ctx, sessionID, remoteDir, localPath, overwrite)
 }
 

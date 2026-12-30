@@ -171,7 +171,8 @@ it.each([
   vi.mocked(sshService.revealLocalPath).mockResolvedValueOnce(undefined)
   const transfer = vi.mocked(isDir ? sshService.sftpDownloadFolder : sshService.sftpDownload)
   let finishDownload!: () => void
-  transfer.mockImplementationOnce(() => new Promise(resolve => { finishDownload = resolve }))
+  if (isDir) vi.mocked(sshService.sftpDownloadFolder).mockImplementationOnce(() => new Promise(resolve => { finishDownload = () => resolve({}) }))
+  else vi.mocked(sshService.sftpDownload).mockImplementationOnce(() => new Promise(resolve => { finishDownload = resolve }))
   const panel = mount(SftpPanel, {attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
   const provider = mount(ToastProvider)
   try {
@@ -227,7 +228,7 @@ it.each([false, true])('waits for confirmation before downloading to an existing
   const destination = '/Downloads/logs'
   vi.mocked(sshService.selectSaveFolder).mockResolvedValueOnce(destination)
   vi.mocked(sshService.sftpFolderDownloadDestination).mockResolvedValueOnce({localPath: destination, exists: true})
-  if (overwrite) vi.mocked(sshService.sftpDownloadFolder).mockResolvedValueOnce(undefined)
+  if (overwrite) vi.mocked(sshService.sftpDownloadFolder).mockResolvedValueOnce({})
   const panel = mount(SftpPanel, {attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
   try {
     await flushPromises()
@@ -552,4 +553,51 @@ it('requires confirmation against the exact fresh target and cancels the prompt 
   await second
   expect(sshService.sftpUpload).toHaveBeenCalledTimes(1)
   wrapper.unmount()
+})
+
+it('persists skipped folder items even when the final progress event is late', async () => {
+  const pinia = createPinia()
+  const history = useTransfersStore(pinia)
+  history.records = []
+  const wrapper = mount(SftpPanel, {props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [pinia]}})
+  await flushPromises()
+  vi.mocked(sshService.selectSaveFolder).mockResolvedValueOnce('/tmp')
+  vi.mocked(sshService.sftpFolderDownloadDestination).mockResolvedValueOnce({localPath: '/tmp/logs', exists: false})
+  vi.mocked(sshService.sftpDownloadFolder).mockResolvedValueOnce({skipped: 3, skippedExample: 'log-link'})
+  await (window as any).__dingSftpPanel.downloadFolder({name: 'logs', path: '/home/logs', isDir: true})
+  await flushPromises()
+  expect(history.records[0]).toMatchObject({status: 'done', skipped: 3, skippedExample: 'log-link'})
+  expect(useToast().items.at(-1)?.detail).toContain('已跳过 3 个符号链接或特殊文件')
+  const panel = mount(TransferHistoryPanel, {global: {plugins: [pinia]}})
+  expect(panel.text()).toContain('log-link')
+  panel.unmount()
+  wrapper.unmount()
+})
+
+it('sends the confirmed Unicode target in the browser upload and retains the original directory', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', {status: 200}))
+  vi.stubGlobal('fetch', request)
+  webBootstrap.value = {mode: 'web', serverPlatform: 'linux', capabilities: {browserFiles: true}}
+  const entry = {name: '文件 +.txt', path: '/home/文件 +.txt', size: 5, isDir: false, revision: 'checked', modTime: 0}
+  vi.mocked(sshService.sftpUploadTarget).mockResolvedValueOnce(entry)
+  const wrapper = mount(SftpPanel, {props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [createPinia()], stubs: {teleport: true}}})
+  try {
+    await flushPromises()
+    const files = [new File(['one'], entry.name), new File(['two'], 'two.txt')]
+    await wrapper.get('[data-file-drop-target]').trigger('drop', {dataTransfer: {files}})
+    await flushPromises()
+    expect(request).not.toHaveBeenCalled()
+    await wrapper.get('[data-path="/home/logs"]').trigger('dblclick')
+    await wrapper.get('[data-upload-replace]').trigger('click')
+    await flushPromises()
+    const [[first, init], [second]] = request.mock.calls
+    const header = new Headers(init?.headers).get('X-Ding-Upload-Expected')
+    expect(JSON.parse(decodeURIComponent(header!))).toEqual(entry)
+    expect(new URL(String(first), 'https://localhost').searchParams.get('path')).toBe(entry.path)
+    expect(new URL(String(second), 'https://localhost').searchParams.get('path')).toBe('/home/two.txt')
+  } finally {
+    wrapper.unmount()
+    webBootstrap.value = null
+    vi.unstubAllGlobals()
+  }
 })

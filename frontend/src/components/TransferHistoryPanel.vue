@@ -9,6 +9,7 @@ import {t} from '../i18n'
 import {copyText as ClipboardSetText} from '../utils/clipboard'
 import {computed, onBeforeUnmount, ref} from 'vue'
 import Icon from './Icon.vue'
+import {skippedDetail} from '../services/transfers'
 import {sshService} from '../services/ssh'
 import {useTransfersStore} from '../stores/transfers'
 import {useSessionsStore} from '../stores/sessions'
@@ -68,6 +69,7 @@ function fmtTime(ts: number): string {
 function statusMeta(r: TransferRecord): {text: string; cls: string} {
   if (r.status === 'error') return {get text() { return t("失败") }, cls: 'text-[var(--destructive)]'}
   if (r.status === 'cancelled') return {get text() { return t("已取消") }, cls: 'text-[var(--warning)]'}
+  if (r.skipped) return {text: t('已跳过 {0} 项', [r.skipped]), cls: 'text-[var(--warning)]'}
   return {get text() { return t("完成") }, cls: 'text-[var(--success)]'}
 }
 
@@ -164,6 +166,7 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
           <span>{{ fmtTime(r.finishedAt) }}</span>
         </div>
 
+        <div v-if="r.skipped" class="text-[11px] text-[var(--warning)] break-all">{{ skippedDetail(r) }}</div>
         <div v-if="r.error" class="text-[11px] text-[var(--destructive)] break-all">{{ r.error }}</div>
 
         <div class="flex items-center gap-1.5 text-[11px] text-mist">

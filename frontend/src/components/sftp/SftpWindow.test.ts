@@ -45,10 +45,10 @@ function task(request: Request, size: number) {
 let tasks: ReturnType<typeof task>[]
 let records: TransferRecord[]
 let stopHistory: (() => void) | undefined
-function finish(job: ReturnType<typeof task>, status: 'done' | 'cancelled' = 'done') {
+function finish(job: ReturnType<typeof task>, status: 'done' | 'cancelled' = 'done', skipped = 0) {
   const {id, direction, name, isDir, localDir, remoteDir} = job.request
   const record: TransferRecord = {
-    id, direction, name, isDir, size: job.size, transferred: status === 'done' ? job.size : job.transferred,
+    id, direction, name, isDir, skipped, skippedExample: skipped ? 'link.txt' : undefined, size: job.size, transferred: status === 'done' ? job.size : job.transferred,
     localPath: localDir + '/' + name, remotePath: remoteDir + '/' + name, status, error: '',
     endpoint: JSON.stringify([tab.node.id, tab.user, tab.host, tab.node.port]),
     host: tab.host, serverName: tab.serverName, startedAt: 1, finishedAt: 2, durationMs: 1, avgBytesPerSec: 0,
@@ -320,4 +320,21 @@ it('ignores a stale recovery confirmation after another window has resumed the j
   expect(mocks.control).not.toHaveBeenCalled()
   expect(view.get('[aria-label=暂停]').attributes('disabled')).toBeUndefined()
   view.unmount()
+})
+
+it('keeps the count and example of skipped files after reopening history', async () => {
+  const view = await open()
+  await view.get(remote + ' [title=folder]').trigger('click')
+  await view.get(remote + ' .ui-button-primary').trigger('click')
+  await flushPromises()
+  finish(tasks[0], 'done', 2)
+  await flushPromises()
+  view.unmount()
+  const reopened = await open()
+  await reopened.get('.transfers header button:nth-child(2)').trigger('click')
+  const status = reopened.get('.skipped')
+  expect(status.text()).toContain('已跳过 2 项')
+  expect(status.attributes('title')).toContain('符号链接或特殊文件')
+  expect(status.attributes('title')).toContain('link.txt')
+  reopened.unmount()
 })

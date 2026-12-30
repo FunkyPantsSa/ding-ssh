@@ -117,11 +117,11 @@ func (m *Manager) TransferFiles(sessionID string, req FileTransferRequest) (int6
 	var err error
 	switch {
 	case req.Direction == "upload" && req.IsDir:
-		err = m.sftpUploadFolder(sessionID, local, req.RemoteDir, job, remote)
+		err = m.sftpUploadFolder(sessionID, local, req.RemoteDir, job, &models.SFTPSkips{}, remote)
 	case req.Direction == "upload":
 		err = m.sftpUpload(sessionID, local, remote, job, nil)
 	case req.IsDir:
-		err = m.sftpDownloadFolder(sessionID, remote, local, false, job)
+		err = m.sftpDownloadFolder(sessionID, remote, local, false, job, &models.SFTPSkips{})
 	default:
 		err = m.sftpDownload(sessionID, remote, local, job)
 	}

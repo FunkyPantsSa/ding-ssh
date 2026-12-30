@@ -353,3 +353,45 @@ func TestResumeCancelPreservesCheckpointWhenCleanupFails(t *testing.T) {
 		t.Fatal("lost checkpoint after failed cleanup", err)
 	}
 }
+
+func TestResumeAndDrawerReportSkippedEntries(t *testing.T) {
+	for _, direction := range []string{"upload", "download"} {
+		for _, drawer := range []bool{false, true} {
+			t.Run(direction+map[bool]string{true: "Drawer", false: "Resume"}[drawer], func(t *testing.T) {
+				f := newResumeFixture(t, direction, true)
+				source := filepath.Join(f.source, f.req.Name)
+				dest := filepath.Join(f.target, f.req.Name)
+				writeFile(t, filepath.Join(source, "data"), []byte("keep"))
+				for _, name := range []string{"alias", "loop"} {
+					if err := os.Symlink(map[string]string{"alias": "data", "loop": "."}[name], filepath.Join(source, name)); err != nil {
+						t.Skip(err)
+					}
+				}
+				var err error
+				var result models.SFTPSkips
+				if !drawer {
+					f.interrupt(t)
+					_, err = f.execute(context.Background())
+				} else if direction == "upload" {
+					result, err = f.m.SftpUploadFolder("s", source, f.req.RemoteDir)
+				} else {
+					result, err = f.m.SftpDownloadFolder("s", remoteTestPath(source), dest, false)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertFileContent(t, filepath.Join(dest, "data"), []byte("keep"))
+				if files, err := os.ReadDir(dest); err != nil || len(files) != 1 {
+					t.Fatal(files, err)
+				}
+				last := f.events[len(f.events)-1]
+				if !last.Done || last.Error != "" || last.Skipped != 2 || last.SkippedExample == "" || last.Total != 4 {
+					t.Fatal(last)
+				}
+				if drawer && result != last.SFTPSkips {
+					t.Fatal("return value lost skips", result, last)
+				}
+			})
+		}
+	}
+}

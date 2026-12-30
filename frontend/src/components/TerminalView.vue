@@ -61,7 +61,7 @@ import {remoteFontStatus} from '../theme/remote-fonts'
 import {systemTone} from '../composables/useSystemTone'
 import {ClipboardGetText} from '../services/desktop'
 import {LogClient, SetLogTrace} from '../services/backend'
-import {AttachWebSession, DetachWebSession, AttachDesktopSession, ResizeDesktopSession} from '../services/backend'
+import {AttachWebSession, DetachWebSession, AttachDesktopSession, DesktopRecoveryStatus, ResizeDesktopSession} from '../services/backend'
 import {isWebMode} from '../services/web-runtime'
 import {effectiveBrand, isManagedTerminalBackground, monoFontStack, readableOn, rgba, resolveTerminalForeground, resolveTerminalSurface, terminalAccentColor, terminalForegroundColor, terminalSurfaceColor} from '../theme/engine'
 import {presetById, resolveActiveTerminalPalette} from '../theme/presets'
@@ -921,6 +921,24 @@ async function connect(keepBuffer = false): Promise<boolean> {
  * @param keepBuffer 重连时保留已有缓冲区，并在新会话输出前追加分隔行。
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
+  let resumeSSH = false
+  if (keepBuffer && props.tab.recovered && !props.tab.attached) {
+    try {
+      const status = await DesktopRecoveryStatus(props.tab.sessionId, props.tab.kind ?? 'ssh', props.tab.createdAt)
+      if (disposed) return false
+      if (status === 'closed') {
+        props.tab.recovered = false
+        props.tab.sessionId = ''
+      } else if (status === 'disconnected' && props.tab.kind !== 'local') {
+        // Reuse the host's retained SSH configuration. This view has no
+        // stream yet, so complete the normal bind and snapshot below.
+        resumeSSH = true
+      }
+    } catch (e) {
+      if (!disposed) sessions.setStatus(props.tab.clientId, 'error', errorText(e))
+      return false
+    }
+  }
   const attachingDesktop = props.tab.attached || props.tab.recovered
   const attaching = !!attachingDesktop || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
   if (!reconnectMode.value) cancelAutoReconnect()
@@ -991,15 +1009,25 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
   // A recovered view consumes one contiguous historical snapshot. Skip the
   // live Zmodem/command path and suppress xterm's automatic device responses
   // until it is parsed. CAN terminates any trailing partial escape sequence.
+  let continuation: ReturnType<typeof desktopSnapshot>['continuation']
   const showSnapshot = (bytes: Uint8Array) => {
     if (disposed || !term) return
-    const {text: safe, omitted} = desktopSnapshot(bytes)
+    const snapshot = desktopSnapshot(bytes)
+    continuation = snapshot.continuation
+    const {text: safe, omitted} = snapshot
     if (omitted) outputGap.value = t('已跳过包含 Zmodem 传输数据的终端历史')
     pendingSnapshots++
     term.write(safe + '\x18', () => { pendingSnapshots-- })
   }
   const handleTerminalBytes = (bytes: Uint8Array) => {
     if (disposed || !term) return
+    if (continuation) {
+      const part = continuation(bytes)
+      if (part.text) term.write(part.text)
+      if (part.done) continuation = undefined
+      bytes = bytes.subarray(part.consumed)
+      if (!bytes.length) return
+    }
     if (sudoSensitive.value && !zmodem?.active()) {
       flushPendingOutput()
       writeOutput(bytes)
@@ -1022,6 +1050,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       generation,
       onSnapshot: attaching && !isWebMode() ? showSnapshot : undefined,
       onGap: missing => {
+        continuation = undefined
         if (disposed || !term) return
         if (zmodem?.active()) resetTransfer()
         colorize.reset()
@@ -1044,9 +1073,16 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     const isLocal = props.tab.kind === 'local'
     const node = props.tab.node
     const target = !attaching && !isLocal ? sessions.targetFor(node, props.tab.sshTarget?.scopeId ?? props.tab.clientId) : undefined
-    const result = attachingDesktop ? await AttachDesktopSession(sid) : attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
-      ? await sshService.connectLocal(sid, term?.cols ?? 80, term?.rows ?? 24)
-      : await sshService.connect(sid, node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
+    const cols = term?.cols ?? 80
+    const rows = term?.rows ?? 24
+    const connectTerminal = () => {
+      if (resumeSSH) return reconnect(sid, cols, rows)
+      if (attachingDesktop) return AttachDesktopSession(sid)
+      if (attaching) return AttachWebSession(sid, cols, rows)
+      if (isLocal) return sshService.connectLocal(sid, cols, rows)
+      return sshService.connect(sid, node, cols, rows, props.tab.securityPrompts !== false)
+    }
+    const result = await connectTerminal()
     if (disposed) {
       releaseView(result.sessionId)
       return false
@@ -1139,7 +1175,7 @@ async function reconnectSession(mode: 'retry' | 'auto' | 'restart' = 'retry'): P
 
 async function doReconnect(mode: 'retry' | 'auto' | 'restart'): Promise<boolean> {
   if (!term) return false
-  if (props.tab.attached) return connect(true)
+  if (props.tab.attached || props.tab.recovered) return connect(true)
   const prevStatus = props.tab.status
   // Taking a browser stream back does not require a new SSH connection. A real
   // SSH disconnect must still use Reconnect, which restores the remote PTY.

@@ -70,7 +70,7 @@ func TestUploadRejectsLateArrivalAndDirectoryMerge(t *testing.T) {
 	writeFile(t, filepath.Join(src, "file"), []byte("incoming"))
 	dst := filepath.Join(dir, "file")
 	writeFile(t, dst, []byte("keep"))
-	if err := f.m.SftpUploadFolder("s", src, f.req.RemoteDir); err == nil {
+	if _, err := f.m.SftpUploadFolder("s", src, f.req.RemoteDir); err == nil {
 		t.Fatal("unconfirmed folder merge")
 	}
 	client, err := f.m.SftpClient("s")

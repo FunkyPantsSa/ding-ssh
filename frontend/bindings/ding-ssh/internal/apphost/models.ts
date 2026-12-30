@@ -101,6 +101,8 @@ export class DesktopSession {
  * crosses the Wails boundary, including on a retry or cleanup request.
  */
 export class FileTask {
+    "skipped"?: number;
+    "skippedExample"?: string;
     "request": sshx$0.FileTransferRequest;
     "state": string;
     "startedAt": number;
@@ -144,10 +146,10 @@ export class FileTask {
      * Creates a new FileTask instance from a string or object.
      */
     static createFrom($$source: any = {}): FileTask {
-        const $$createField0_0 = $$createType1;
+        const $$createField2_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
-            $$parsedSource["request"] = $$createField0_0($$parsedSource["request"]);
+            $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
         }
         return new FileTask($$parsedSource as Partial<FileTask>);
     }

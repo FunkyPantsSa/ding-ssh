@@ -35,3 +35,26 @@ it('omits historical Zmodem bytes but keeps the next prompt and its safe formatt
   expect(desktopSnapshot(bytes('filedata**\x18B0800000000022d\r\nOOprompt> \x1b]52;c;secret\x07'))).toEqual({text: 'prompt> ', omitted: true})
   expect(desktopSnapshot(bytes('普通输出\x1b[0m'))).toEqual({text: '普通输出\x1b[0m', omitted: false})
 })
+
+it('completes only one split scalar, even with single-byte live frames', () => {
+  const bytes = new TextEncoder().encode('A中😀B')
+  for (let i = 1; i < bytes.length; i++) {
+    const snapshot = desktopSnapshot(bytes.slice(0, i))
+    let output = snapshot.text
+    let offset = i
+    if (snapshot.continuation) {
+      while (offset < bytes.length) {
+        const part = snapshot.continuation(bytes.slice(offset, offset + 1))
+        output += part.text
+        offset += part.consumed
+        if (part.done) break
+      }
+    }
+    expect(output + new TextDecoder().decode(bytes.slice(offset))).toBe('A中😀B')
+  }
+  const bytesFor = (text: string) => new TextEncoder().encode(text).slice(0, -1)
+  expect(desktopSnapshot(bytesFor('\x1b]52;c;中')).continuation).toBeUndefined()
+  expect(desktopSnapshot(bytesFor('**\x18B00000000中')).continuation).toBeUndefined()
+  expect(desktopSnapshot(bytesFor('\u009b')).continuation!(new Uint8Array([0x9b]))).toMatchObject({done: true, text: ''})
+  expect(desktopSnapshot(bytesFor('中')).continuation!(new Uint8Array([27]))).toMatchObject({done: true, consumed: 0})
+})

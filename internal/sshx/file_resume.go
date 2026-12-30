@@ -124,7 +124,7 @@ func (r *resumableTransfer) staged(ctx context.Context, complete bool) ([]resume
 		planned[e.Rel] = e
 	}
 	var found []resumeEntry
-	err = r.target.walk(ctx, r.cp.Stage, false, func(e resumeEntry) error {
+	err = r.target.walk(ctx, r.cp.Stage, nil, func(e resumeEntry) error {
 		p, ok := planned[e.Rel]
 		if !ok || p.Dir != e.Dir || (!p.Dir && (p.Size < e.Size || complete && p.Size != e.Size)) {
 			return fmt.Errorf("%w: %s", ErrEntryChanged, path.Join(r.req.Name, e.Rel))
@@ -236,7 +236,7 @@ func (r *resumableTransfer) execute(resuming bool, save func([]byte) error) erro
 	}
 	r.progress.Scanning = r.req.IsDir
 	var plan []resumeEntry
-	if err := source.walk(r.ctx, r.req.Name, true, func(e resumeEntry) error {
+	if err := source.walk(r.ctx, r.req.Name, &r.progress.SFTPSkips, func(e resumeEntry) error {
 		plan = append(plan, e)
 		r.progress.Scanned++
 		if !e.Dir {

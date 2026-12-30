@@ -61,12 +61,31 @@ func TestLiveDesktopWorkspace(t *testing.T) {
 	if _, err := a.AttachDesktopSession("stable"); err != nil {
 		t.Fatal(err)
 	}
+	created := first.Sessions[0].CreatedAt
+	if status, err := a.DesktopRecoveryStatus(ctx, "stable", "local", created); err != nil || status != "connected" {
+		t.Fatal(status, err)
+	}
+	if _, err := a.DesktopRecoveryStatus(ctx, "stable", "local", created+1); err == nil {
+		t.Fatal("accepted a reused session ID")
+	}
+	if _, err := a.DesktopRecoveryStatus(windowContext("terminal-stable"), "stable", "local", created); err == nil {
+		t.Fatal("non-owner allowed to recover")
+	}
 	if next := a.local.RootPIDs(); len(next) != 1 || len(pids) != 1 || next[0] != pids[0] {
 		t.Fatal("different shell", next, pids)
 	}
 	if err := a.local.Disconnect("stable"); err != nil {
 		t.Fatal(err)
 	}
+	if status, err := a.DesktopRecoveryStatus(ctx, "stable", "local", created); err != nil || status != "closed" {
+		t.Fatal(status, err)
+	}
+	vault := a.vault
+	a.vault = nil
+	if status, err := a.DesktopRecoveryStatus(ctx, "stable", "local", created); err == nil || status == "closed" {
+		t.Fatal("lock misidentified as a closed session")
+	}
+	a.vault = vault
 	if ended, err := a.OpenDesktopWorkspace(ctx); err != nil || len(ended.Sessions) != 0 {
 		t.Fatal("resurrected a closed tab", err)
 	}

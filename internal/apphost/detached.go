@@ -17,6 +17,8 @@ type DesktopSession struct {
 	Node models.ServerNode `json:"node"`
 }
 
+var errDesktopSessionGone = errors.New("会话不存在或已关闭")
+
 func (a *App) GetDesktopSession(sessionID string) (DesktopSession, error) {
 	if err := a.ensureUnlocked(); err != nil {
 		return DesktopSession{}, err
@@ -32,7 +34,7 @@ func (a *App) GetDesktopSession(sessionID string) (DesktopSession, error) {
 			return DesktopSession{SessionInfo: info, Kind: "ssh", Node: node}, nil
 		}
 	}
-	return DesktopSession{}, errors.New("会话不存在或已关闭")
+	return DesktopSession{}, errDesktopSessionGone
 }
 
 func (a *App) AttachDesktopSession(sessionID string) (models.ConnectResult, error) {

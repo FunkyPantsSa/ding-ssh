@@ -20,6 +20,29 @@ export class ReplayStream {
     this.checkpoint = false
   }
 
+  // Complete only the final UTF-8 scalar through the display-only decoder.
+  // Never hand historical bytes to the live protocol or input handlers.
+  continuation(bytes: Uint8Array) {
+    if (this.state !== 'ground') return
+    let i = bytes.length - 1
+    while (i >= 0 && bytes.length - i <= 3 && (bytes[i]! & 0xc0) === 0x80) i--
+    const lead = bytes[i] ?? 0
+    if (lead < 0xc2 || lead > 0xf4) return
+    let remaining = (lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4) - (bytes.length - i)
+    if (remaining <= 0) return
+    return (next: Uint8Array) => {
+      let consumed = 0
+      while (consumed < next.length && remaining && (next[consumed]! & 0xc0) === 0x80) {
+        consumed++
+        remaining--
+      }
+      const scalar = this.feedBytes(next.subarray(0, consumed))
+      // A split C1 control must not start an escape sequence in live output.
+      const text = scalar.charCodeAt(0) >= 0xa0 ? scalar : ''
+      return {text, consumed, done: !remaining || consumed < next.length}
+    }
+  }
+
   feed(data: string) {
     return this.feedBytes(Uint8Array.from(atob(data), char => char.charCodeAt(0)))
   }
@@ -69,5 +92,7 @@ export function desktopSnapshot(bytes: Uint8Array) {
     omitted = end >= 0 || unfinished
     if (omitted) bytes = bytes.subarray(unfinished ? bytes.length : bytes.length - tail.length)
   }
-  return {text: new ReplayStream('utf-8').feedBytes(bytes), omitted}
+  const stream = new ReplayStream('utf-8')
+  const text = stream.feedBytes(bytes)
+  return {text, omitted, continuation: stream.continuation(bytes)}
 }

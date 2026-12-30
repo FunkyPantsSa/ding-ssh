@@ -474,6 +474,28 @@ export class SFTPFolderDestination {
 }
 
 /**
+ * SFTPSkips bounds the detail stored with each transfer, even for huge trees.
+ */
+export class SFTPSkips {
+    "skipped"?: number;
+    "skippedExample"?: string;
+
+    /** Creates a new SFTPSkips instance. */
+    constructor($$source: Partial<SFTPSkips> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SFTPSkips instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SFTPSkips {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SFTPSkips($$parsedSource as Partial<SFTPSkips>);
+    }
+}
+
+/**
  * SavedLogin is a bridge-only reference to stored fields, never persisted.
  */
 export class SavedLogin {

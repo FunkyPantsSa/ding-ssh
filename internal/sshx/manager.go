@@ -795,11 +795,13 @@ func (m *Manager) sftpDownload(sessionID, remotePath, localPath string, job *fil
 //
 // 整个文件夹作为**一条**传输记录（name=本地文件夹名）：进度按全部文件的累计字节上报，
 // 取消即取消整个文件夹（与 SftpUpload / SftpDownload 共用取消表与限速器）。
-func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots ...string) error {
-	return m.sftpUploadFolder(sessionID, localDir, remoteDir, nil, roots...)
+func (m *Manager) SftpUploadFolder(sessionID, localDir, remoteDir string, roots ...string) (models.SFTPSkips, error) {
+	var result models.SFTPSkips
+	err := m.sftpUploadFolder(sessionID, localDir, remoteDir, nil, &result, roots...)
+	return result, err
 }
 
-func (m *Manager) sftpUploadFolder(sessionID, localDir, remoteDir string, job *fileJob, roots ...string) error {
+func (m *Manager) sftpUploadFolder(sessionID, localDir, remoteDir string, job *fileJob, skipped *models.SFTPSkips, roots ...string) error {
 	start := time.Now()
 	logx.Debugf("[sshx] 开始上传文件夹: session=%s local=%s remote=%s", sessionID, localDir, remoteDir)
 	transfer, err := m.startFileCopy(sessionID, "upload", filepath.Base(localDir), job)
@@ -880,11 +882,12 @@ func (m *Manager) sftpUploadFolder(sessionID, localDir, remoteDir string, job *f
 			Transferred: transferred.Load(),
 			Total:       total,
 			Done:        true,
+			SFTPSkips:   *skipped,
 			Error:       errMsg,
 		})
 	}
 
-	uploadErr := m.uploadFolderTree(ctx, client, localDir, root, &transferred)
+	uploadErr := m.uploadFolderTree(ctx, client, localDir, root, &transferred, skipped)
 	if uploadErr != nil {
 		if errors.Is(uploadErr, ErrTransferCancelled) {
 			logx.Warnf("[sshx] 上传文件夹已取消: session=%s name=%s transferred=%d total=%d elapsed=%s",
@@ -910,11 +913,13 @@ func (m *Manager) sftpUploadFolder(sessionID, localDir, remoteDir string, job *f
 //
 // 整个文件夹作为**一条**传输记录（name=远端文件夹名）：进度按全部文件的累计字节上报，
 // 取消即取消整个文件夹（与 SftpUpload / SftpDownload 共用取消表与限速器）。
-func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localPath string, overwrite bool, roots ...string) error {
-	return m.sftpDownloadFolder(sessionID, remoteDir, localPath, overwrite, nil, roots...)
+func (m *Manager) SftpDownloadFolder(sessionID, remoteDir, localPath string, overwrite bool, roots ...string) (models.SFTPSkips, error) {
+	var result models.SFTPSkips
+	err := m.sftpDownloadFolder(sessionID, remoteDir, localPath, overwrite, nil, &result, roots...)
+	return result, err
 }
 
-func (m *Manager) sftpDownloadFolder(sessionID, remoteDir, localPath string, overwrite bool, job *fileJob, roots ...string) error {
+func (m *Manager) sftpDownloadFolder(sessionID, remoteDir, localPath string, overwrite bool, job *fileJob, skipped *models.SFTPSkips, roots ...string) error {
 	start := time.Now()
 	logx.Debugf("[sshx] 开始下载文件夹: session=%s remote=%s local=%s", sessionID, remoteDir, localPath)
 	remoteDir = strings.TrimRight(remoteDir, "/")
@@ -997,11 +1002,12 @@ func (m *Manager) sftpDownloadFolder(sessionID, remoteDir, localPath string, ove
 			Transferred: transferred.Load(),
 			Total:       total,
 			Done:        true,
+			SFTPSkips:   *skipped,
 			Error:       errMsg,
 		})
 	}
 
-	downloadErr := m.downloadFolderTreeWithin(ctx, client, remoteDir, localRoot, &transferred)
+	downloadErr := m.downloadFolderTreeWithin(ctx, client, remoteDir, localRoot, &transferred, skipped)
 	if downloadErr != nil {
 		if errors.Is(downloadErr, ErrTransferCancelled) {
 			logx.Warnf("[sshx] 下载文件夹已取消: session=%s name=%s transferred=%d total=%d elapsed=%s",
@@ -1035,7 +1041,7 @@ func remoteDirBytesContext(ctx context.Context, client *sftp.Client, root string
 			total += fi.Size()
 		}
 		return nil
-	}, nil, roots...)
+	}, nil, nil, roots...)
 	if err != nil {
 		return total, err
 	}
@@ -1044,7 +1050,7 @@ func remoteDirBytesContext(ctx context.Context, client *sftp.Client, root string
 
 // walkRemote visits each entry before its children and optionally visits
 // directories again after their descendants. Symlinks are skipped.
-func walkRemote(client *sftp.Client, root string, visit, afterDir func(string, os.FileInfo) error, roots ...string) error {
+func walkRemote(client *sftp.Client, root string, visit, afterDir func(string, os.FileInfo) error, skipped *models.SFTPSkips, roots ...string) error {
 	if len(roots) > 0 {
 		if err := ValidateRemoteReadPath(client, roots, root); err != nil {
 			return err
@@ -1065,7 +1071,8 @@ func walkRemote(client *sftp.Client, root string, visit, afterDir func(string, o
 		return err
 	}
 	for _, c := range children {
-		if c.Mode()&fs.ModeSymlink != 0 {
+		if !c.IsDir() && !c.Mode().IsRegular() {
+			skipped.Add(c.Name())
 			continue
 		}
 		if !ValidTransferName(c.Name()) {
@@ -1073,7 +1080,7 @@ func walkRemote(client *sftp.Client, root string, visit, afterDir func(string, o
 		}
 		child := joinRemote(root, c.Name())
 		if c.IsDir() {
-			if err := walkRemote(client, child, visit, afterDir, roots...); err != nil {
+			if err := walkRemote(client, child, visit, afterDir, skipped, roots...); err != nil {
 				return err
 			}
 			continue
@@ -1107,10 +1114,10 @@ func (m *Manager) downloadFolderTree(ctx context.Context, client *sftp.Client, r
 		return err
 	}
 	defer root.Close()
-	return m.downloadFolderTreeWithin(ctx, client, remoteRoot, root, transferred)
+	return m.downloadFolderTreeWithin(ctx, client, remoteRoot, root, transferred, nil)
 }
 
-func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Client, remoteRoot string, localRoot *os.Root, transferred *atomic.Int64) error {
+func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Client, remoteRoot string, localRoot *os.Root, transferred *atomic.Int64, skipped *models.SFTPSkips) error {
 	files := rootedLocalFiles(localRoot)
 	roots, _ := ctx.Value(sftpScopeKey{}).([]string)
 	localPathFor := func(remotePath string) (string, error) {
@@ -1185,7 +1192,7 @@ func (m *Manager) downloadFolderTreeWithin(ctx context.Context, client *sftp.Cli
 		// Creating children changes the parent's mtime, so restore it after
 		// writing the entire subtree, including for the download root.
 		return preserveDownloadMtime(localPath, fi, localRoot.Chtimes)
-	}, roots...)
+	}, skipped, roots...)
 }
 
 // dirBytes 统计本地文件夹内全部常规文件的总字节数（用于文件夹上传的进度总数）。
@@ -1221,7 +1228,7 @@ func dirBytesContext(ctx context.Context, root string) (int64, error) {
 //   - 常规文件：逐一流式上传，字节数累计进 transferred（整条文件夹传输共用一个计数器）。
 //
 // 符号链接 / 设备等非常规条目一律跳过，避免链接循环或意外传输。
-func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, localRoot, remoteRoot string, transferred *atomic.Int64) error {
+func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, localRoot, remoteRoot string, transferred *atomic.Int64, skipped *models.SFTPSkips) error {
 	roots, _ := ctx.Value(sftpScopeKey{}).([]string)
 	return filepath.WalkDir(localRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1251,6 +1258,7 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 			return client.Mkdir(dir)
 		}
 		if !d.Type().IsRegular() {
+			skipped.Add(filepath.ToSlash(rel))
 			return nil
 		}
 		remotePath := joinRemote(remoteRoot, rel)

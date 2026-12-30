@@ -961,19 +961,20 @@ func (a *App) SftpUpload(ctx context.Context, sessionID, localPath, remotePath s
 }
 
 // SftpUploadFolder 递归上传本地文件夹到远端目录（保留文件夹名与内部结构，整条传输带进度事件）。
-func (a *App) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) error {
+func (a *App) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) (models.SFTPSkips, error) {
 	if err := a.validateSFTPWindowPath(ctx, sessionID, remoteDir, false, false); err != nil {
-		return err
+		return models.SFTPSkips{}, err
 	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 上传文件夹开始: session=%s local=%q remote=%q", sessionID, localDir, remoteDir)
-	if err := a.manager.SftpUploadFolder(sessionID, localDir, remoteDir, scopedSFTPRoot(ctx, sessionID)...); err != nil {
+	result, err := a.manager.SftpUploadFolder(sessionID, localDir, remoteDir, scopedSFTPRoot(ctx, sessionID)...)
+	if err != nil {
 		logx.Errorf("[apphost] SFTP 上传文件夹失败: session=%s local=%s remote=%s err=%v", sessionID, localDir, remoteDir, err)
-		return err
+		return models.SFTPSkips{}, err
 	}
 	logx.Infof("[apphost] SFTP 上传文件夹完成: session=%s local=%q remote=%q elapsed=%s",
 		sessionID, localDir, remoteDir, time.Since(start))
-	return nil
+	return result, nil
 }
 
 // SftpDownload 下载远程文件到本地路径（含进度事件）。
@@ -998,19 +999,20 @@ func (a *App) SftpFolderDownloadDestination(remoteDir, localDir string) (models.
 }
 
 // SftpDownloadFolder 递归下载远端文件夹到本地目录（保留文件夹名与内部结构，整条传输带进度事件）。
-func (a *App) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localPath string, overwrite bool) error {
+func (a *App) SftpDownloadFolder(ctx context.Context, sessionID, remoteDir, localPath string, overwrite bool) (models.SFTPSkips, error) {
 	if err := a.validateSFTPWindowPath(ctx, sessionID, remoteDir, false, false); err != nil {
-		return err
+		return models.SFTPSkips{}, err
 	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 下载文件夹开始: session=%s remote=%q local=%q", sessionID, remoteDir, localPath)
-	if err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localPath, overwrite, scopedSFTPRoot(ctx, sessionID)...); err != nil {
+	result, err := a.manager.SftpDownloadFolder(sessionID, remoteDir, localPath, overwrite, scopedSFTPRoot(ctx, sessionID)...)
+	if err != nil {
 		logx.Errorf("[apphost] SFTP 下载文件夹失败: session=%s remote=%s local=%s err=%v", sessionID, remoteDir, localPath, err)
-		return err
+		return models.SFTPSkips{}, err
 	}
 	logx.Infof("[apphost] SFTP 下载文件夹完成: session=%s remote=%q local=%q elapsed=%s",
 		sessionID, remoteDir, localPath, time.Since(start))
-	return nil
+	return result, nil
 }
 
 // SftpCancelTransfer 取消指定会话中正在进行的 SFTP 上传/下载。

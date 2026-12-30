@@ -150,7 +150,7 @@ func TestUploadFolderTreeRecursesIntoServerFS(t *testing.T) {
 
 	m := NewManager(nil)
 	var transferred atomic.Int64
-	err := m.uploadFolderTree(context.Background(), client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred)
+	err := m.uploadFolderTree(context.Background(), client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred, nil)
 	if err != nil {
 		t.Fatalf("uploadFolderTree: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestUploadFolderTreeSkipsSymlink(t *testing.T) {
 
 	m := NewManager(nil)
 	var transferred atomic.Int64
-	if err := m.uploadFolderTree(context.Background(), client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred); err != nil {
+	if err := m.uploadFolderTree(context.Background(), client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred, nil); err != nil {
 		t.Fatalf("uploadFolderTree: %v", err)
 	}
 	if transferred.Load() != 4 {
@@ -208,7 +208,7 @@ func TestUploadFolderTreeCancelled(t *testing.T) {
 
 	m := NewManager(nil)
 	var transferred atomic.Int64
-	err := m.uploadFolderTree(ctx, client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred)
+	err := m.uploadFolderTree(ctx, client, filepath.Join(localRoot, "myfolder"), "dst/myfolder", &transferred, nil)
 	if !errors.Is(err, ErrTransferCancelled) {
 		t.Fatalf("err = %v, want ErrTransferCancelled", err)
 	}
@@ -270,7 +270,7 @@ func TestDownloadFolderTreeRecursesFromServerFS(t *testing.T) {
 	state.once.Do(func() {})
 	m.sessions["download"] = &Session{ID: "download", sftpState: state}
 	localTarget := t.TempDir()
-	if err := m.SftpDownloadFolder("download", "myfolder", filepath.Join(localTarget, "myfolder"), false); err != nil {
+	if _, err := m.SftpDownloadFolder("download", "myfolder", filepath.Join(localTarget, "myfolder"), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,7 +306,7 @@ func TestRepeatFolderDownloadUsesTheExistingTarget(t *testing.T) {
 		if _, err := FolderDownloadDestination(invalid, parent); err == nil {
 			t.Fatalf("preview accepted a folder path without a usable name: %q", invalid)
 		}
-		if err := m.SftpDownloadFolder("download", invalid, target, false); err == nil {
+		if _, err := m.SftpDownloadFolder("download", invalid, target, false); err == nil {
 			t.Fatalf("download accepted a folder path without a usable name: %q", invalid)
 		}
 	}
@@ -323,7 +323,7 @@ func TestRepeatFolderDownloadUsesTheExistingTarget(t *testing.T) {
 		return got.LocalPath
 	}
 	destination := checkDestination(parent, false)
-	if err := m.SftpDownloadFolder("download", "logs", destination, false); err != nil {
+	if _, err := m.SftpDownloadFolder("download", "logs", destination, false); err != nil {
 		t.Fatal(err)
 	}
 	localOnly := filepath.Join(target, "nested", "local-notes.txt")
@@ -340,11 +340,11 @@ func TestRepeatFolderDownloadUsesTheExistingTarget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.SftpDownloadFolder("download", "logs", destination, false); err == nil {
+		if _, err := m.SftpDownloadFolder("download", "logs", destination, false); err == nil {
 			t.Fatal("download overwrote a folder without confirmation")
 		}
 		assertFileContent(t, localFile, before)
-		if err := m.SftpDownloadFolder("download", "logs", destination, true); err != nil {
+		if _, err := m.SftpDownloadFolder("download", "logs", destination, true); err != nil {
 			t.Fatal(err)
 		}
 		assertFileContent(t, localFile, content)

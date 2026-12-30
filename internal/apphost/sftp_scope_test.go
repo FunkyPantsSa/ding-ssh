@@ -48,8 +48,8 @@ func TestEverySFTPEntryPointRejectsEscapeBeforeAccessingSession(t *testing.T) {
 			"upload":          func() error { return a.SftpUpload(ctx, "one", "local", target, nil) },
 			"upload-target":   func() error { _, e := a.SftpUploadTarget(ctx, "one", target); return e },
 			"download":        func() error { return a.SftpDownload(ctx, "one", target, "local") },
-			"upload-folder":   func() error { return a.SftpUploadFolder(ctx, "one", "local", target) },
-			"download-folder": func() error { return a.SftpDownloadFolder(ctx, "one", target, "local", false) },
+			"upload-folder":   func() error { _, e := a.SftpUploadFolder(ctx, "one", "local", target); return e },
+			"download-folder": func() error { _, e := a.SftpDownloadFolder(ctx, "one", target, "local", false); return e },
 		}
 		for name, call := range calls {
 			t.Run(name+target, func(t *testing.T) {

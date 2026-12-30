@@ -23,6 +23,7 @@ import (
 // The window owns a view. The process owns the workers. A checkpoint never
 // crosses the Wails boundary, including on a retry or cleanup request.
 type FileTask struct {
+	models.SFTPSkips
 	Request     sshx.FileTransferRequest `json:"request"`
 	State       string                   `json:"state"`
 	StartedAt   int64                    `json:"startedAt"`
@@ -281,6 +282,7 @@ func (q *fileQueue) progress(evt models.SFTPTransferEvent) {
 			t.Transferred = evt.Transferred
 			t.Size = evt.Total
 			t.Scanning, t.Scanned = evt.Scanning, evt.Scanned
+			t.SFTPSkips = evt.SFTPSkips
 			return
 		}
 	}
@@ -369,7 +371,7 @@ func (a *App) finishFile(t *queuedFile, size int64, err error, detached bool) {
 		}
 		duration := max(int64(1), finished-started)
 		r := t.Request
-		record := store.TransferRecord{ID: r.ID, Endpoint: t.endpoint, IsDir: r.IsDir, Direction: r.Direction, Name: r.Name, Size: t.Size, Transferred: t.Transferred,
+		record := store.TransferRecord{SFTPSkips: t.SFTPSkips, ID: r.ID, Endpoint: t.endpoint, IsDir: r.IsDir, Direction: r.Direction, Name: r.Name, Size: t.Size, Transferred: t.Transferred,
 			StartedAt: started, FinishedAt: finished, DurationMS: duration, AvgBytesPerSec: float64(t.Transferred) * 1000 / float64(duration),
 			ServerName: t.server, Host: t.host, RemotePath: path.Join(r.RemoteDir, r.Name), LocalPath: filepath.ToSlash(filepath.Join(r.LocalDir, r.Name)), Status: status, Error: t.Error}
 		// Mark the job terminal before writing history. If even that write
