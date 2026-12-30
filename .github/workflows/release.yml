@@ -339,22 +339,30 @@ jobs:
           ls -lh
           cat SHA256SUMS.txt
 
+      - name: Prepare release notes
+        run: |
+          awk -v version="[${GITHUB_REF_NAME#v}]" '
+            /^## / { if (found) exit; found = ($2 == version); next }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          cat >> release-notes.md <<'DOWNLOADS'
+          ## 下载
+
+          | 平台 | 文件 |
+          | --- | --- |
+          | macOS Apple Silicon (M 系列) | `ding-ssh-*-macos-arm64.dmg` / `.app.zip` |
+          | Windows x64 | `ding-ssh-*-windows-amd64-setup.exe` / `.zip` |
+          | Linux x64 | `.AppImage` / `.deb` / `.tar.gz` |
+          | Linux x64 Server（独立无界面服务） | `ding-ssh-server-*-linux-amd64.tar.gz` |
+
+          macOS 应用使用临时签名，未公证。Linux 桌面版需要 `libgtk-3-0` 和 `libwebkit2gtk-4.1-0`。
+          各平台文件的校验值见 `SHA256SUMS.txt`。
+          DOWNLOADS
+
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
-          name: ding-ssh ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
           files: dist/*
-          body: |
-            ## 下载
-
-            | 平台 | 文件 |
-            | --- | --- |
-            | macOS Apple Silicon (M 系列) | `ding-ssh-*-macos-arm64.dmg` / `.app.zip` |
-            | Windows x64 | `ding-ssh-*-windows-amd64-setup.exe` / `.zip` |
-            | Linux x64 | `.AppImage` / `.deb` / `.tar.gz` |
-            | Linux x64 Server（独立无界面服务） | `ding-ssh-server-*-linux-amd64.tar.gz` |
-
-            macOS 未签名：首次打开请在 Finder 中右键 → 打开。
-            Linux 需已安装 `libgtk-3-0` 与 `libwebkit2gtk-4.1-0`（`.deb` 会声明依赖）。
-            校验：`SHA256SUMS.txt`。
+          body_path: release-notes.md
