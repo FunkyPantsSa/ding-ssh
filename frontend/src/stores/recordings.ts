@@ -47,11 +47,6 @@ export const useRecordingsStore = defineStore('recordings', {
         useToast().error(errorText(error))
       }
     },
-    open(tab: SessionTab) {
-      const state = this.get(tab)
-      if (!state?.id) return
-      useUIStore().showRecordings(state.id)
-    },
     label(tab?: SessionTab | null) {
       const state = this.get(tab)
       return state ? [t(recordingStatus[state.status] ?? '录制异常'), state.detail && t(state.detail)].filter(Boolean).join(' · ') : ''

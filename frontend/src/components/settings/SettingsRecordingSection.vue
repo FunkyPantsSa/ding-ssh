@@ -3,7 +3,7 @@ import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import {Button, Checkbox, Dialog, Input, Select, Switch} from '../ui'
 import {errorText, t} from '../../i18n'
 import * as native from '../../../bindings/ding-ssh/internal/apphost/recordingservice'
-import {Config, Filter, type Library, type Settings} from '../../../bindings/ding-ssh/internal/recording/models'
+import {Config, type Library, type Settings} from '../../../bindings/ding-ssh/internal/recording/models'
 import {useRecordingsStore} from '../../stores/recordings'
 import {workspaceShielded} from '../../composables/useIdleLock'
 import {useUIStore} from '../../stores/ui'
@@ -55,7 +55,7 @@ const plainGrant = computed(() => {
 const scope = computed(() => [
   draft.value.ssh && 'SSH', draft.value.local && t('本地终端'), draft.value.serial && t('串口'),
 ].filter(Boolean).join(' / '))
-const plainCount = computed(() => totals.value?.entries.filter(entry => !entry.imported && entry.format !== 'dingrec').length ?? 0)
+const plainCount = computed(() => totals.value?.entries.filter(entry => entry.status !== 'active' && !entry.imported && entry.format !== 'dingrec').length ?? 0)
 
 async function stats() {
   statsBusy.value = true
@@ -219,7 +219,7 @@ function submitDialog() {
       </p>
       <p v-if="state.format === 'encrypted' && plainCount" class="text-sm">
         {{ t('仍有 {0} 条本地明文录制。', [plainCount]) }}
-        <Button size="sm" variant="ghost" @click="ui.showRecordings('', 'plain')">{{ t('查看明文录制') }}</Button>
+        <Button size="sm" variant="ghost" @click="ui.showRecordings('plain')">{{ t('查看明文录制') }}</Button>
       </p>
       <div class="setting-line">
         <span>{{ t('保存目录') }}</span>
@@ -316,7 +316,7 @@ function submitDialog() {
         </Button>
       </template>
     </Dialog>
-    <RecordingCleanup v-model="cleanup" :filter="new Filter()" :automatic="autoPreview" @changed="stats" @confirm-automatic="requestSave(true)" />
+    <RecordingCleanup v-model="cleanup" :automatic="autoPreview" @changed="stats" @confirm-automatic="requestSave(true)" />
   </section>
 </template>
 

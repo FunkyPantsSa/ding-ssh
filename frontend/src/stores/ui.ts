@@ -11,7 +11,6 @@ export const useUIStore = defineStore('ui', {
     view: 'home' as ViewName,
     cmdOpen: false,
     recordingPanel: 'settings',
-    recordingSelection: '',
     recordingFormat: '',
     recordingVisit: 0,
     settingsSection: 'general' as SettingsSection,
@@ -39,10 +38,9 @@ export const useUIStore = defineStore('ui', {
       this.view = 'tunnel'
       this.terminalSidebarOpen = false
     },
-    showRecordings(id = '', format = '') {
+    showRecordings(format = '') {
       this.showSettings('recording')
       this.recordingPanel = 'playback'
-      this.recordingSelection = id
       this.recordingFormat = format
       this.recordingVisit++
     },

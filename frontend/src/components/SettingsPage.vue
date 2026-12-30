@@ -21,7 +21,8 @@ import SettingsPerformanceSection from './settings/SettingsPerformanceSection.vu
 import {workspaceShielded} from '../composables/useIdleLock'
 import {useRecordingsStore} from '../stores/recordings'
 import {useSettingsStore} from '../stores/settings'
-import {Tabs} from './ui'
+import {Button} from './ui'
+import Icon from './Icon.vue'
 
 const SettingsRecordingSection = defineAsyncComponent(() => import('./settings/SettingsRecordingSection.vue'))
 const RecordingsPage = defineAsyncComponent(() => import('../views/RecordingsPage.vue'))
@@ -51,9 +52,15 @@ const ui = useUIStore()
 const {settingsSection: section, view} = storeToRefs(ui)
 const recordingSectionVisible = computed(() => !isWebMode() && view.value === 'settings' && !workspaceShielded.value && !recordings.screenLocked)
 const recordingTabs = computed(() => [
-  {value: 'settings', label: t('录制设置')},
-  {value: 'playback', label: t('录制回放')},
+  {value: 'settings', label: t('录制设置'), icon: 'settings'},
+  {value: 'playback', label: t('录制回放'), icon: 'play'},
 ])
+
+function switchRecordingPanel(panel: string) {
+  if (ui.recordingPanel === panel) return
+  if (panel === 'playback') ui.showRecordings()
+  else ui.recordingPanel = 'settings'
+}
 
 watch([section, () => ui.recordingPanel], () => {
   if (isWebMode() && ['debug', 'audit', 'recording'].includes(section.value)) {section.value = 'general'; return}
@@ -90,8 +97,12 @@ onMounted(() => {
           <template v-if="recordingSectionVisible">
             <header class="recording-heading">
               <h2 class="text-lg font-semibold">{{ t('终端录制') }}</h2>
-              <Tabs :model-value="ui.recordingPanel" :items="recordingTabs" :aria-label="t('终端录制')"
-                @update:model-value="$event === 'playback' ? ui.showRecordings() : ui.recordingPanel = 'settings'" />
+              <div class="recording-tabs" role="tablist" :aria-label="t('终端录制')" data-keyboard-nav="horizontal">
+                <Button v-for="tab in recordingTabs" :key="tab.value" role="tab" :aria-selected="ui.recordingPanel === tab.value"
+                  :variant="ui.recordingPanel === tab.value ? 'primary' : 'ghost'" @click="switchRecordingPanel(tab.value)">
+                  <Icon :name="tab.icon" :size="15" />{{ tab.label }}
+                </Button>
+              </div>
             </header>
             <SettingsRecordingSection v-if="ui.recordingPanel === 'settings'" />
             <RecordingsPage v-else class="recording-library" :key="ui.recordingVisit" />
@@ -110,8 +121,9 @@ onMounted(() => {
 .settings-workspace{overflow:hidden;border-radius:var(--radius-layout);background:transparent}
 .settings-content{border-radius:var(--radius-layout);background:transparent}
 .recording-section{min-height:100%;height:100%;display:flex;flex-direction:column;gap:var(--space-4)}
-.recording-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--space-2)}
-.recording-heading :deep([aria-selected=true]){box-shadow:inset 0 -2px var(--accent)}
+.recording-heading{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-4)}
+.recording-tabs{display:flex;gap:3px;max-width:100%;padding:3px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-2)}
+.recording-tabs .ui-button{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;white-space:normal;height:auto;min-height:32px}
 .recording-library{flex:1;min-height:320px}
 :deep(.set-nav){background:var(--sidebar-secondary-bg)}
 :deep([data-section-content] > .neo){border:1px solid var(--border-subtle);border-radius:var(--radius-card);box-shadow:none;background:var(--surface-bg)}

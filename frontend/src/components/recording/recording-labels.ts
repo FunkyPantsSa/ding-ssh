@@ -13,7 +13,7 @@ export function durationText(ms: number) {
 }
 
 const states: Record<string, string> = {
-  complete: '完整', active: '录制中', incomplete: '不完整', text: '仅文本', imported: '已导入',
+  complete: '完整', incomplete: '不完整', text: '仅文本', imported: '已导入',
 }
 
 export const entryState = (state: string) => t(states[state] ?? state)

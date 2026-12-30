@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {useRecordingsStore} from '../../stores/recordings'
+import {useUIStore} from '../../stores/ui'
 import type {SessionTab} from '../../types'
 import {t} from '../../i18n'
 import {Tooltip} from '../ui'
@@ -11,6 +12,7 @@ const props = withDefaults(defineProps<{
 }>(), {showPlayback: true})
 const emit = defineEmits<{done: []}>()
 const recordings = useRecordingsStore()
+const ui = useUIStore()
 const eligible = computed(() => props.tabs.filter(tab => {
   const state = recordings.get(tab)
   return state && !(props.workspace && state.compactStatus)
@@ -38,10 +40,8 @@ function toggle() {
 }
 
 function open() {
-  if (!tab.value) return
-  const target = tab.value
   emit('done')
-  recordings.open(target)
+  ui.showRecordings()
 }
 </script>
 
@@ -52,8 +52,8 @@ function open() {
         <Icon :name="pause ? 'pause' : unlock ? 'lock' : 'play'" :size="13" />
       </button>
     </Tooltip>
-    <Tooltip v-if="showPlayback && tab && recordings.get(tab)?.id" :text="t('查看本次录制')" align="right">
-      <button type="button" class="recording-icon" :aria-label="t('查看本次录制')" @click="open">
+    <Tooltip v-if="showPlayback && tab" :text="t('查看历史录制')" align="right">
+      <button type="button" class="recording-icon" :aria-label="t('查看历史录制')" @click="open">
         <Icon name="history" :size="13" />
       </button>
     </Tooltip>
@@ -61,8 +61,8 @@ function open() {
   <template v-else>
     <button v-if="canToggle" type="button" :role="menuRole ? 'menuitem' : undefined"
       class="recording-action" @click="toggle">{{ label }}</button>
-    <button v-if="showPlayback && tab && recordings.get(tab)?.id" type="button" :role="menuRole ? 'menuitem' : undefined"
-      class="recording-action" @click="open">{{ t('查看本次录制') }}</button>
+    <button v-if="showPlayback && tab" type="button" :role="menuRole ? 'menuitem' : undefined"
+      class="recording-action" @click="open">{{ t('查看历史录制') }}</button>
   </template>
 </template>
 

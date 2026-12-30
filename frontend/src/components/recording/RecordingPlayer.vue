@@ -4,7 +4,7 @@ import {Terminal} from '@xterm/xterm'
 import {SerializeAddon} from '@xterm/addon-serialize'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {errorText, t} from '../../i18n'
-import {Button, Checkbox, Input, Select} from '../ui'
+import {Button, Checkbox, Input, Select, Tooltip} from '../ui'
 import * as native from '../../../bindings/ding-ssh/internal/apphost/recordingservice'
 import type {Event as RecordingEvent, Match, Playback} from '../../../bindings/ding-ssh/internal/recording/models'
 import {durationText} from './recording-labels'
@@ -14,9 +14,13 @@ import {monoFontStack} from '../../theme/engine'
 import {loadTerminalFonts, terminalFontWeight} from '../../theme/terminal-fonts'
 import {systemTone} from '../../composables/useSystemTone'
 
-const props = defineProps<{playback: Playback; active?: boolean}>()
+const props = defineProps<{playback: Playback}>()
 defineEmits<{close: []}>()
 const surface = ref<HTMLElement>()
+const screen = ref<HTMLElement>()
+const transcript = ref<HTMLElement>()
+const follow = ref(true)
+const idleSeconds = 3
 const settings = useSettingsStore()
 const fontSize = computed(() => Math.max(8, Math.min(40, settings.fonts.terminalFontSize || 13)))
 const fontWeight = computed(() => terminalFontWeight(settings.theme.bgImage))
@@ -81,6 +85,43 @@ let tick = 0
 let disposed = false
 let inputTask: ReturnType<typeof native.ReadInputs> | undefined
 let searchTask: ReturnType<typeof native.Search> | undefined
+
+function followPosition() {
+  if (!follow.value || seeking.value || disposed) return
+  if (mode.value === 'text' && transcript.value) {
+    transcript.value.scrollTop = transcript.value.scrollHeight
+    return
+  }
+  const pane = screen.value
+  if (mode.value !== 'screen' || !term || !pane) return
+  const buffer = term.buffer.active
+  if (buffer.viewportY !== buffer.baseY) term.scrollToBottom()
+  if (buffer.cursorY === 0) {
+    pane.scrollTop = 0
+    return
+  }
+  // Recordings keep their original row count. xterm follows its own buffer,
+  // but a tall screen also needs to scroll inside the smaller replay pane.
+  const cells = surface.value?.querySelector<HTMLElement>('.xterm-screen')
+  if (!cells?.offsetHeight || !pane.clientHeight) return
+  const bounds = cells.getBoundingClientRect()
+  if (!bounds.height) return
+  // Rects may include CSS zoom, while scrollTop and offsetHeight use layout pixels.
+  const line = cells.offsetHeight / term.rows
+  const origin = (bounds.top - pane.getBoundingClientRect().top) * cells.offsetHeight / bounds.height
+  const top = origin - pane.clientTop + buffer.cursorY * line
+  if (top < 0) pane.scrollTop = Math.max(0, pane.scrollTop + Math.floor(top) - 8)
+  else if (top + line > pane.clientHeight) pane.scrollTop += Math.ceil(top + line - pane.clientHeight) + 8
+}
+
+// Follow after writes and Vue DOM updates, not on idle animation frames.
+watch([mode, follow, seeking, currentEvent, text], followPosition, {flush: 'post'})
+watch([surface, screen, transcript], (elements, _, cleanup) => {
+  if (typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(followPosition)
+  for (const element of elements) if (element) observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, {flush: 'post'})
 
 function write(data: string) {
   return new Promise<void>(resolve => {
@@ -312,8 +353,8 @@ function goToTime() {
 function animate(now: number) {
   if (running.value && !task && !seeking.value && !error.value) {
     const next = page[index]
-    tick += Math.min(250, now - lastTick) * speed.value
-    if (skip.value && next && next.offset - tick >= 3000) tick = next.offset
+    if (skip.value && next && next.offset - last.offset >= idleSeconds * 1000) tick = next.offset
+    else tick += Math.max(0, Math.min(250, now - lastTick)) * speed.value
     requested = {position: {offset: tick, sequence: Number.MAX_SAFE_INTEGER}, rebuild: false}
     run()
   }
@@ -417,9 +458,8 @@ onBeforeUnmount(() => {
       </div>
       <Button size="sm" variant="ghost" @click="$emit('close')">{{ t('关闭回放') }}</Button>
     </header>
-    <p v-if="active || warning" role="status" class="text-sm"
-      :class="active ? 'text-[var(--text-muted)]' : 'text-[var(--status-warning)]'">
-      {{ t(active ? '录制仍在进行，回放显示当前已读取的内容。' : '录制不完整，部分画面可能缺失。') }}
+    <p v-if="warning" role="status" class="text-sm text-[var(--status-warning)]">
+      {{ t('录制不完整，部分画面可能缺失。') }}
     </p>
     <p v-if="error" role="alert" class="text-sm text-[var(--status-error)]">{{ error }}</p>
     <div class="player-controls">
@@ -432,12 +472,15 @@ onBeforeUnmount(() => {
         <span class="sr-only">{{ t('播放速度') }}</span>
         <Select v-model="speed" class="playback-speed" :aria-label="t('播放速度')"><option v-for="rate in [0.5, 1, 2, 4, 8, 16]" :key="rate" :value="rate">{{ rate }}×</option></Select>
       </label>
-      <Checkbox v-model="skip">{{ t('跳过空闲') }}</Checkbox>
+      <Tooltip :text="t('相邻录制事件间隔达到 {0} 秒时，直接播放下一事件。输入、输出和终端尺寸变化都算事件。', [idleSeconds])" align="right">
+        <Checkbox v-model="skip">{{ t('跳过空闲（≥ {0} 秒）', [idleSeconds]) }}</Checkbox>
+      </Tooltip>
+      <Checkbox v-if="mode !== 'input'" v-model="follow">{{ t('自动滚动') }}</Checkbox>
     </div>
     <div class="player-seek">
       <span class="tabular-nums">{{ preciseTime(slider ?? elapsed) }}</span>
       <div class="relative flex-1">
-        <input class="w-full" type="range" min="0" :max="Math.max(1,duration)" :value="slider ?? elapsed" step="1"
+        <input class="w-full accent-[var(--accent-bg)]" type="range" min="0" :max="Math.max(1,duration)" :value="slider ?? elapsed" step="1"
           :aria-label="t('回放进度')" @input="slider = Number(($event.target as HTMLInputElement).value)"
           @change="seek(Number(($event.target as HTMLInputElement).value))">
         <span v-for="event in parts" :key="event.sequence" class="timeline-mark"
@@ -445,7 +488,7 @@ onBeforeUnmount(() => {
       </div>
       <span class="tabular-nums">{{ durationText(duration) }}</span>
       <form @submit.prevent="goToTime">
-        <Input v-model="jump" size="sm" class="w-24" :aria-label="t('跳到时间')" placeholder="00:00" />
+        <Input v-model="jump" class="w-24" :aria-label="t('跳到时间')" placeholder="00:00" />
         <Button size="sm" variant="ghost" type="submit">{{ t('跳转') }}</Button>
       </form>
     </div>
@@ -459,7 +502,7 @@ onBeforeUnmount(() => {
         <Button v-if="!playback.textOnly" size="sm" :variant="mode === 'input' ? 'secondary' : 'ghost'" @click="mode = 'input'">{{ t('输入记录') }}</Button>
       </div>
       <form class="flex items-center gap-1" @submit.prevent="search">
-        <Input v-model="query" class="w-36" size="sm" :aria-label="t('查找录制文本')" :placeholder="t('查找录制文本')" />
+        <Input v-model="query" class="w-36" :aria-label="t('查找录制文本')" :placeholder="t('查找录制文本')" />
         <Button size="sm" variant="secondary" type="submit" :disabled="!searchable">{{ t('查找') }}</Button>
       </form>
     </div>
@@ -468,11 +511,11 @@ onBeforeUnmount(() => {
       <button v-for="(match, i) in results" :key="i" class="block w-full truncate px-1 text-left text-xs hover:bg-[var(--sidebar-secondary-bg)]"
         type="button" @click="seek(match.offset, match.sequence)">{{ durationText(match.offset) }} · {{ match.text }}</button>
     </div>
-    <div v-if="!playback.textOnly" v-show="mode === 'screen'" class="player-screen"
+    <div v-if="!playback.textOnly" v-show="mode === 'screen'" ref="screen" class="player-screen"
       :style="{'--replay-text-shadow': textShadow, '--terminal-shadow-blur': settings.theme.shadowBlur + 'px'}">
       <div ref="surface" :class="{invisible: seeking}" aria-label="Terminal replay"></div>
     </div>
-    <pre v-if="mode === 'text'" class="player-text" tabindex="0">{{ text }}</pre>
+    <pre v-if="mode === 'text'" ref="transcript" class="player-text" tabindex="0">{{ text }}</pre>
     <div v-else-if="mode === 'input'" class="input-events">
       <p v-if="inputError" role="alert" class="text-sm text-[var(--status-error)]">{{ inputError }}</p>
       <p v-else-if="inputsDone && !inputEvents.length" class="text-sm text-[var(--text-muted)]">

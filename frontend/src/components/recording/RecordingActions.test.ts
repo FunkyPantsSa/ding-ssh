@@ -3,8 +3,24 @@ import {createPinia} from 'pinia'
 import {expect, it, vi} from 'vitest'
 import {State} from '../../../bindings/ding-ssh/internal/recording/models'
 import {useRecordingsStore} from '../../stores/recordings'
+import {useUIStore} from '../../stores/ui'
 import type {SessionTab} from '../../types'
 import RecordingActions from './RecordingActions.vue'
+
+it('opens recording history from a live terminal without selecting the active capture', async () => {
+  const pinia = createPinia()
+  const ui = useUIStore(pinia)
+  const show = vi.spyOn(ui, 'showRecordings')
+  useRecordingsStore(pinia).states.live = new State({status:'recording', id:'still-writing'})
+  const wrapper = mount(RecordingActions, {
+    props:{tabs:[{sessionId:'live'} as SessionTab],icons:true}, global:{plugins:[pinia]},
+  })
+  try {
+    await wrapper.get('[aria-label="查看历史录制"]').trigger('click')
+    expect(show).toHaveBeenCalledExactlyOnceWith()
+    expect(ui.recordingPanel).toBe('playback')
+  } finally { wrapper.unmount() }
+})
 
 it('changes only the sessions that can take the selected group action', async () => {
   const pinia = createPinia()

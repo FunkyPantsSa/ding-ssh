@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   inputs: vi.fn(),
   close: vi.fn().mockResolvedValue(undefined),
   search: vi.fn(),
+  buffer: {baseY: 0, viewportY: 0, cursorY: 0},
   terminalText: '',
   geometry: [] as Array<[number, number]>,
   terminalOptions: {} as ITerminalOptions,
@@ -23,12 +24,19 @@ vi.mock('../../../bindings/ding-ssh/internal/apphost/recordingservice', () => ({
 }))
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
+    rows = 24
+    buffer = {active: fixture.buffer}
     constructor(public options: ITerminalOptions) { fixture.terminalOptions = options }
-    open() {}
+    open(surface: HTMLElement) {
+      const screen = document.createElement('div')
+      screen.className = 'xterm-screen'
+      surface.append(screen)
+    }
+    scrollToBottom() { fixture.buffer.viewportY = fixture.buffer.baseY }
     loadAddon() {}
     dispose() {}
     reset() { fixture.terminalText = '' }
-    resize(cols: number, rows: number) { fixture.geometry.push([cols, rows]) }
+    resize(cols: number, rows: number) { this.rows = rows; fixture.geometry.push([cols, rows]) }
     write(data: string, callback: () => void) { fixture.terminalText += data; callback() }
   },
 }))
@@ -43,6 +51,7 @@ beforeEach(() => {
   vi.mocked(loadTerminalFonts).mockResolvedValue(undefined)
   fixture.terminalText = ''
   fixture.geometry = []
+  Object.assign(fixture.buffer, {baseY:0, viewportY:0, cursorY:0})
   fixture.read.mockReset()
   fixture.inputs.mockReset()
   fixture.close.mockClear()
@@ -166,6 +175,65 @@ describe('recording player', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="recording-event-position"]').text()).toContain('00:19.000 · 已继续录制')
     expect(button(wrapper, '暂停')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it.each([0.8, 1, 1.25])('follows the xterm buffer and recorded cursor through backward seeks at zoom %s', async zoom => {
+    pagedFixture()
+    const wrapper = mount(RecordingPlayer, {props:{playback:playback()}})
+    await flushPromises()
+    const pane = wrapper.get<HTMLElement>('.player-screen').element
+    const cells = wrapper.get('.xterm-screen').element
+    Object.defineProperty(pane, 'clientHeight', {value: 100})
+    Object.defineProperty(cells, 'offsetHeight', {value: 340})
+    vi.spyOn(cells, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, (22 - pane.scrollTop) * zoom, 800, 340 * zoom))
+    Object.assign(fixture.buffer, {baseY:15, viewportY:2, cursorY:18})
+    await button(wrapper, '下一事件').trigger('click')
+    await flushPromises()
+    expect(fixture.buffer.viewportY).toBe(15)
+    expect(pane.scrollTop).toBeGreaterThanOrEqual(112)
+    expect(pane.scrollTop).toBeLessThan(124)
+    fixture.buffer.cursorY = 0
+    await wrapper.get('input[type=range]').setValue('0')
+    await flushPromises()
+    expect(pane.scrollTop).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('follows the transcript on view changes and respects manual scrolling when disabled', async () => {
+    pagedFixture()
+    const wrapper = mount(RecordingPlayer, {props:{playback:playback()}})
+    await flushPromises()
+    await button(wrapper, '时间文本').trigger('click')
+    const transcript = wrapper.get<HTMLElement>('.player-text').element
+    Object.defineProperty(transcript, 'scrollHeight', {value: 500})
+    const follow = wrapper.findAll('label').find(label => label.text() === '自动滚动')!.get('input')
+    await follow.setValue(false)
+    transcript.scrollTop = 12
+    await wrapper.get('input[type=range]').setValue('1240')
+    await flushPromises()
+    expect(transcript.textContent).toContain('A')
+    expect(transcript.scrollTop).toBe(12)
+    await follow.setValue(true)
+    expect(transcript.scrollTop).toBe(500)
+    wrapper.unmount()
+  })
+
+  it('measures the full three-second gap in recorded time and stops at resize events', async () => {
+    fixture.read.mockResolvedValue(new Page({events:[
+      first[0]!, e('resize', 1, 3000, {cols:90, rows:30}), e('output', 2, 5999, {data:btoa('late')}),
+    ], eof:true}))
+    const wrapper = mount(RecordingPlayer, {props:{playback:playback()}})
+    await flushPromises()
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    await button(wrapper, '播放').trigger('click')
+    frames.shift()!(performance.now() + 17)
+    await flushPromises()
+    expect(fixture.geometry.at(-1)).toEqual([90,30])
+    frames.shift()!(performance.now() + 34)
+    await flushPromises()
+    expect(fixture.terminalText).toBe('')
+    expect(wrapper.get('[data-ui="recording-event-position"]').text()).toContain('00:03.000')
     wrapper.unmount()
   })
 })
