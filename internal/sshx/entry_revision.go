@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 
 	"ding-ssh/internal/models"
 	"github.com/pkg/sftp"
@@ -24,6 +25,16 @@ func listedEntry(target string, info os.FileInfo, parent, identity string) model
 
 func LocalEntry(dir string, parent, info os.FileInfo) models.SFTPEntry {
 	return listedEntry(filepath.ToSlash(filepath.Join(dir, info.Name())), info, localFileIdentity(parent), localFileIdentity(info))
+}
+
+// Windows directory enumeration can return a stale LastWriteTime after a child
+// was added. Take the directory revision from the same handle-based lookup
+// used to check a selection, without following a replacement symlink.
+func LocalListingInfo(root *os.Root, dir string, info os.FileInfo) (os.FileInfo, error) {
+	if runtime.GOOS == "windows" && info.IsDir() {
+		return root.Lstat(filepath.Join(dir, info.Name()))
+	}
+	return info, nil
 }
 
 // Resolve once per directory, not once per file. Some virtual servers do not

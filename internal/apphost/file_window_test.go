@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"ding-ssh/internal/models"
 	"ding-ssh/internal/sshx"
@@ -96,6 +97,28 @@ func TestChangeLocalEntryOnlyDeletesSelectedChild(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "folder")); !os.IsNotExist(err) {
 		t.Fatal("folder not deleted")
+	}
+}
+
+func TestLocalDeletionRejectsChangedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "folder")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	list, err := listLocalDirectory(dir)
+	if err != nil || len(list.Entries) != 1 {
+		t.Fatalf("listing = %+v, err = %v", list, err)
+	}
+	changed := time.UnixMilli(list.Entries[0].ModTime).Add(-time.Hour)
+	if err := os.Chtimes(target, changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeLocalEntry(dir, "folder", "remove", &list.Entries[0]); err != sshx.ErrEntryChanged {
+		t.Fatalf("expected stale selection to be rejected, got %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatal(err)
 	}
 }
 

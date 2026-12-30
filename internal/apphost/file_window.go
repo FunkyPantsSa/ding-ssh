@@ -3,6 +3,7 @@ package apphost
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -54,17 +55,26 @@ func listLocalDirectory(dir string) (LocalDirectory, error) {
 		return LocalDirectory{}, errors.New("请输入绝对路径")
 	}
 	dir = filepath.Clean(dir)
-	parent, err := os.Stat(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return LocalDirectory{}, err
 	}
-	entries, err := os.ReadDir(dir)
+	defer root.Close()
+	parent, err := root.Stat(".")
+	if err != nil {
+		return LocalDirectory{}, err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return LocalDirectory{}, err
 	}
 	result := LocalDirectory{Path: filepath.ToSlash(dir), Entries: make([]models.SFTPEntry, 0, len(entries))}
 	for _, item := range entries {
 		info, err := item.Info()
+		if err != nil {
+			continue
+		}
+		info, err = sshx.LocalListingInfo(root, ".", info)
 		if err != nil {
 			continue
 		}

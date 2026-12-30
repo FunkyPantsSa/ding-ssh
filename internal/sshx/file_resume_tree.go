@@ -132,7 +132,8 @@ func (fs resumeFS) walk(ctx context.Context, root string, skipped *models.SFTPSk
 		if !info.IsDir() {
 			return nil
 		}
-		children, err := fs.list(ctx, path.Join(root, rel))
+		dir := path.Join(root, rel)
+		children, err := fs.list(ctx, dir)
 		if err != nil {
 			return err
 		}
@@ -140,6 +141,12 @@ func (fs resumeFS) walk(ctx context.Context, root string, skipped *models.SFTPSk
 		for i, child := range children {
 			if !ValidTransferName(child.Name()) || (i > 0 && children[i-1].Name() == child.Name()) {
 				return os.ErrInvalid
+			}
+			if fs.local != nil {
+				child, err = LocalListingInfo(fs.local, dir, child)
+				if err != nil {
+					return err
+				}
 			}
 			if err := walk(path.Join(rel, child.Name()), child); err != nil {
 				return err
