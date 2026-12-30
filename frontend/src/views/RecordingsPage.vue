@@ -238,7 +238,7 @@ onBeforeUnmount(() => { disposed = true; cancelOpen() })
       </main>
     </div>
 
-    <Dialog v-model="passwordDialog" :title="t('解锁加密录制')" :close-disabled="opening" :width="400" @close="cancelOpen">
+    <Dialog v-model="passwordDialog" :title="t('验证主密码以回放录制')" :close-disabled="opening" :width="400" @close="cancelOpen">
       <form class="space-y-2" @submit.prevent="chosen && password && !opening && open(chosen, password)">
         <label class="block">{{ t('主密码') }}<Input v-model="password" type="password" data-sensitive data-master-check autocomplete="current-password" /></label>
         <label v-if="needsOriginal" class="block">{{ t('原文件密码') }}
@@ -249,7 +249,7 @@ onBeforeUnmount(() => { disposed = true; cancelOpen() })
       </form>
       <template #footer>
         <Button variant="ghost" :disabled="opening" @click="cancelOpen">{{ t('取消') }}</Button>
-        <Button variant="primary" :disabled="!password || opening" @click="chosen && open(chosen, password)">{{ t('解锁') }}</Button>
+        <Button variant="primary" :disabled="!password || opening" @click="chosen && open(chosen, password)">{{ t('开始回放') }}</Button>
       </template>
     </Dialog>
     <RecordingCleanup v-model="cleanup" :target="cleanupTarget" @changed="cleanupChanged" />

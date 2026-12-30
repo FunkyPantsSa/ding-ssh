@@ -28,7 +28,7 @@ const statsBusy = ref(false)
 const cleanup = ref(false)
 const autoPreview = ref<{days: number; limit: number}>()
 const exclusions = ref(false)
-const dialog = ref<'confirm' | 'plain' | 'unlock' | null>(null)
+const dialog = ref<'confirm' | 'plain' | null>(null)
 const dialogOpen = computed({get: () => dialog.value !== null, set: open => { if (!open) closeDialog() }})
 const ack = ref(false)
 const master = ref('')
@@ -43,7 +43,7 @@ const needsMaster = computed(() => draft.value.enabled && draft.value.format ===
   (enabling.value || switchingToEncrypted.value || !state.value?.unlocked))
 const captureTabs = computed(() => sessions.tabs.filter(tab => recordings.get(tab)))
 const canConfirm = computed(() => !busy.value &&
-  (!(dialog.value === 'unlock' || needsMaster.value) || !!master.value))
+  (!needsMaster.value || !!master.value))
 const plainGrant = computed(() => {
   const previous = state.value
   const next = draft.value
@@ -133,13 +133,12 @@ async function save() {
   const secret = master.value
   master.value = ''
   try {
-    if (action === 'unlock') await native.Unlock(secret)
-    else await native.Configure(new Config(draft.value), plainToken.value, secret)
+    await native.Configure(new Config(draft.value), plainToken.value, secret)
     if (disposed) return
     closeDialog()
     await load()
     void recordings.refresh()
-    if (switching && action !== 'unlock') useToast().success(t('已切换为加密录制'))
+    if (switching) useToast().success(t('已切换为加密录制'))
   } catch (e) {
     if (!disposed) {
       if (action) {
@@ -205,14 +204,12 @@ function submitDialog() {
         <Select v-model="draft.format" class="recording-choice" :aria-label="t('保存格式')">
           <option value="encrypted">{{ t('加密保存') }}</option><option value="plain">{{ t('明文 TXT') }}</option>
         </Select>
-        <Button v-if="state.enabled && state.format === 'encrypted' && !state.unlocked" size="sm" variant="secondary"
-          @click="dialog = 'unlock'">{{ t('解锁录制') }}</Button>
       </fieldset>
       <p class="text-xs text-[var(--text-muted)]">
         {{ t('回放文件自动压缩，明文 TXT 保持可读。SSH 文件夹以终端名开头，加密录制也会显示该名称。') }}
       </p>
       <p v-if="draft.format === 'encrypted'" class="text-xs text-[var(--text-muted)]">
-        {{ t('加密录制使用主密码。解锁工作台后自动恢复录制，查看加密回放时需再次验证。') }}
+        {{ t('锁屏或休眠期间暂停录制，解锁并唤醒后自动继续。手动暂停的录制保持暂停。每次查看加密回放都需验证主密码。') }}
       </p>
       <p v-if="switchingToEncrypted" class="text-sm text-[var(--text-muted)]">
         {{ t('保存时验证主密码，正在录制的终端会自动接续为加密录制。') }}
@@ -277,8 +274,8 @@ function submitDialog() {
       </div>
       <template #footer><Button variant="primary" @click="exclusions = false">{{ t('完成') }}</Button></template>
     </Dialog>
-    <Dialog v-model="dialogOpen" :title="t(dialog === 'plain' ? '验证明文录制授权' : dialog === 'unlock' ? '解锁录制' : switchingToEncrypted ? '切换为加密录制' : '确认录制设置')"
-      :close-disabled="busy" :initial-focus="dialog === 'unlock' || needsMaster ? '[data-recording-password]' : '[data-recording-cancel]'" :width="560">
+    <Dialog v-model="dialogOpen" :title="t(dialog === 'plain' ? '验证明文录制授权' : switchingToEncrypted ? '切换为加密录制' : '确认录制设置')"
+      :close-disabled="busy" :initial-focus="needsMaster ? '[data-recording-password]' : '[data-recording-cancel]'" :width="560">
       <form id="recording-change-form" class="space-y-3" @submit.prevent="submitDialog">
         <template v-if="dialog === 'confirm'">
           <p class="break-all">{{ directory }} · {{ scope }} · {{ t(draft.format === 'plain' ? '明文 TXT' : '加密保存') }}</p>
@@ -295,7 +292,7 @@ function submitDialog() {
             <Checkbox v-model="ack">{{ t('我了解明文保存的风险') }}</Checkbox>
           </template>
         </template>
-        <label v-if="dialog === 'unlock' || (dialog === 'confirm' && needsMaster)" class="block">
+        <label v-if="dialog === 'confirm' && needsMaster" class="block">
           {{ t('主密码') }}
           <Input v-model="master" type="password" autocomplete="current-password" data-recording-password data-sensitive />
         </label>
@@ -312,7 +309,7 @@ function submitDialog() {
         <Button v-if="dialog === 'confirm' && plainGrant" type="submit" form="recording-change-form" variant="primary" :disabled="!ack">{{ t('继续验证') }}</Button>
         <Button v-else-if="dialog === 'plain' && !plainToken" type="submit" form="recording-change-form" variant="primary" :disabled="busy || !master">{{ t('验证身份') }}</Button>
         <Button v-else type="submit" form="recording-change-form" variant="primary" :disabled="!canConfirm">
-          {{ t(dialog === 'plain' ? '启用明文保存' : dialog === 'unlock' ? '解锁' : switchingToEncrypted ? '切换并继续录制' : '确认保存') }}
+          {{ t(dialog === 'plain' ? '启用明文保存' : switchingToEncrypted ? '切换并继续录制' : '确认保存') }}
         </Button>
       </template>
     </Dialog>

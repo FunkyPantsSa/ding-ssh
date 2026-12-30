@@ -108,10 +108,6 @@ export function States(): $CancellablePromise<{ [_ in string]?: recording$0.Stat
     });
 }
 
-export function Unlock(password: string): $CancellablePromise<void> {
-    return $Call.ByID(3478381542, password);
-}
-
 // Private type creation functions
 const $$createType0 = recording$0.CleanupResult.createFrom;
 const $$createType1 = $Create.Array($Create.Any);

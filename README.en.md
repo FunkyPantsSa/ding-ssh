@@ -86,6 +86,8 @@ Recording is off by default on desktop. Open **Settings → Terminal recording**
 4. **Find an event.** Scrub the timeline, search text, or step through individual events. The terminal and timeline text scroll automatically by default. **Skip idle time** jumps to the next event when the gap is at least three seconds. Input, output, and terminal resizing all count as events.
 5. **Manage storage.** Preview cleanup for all recordings or just the current filter. **Clean up this recording** affects the selected item alone. Cleanup skips active, open, and protected recordings. Incomplete recordings require explicit inclusion. Removing an import keeps the original file. Automatic cleanup is off by default.
 
+Recording pauses when the screen locks or the computer sleeps. Active recordings resume automatically once the computer is awake and unlocked. If the workspace also locked, unlock it as usual. The gap is left unrecorded, and sessions you paused manually stay paused.
+
 By default, recordings are encrypted and stored in `DING-SSH/Recordings` under the system Documents folder. Playback data is compressed automatically. Plaintext mode also writes a readable TXT file. SSH directory names start with the terminal name, which remains visible even with encrypted storage.
 
 ## Tunnels, monitoring, and shortcuts

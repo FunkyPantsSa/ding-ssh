@@ -24,16 +24,14 @@ const resumableTabs = computed(() => eligible.value.filter(tab => {
   return status === 'paused' || status === 'error'
 }))
 const pause = computed(() => activeTabs.value.length > 0)
-const unlock = computed(() => !pause.value && !resumableTabs.value.length &&
-  eligible.value.some(tab => recordings.get(tab)?.status === 'locked'))
 const targets = computed(() => pause.value ? activeTabs.value : resumableTabs.value)
 const label = computed(() => pause.value
   ? (tab.value ? t('暂停录制') : t('暂停录制（{0} 个终端）', [targets.value.length]))
-  : unlock.value ? t('解锁录制') : (tab.value ? t('继续录制') : t('继续录制（{0} 个终端）', [targets.value.length])))
-const canToggle = computed(() => unlock.value || targets.value.length > 0)
+  : (tab.value ? t('继续录制') : t('继续录制（{0} 个终端）', [targets.value.length])))
+const canToggle = computed(() => targets.value.length > 0)
 
 function toggle() {
-  const requested = unlock.value ? eligible.value.filter(tab => recordings.get(tab)?.status === 'locked') : targets.value
+  const requested = targets.value
   const shouldPause = pause.value
   emit('done')
   void recordings.pause(requested, shouldPause)
@@ -49,7 +47,7 @@ function open() {
   <template v-if="icons">
     <Tooltip v-if="canToggle" :text="label" align="right">
       <button type="button" class="recording-icon" :aria-label="label" @click="toggle">
-        <Icon :name="pause ? 'pause' : unlock ? 'lock' : 'play'" :size="13" />
+        <Icon :name="pause ? 'pause' : 'play'" :size="13" />
       </button>
     </Tooltip>
     <Tooltip v-if="showPlayback && tab" :text="t('查看历史录制')" align="right">

@@ -98,7 +98,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-26-intel
             arch: arm64
             artifact: macos-arm64
             macos_arch: arm64
@@ -204,7 +204,7 @@ jobs:
           path: |
             ~/go/bin/wails3
             ~/go/bin/wails3.exe
-          key: wails-cli-${{ runner.os }}-${{ env.WAILS_CLI_VERSION }}
+          key: wails-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.WAILS_CLI_VERSION }}
 
       - name: Install Wails CLI
         if: steps.cache-wails.outputs.cache-hit != 'true'
@@ -225,9 +225,9 @@ jobs:
           WAILS_VERSION: ${{ steps.ver.outputs.wails_version }}
         run: python3 scripts/set-version.py || python scripts/set-version.py
 
-      - name: Wails build (macOS)
+      - name: Cross-compile macOS arm64 on Intel and verify the app
         if: runner.os == 'macOS'
-        run: wails3 task build GOOS=darwin ARCH=${{ matrix.arch }} TARGET_ARCH=${{ matrix.arch }} TARGET_OS=darwin BUILD_COMMIT=${{ github.sha }} SKIP_FRONTEND=true
+        run: bash scripts/build-macos-ci.sh "${{ matrix.arch }}"
 
       - name: Windows updater tests
         if: runner.os == 'Windows'

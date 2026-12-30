@@ -3,11 +3,10 @@ import type {State} from '../../bindings/ding-ssh/internal/recording/models'
 import {isWebMode} from '../services/web-runtime'
 import {errorText, t} from '../i18n'
 import {useToast} from '../composables/useToast'
-import {useUIStore} from './ui'
 import type {SessionTab} from '../types'
 
 export const recordingStatus: Record<string, string> = {
-  recording: '录制中', paused: '录制已暂停', locked: '录制等待解锁',
+  recording: '录制中', paused: '录制已暂停', locked: '录制已暂停',
   error: '录制异常', transfer: '检测到 Zmodem，录制已暂停',
 }
 
@@ -33,12 +32,11 @@ export const useRecordingsStore = defineStore('recordings', {
       }
     },
     async pause(tabs: SessionTab[], pause: boolean) {
-      const ids = tabs.filter(tab => this.get(tab)).map(tab => tab.sessionId)
+      const ids = tabs.filter(tab => {
+        const state = this.get(tab)
+        return state && state.status !== 'locked'
+      }).map(tab => tab.sessionId)
       if (!ids.length) return
-      if (!pause && tabs.some(tab => this.get(tab)?.status === 'locked')) {
-        useUIStore().showSettings('recording')
-        return
-      }
       try {
         const {Pause} = await import('../../bindings/ding-ssh/internal/apphost/recordingservice')
         await Pause(ids, pause)

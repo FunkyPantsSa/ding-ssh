@@ -436,3 +436,49 @@ func TestSwitchingAndRelocatingRecordingDirectoriesKeepsBothRecordings(t *testin
 		t.Fatalf("relocated history: %+v %v", lib, err)
 	}
 }
+
+func TestWriterRecoveryRequiresLastUnlockAndAnAuthorizedKey(t *testing.T) {
+	s, root := newTestService(t, nil)
+	cfg := s.Settings().Config
+	cfg.Directory, cfg.Enabled = root, true
+	reloads := 0
+	key := bytes.Repeat([]byte{1}, 32)
+	master := MasterKey{Key: key, Reload: func() ([]byte, error) {
+		reloads++
+		if reloads == 1 {
+			return nil, ErrLocked
+		}
+		return bytes.Clone(key), nil
+	}}
+	if err := s.ConfigureMaster(cfg, "", master); err != nil {
+		t.Fatal(err)
+	}
+	c := s.Begin(Terminal{SessionID: "secure", Kind: "ssh"})
+	defer c.Close(true)
+	original := s.key
+	s.SystemLock(1, true)
+	s.ScreenLock(true)
+	s.SystemLock(1, false)
+	if s.Settings().Unlocked || !bytes.Equal(original, make([]byte, 32)) || reloads != 0 {
+		t.Fatal("held a writer key or tried to resume under workspace lock")
+	}
+	s.ScreenLock(false)
+	if reloads != 1 || s.Settings().Unlocked || s.States()["secure"].Status != "locked" || c.current != nil {
+		t.Fatal("vault failure should not start a plaintext or encrypted writer")
+	}
+	s.SystemLock(8, true)
+	s.SystemLock(8, false)
+	s.SystemLock(8, false)
+	if reloads != 2 || !s.Settings().Unlocked || s.States()["secure"].Status != "recording" {
+		t.Fatal("unexpected retry or duplicate resume")
+	}
+	cfg.Enabled = false
+	if err := s.ConfigureMaster(cfg, "", MasterKey{}); err != nil {
+		t.Fatal(err)
+	}
+	s.SystemLock(1, true)
+	s.SystemLock(1, false)
+	if s.Settings().Unlocked || reloads != 2 || c.current != nil {
+		t.Fatal("wake restored a disabled recorder")
+	}
+}

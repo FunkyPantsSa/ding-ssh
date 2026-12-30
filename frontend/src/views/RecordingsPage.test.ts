@@ -156,6 +156,7 @@ it('starts encrypted playback with master verification and only asks for a legac
   try {
     await flushPromises()
     await wrapper.get('.record-row').trigger('click')
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('验证主密码以回放录制')
     expect(field('original-password')).toBeNull()
     await enter('master-check', 'wrong')
     await submit()

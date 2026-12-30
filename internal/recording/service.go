@@ -73,6 +73,14 @@ type Store interface {
 	SaveRecording([]byte) error
 }
 
+// MasterKey is supplied only after desktop authentication. Reload retrieves
+// this generation's key from the unlocked vault, never from recording metadata.
+type MasterKey struct {
+	Salt   [16]byte
+	Key    []byte
+	Reload func() ([]byte, error)
+}
+
 type Service struct {
 	grants         map[string]plainGrant
 	systemLocks    uint8
@@ -84,6 +92,7 @@ type Service struct {
 	defaultRoot    string
 	logRoot        string
 	key            []byte
+	reloadWriter   func() ([]byte, error)
 	live           map[string]*Capture
 	recent         map[string]string
 	active         map[string]*captureWriter
@@ -289,39 +298,45 @@ func sameConfig(a, b Config) bool {
 // Change is used by standalone recorders. The desktop bridge only exposes
 // ConfigureMaster, which cannot accept a caller-selected recording password.
 func (s *Service) Change(change Change) error {
-	return s.change(change, nil, nil)
+	return s.change(change, nil)
 }
 
-func (s *Service) ConfigureMaster(cfg Config, token string, salt [16]byte, key []byte) error {
-	return s.change(Change{Config: cfg, PlainToken: token}, salt[:], key)
+func (s *Service) ConfigureMaster(cfg Config, token string, master MasterKey) error {
+	return s.change(Change{Config: cfg, PlainToken: token}, &master)
 }
 
 // SetMasterKey rolls active captures at a master-password change. Existing
 // writers retain their own key copies until they finish flushing.
-func (s *Service) SetMasterKey(salt [16]byte, key []byte) error {
+func (s *Service) SetMasterKey(master MasterKey) error {
 	s.op.Lock()
 	defer s.op.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.locked || !s.config.Enabled || s.config.Format != "encrypted" {
+	if s.closed || !s.config.Enabled || s.config.Format != "encrypted" {
 		return ErrLocked
 	}
-	if len(key) == 32 && bytes.Equal(s.key, key) && bytes.Equal(s.config.Salt, salt[:]) {
+	if len(master.Key) == 32 && bytes.Equal(s.key, master.Key) && bytes.Equal(s.config.Salt, master.Salt[:]) {
 		return nil
 	}
 	s.lockCaptures()
-	if len(key) != 32 {
+	s.reloadWriter = nil
+	if len(master.Key) != 32 {
 		return ErrLocked
 	}
-	s.config.Salt, s.config.Verifier = bytes.Clone(salt[:]), nil
-	s.key = bytes.Clone(key)
+	s.config.Salt, s.config.Verifier = bytes.Clone(master.Salt[:]), nil
+	s.reloadWriter = master.Reload
+	// The workspace may unlock before the final OS wake notification.
+	if s.locked {
+		return nil
+	}
+	s.key = bytes.Clone(master.Key)
 	for _, c := range s.live {
 		c.startLocked(true)
 	}
 	return nil
 }
 
-func (s *Service) change(change Change, masterSalt, masterKey []byte) error {
+func (s *Service) change(change Change, master *MasterKey) error {
 	s.op.Lock()
 	defer s.op.Unlock()
 	s.mu.Lock()
@@ -362,11 +377,11 @@ func (s *Service) change(change Change, masterSalt, masterKey []byte) error {
 	}
 	var key []byte
 	defer func() { clear(key) }()
-	if masterSalt != nil {
+	if master != nil {
 		if next.Enabled && next.Format == "encrypted" {
-			if len(masterKey) == 32 {
-				key = bytes.Clone(masterKey)
-				candidate.Salt, candidate.Verifier = bytes.Clone(masterSalt), nil
+			if len(master.Key) == 32 {
+				key = bytes.Clone(master.Key)
+				candidate.Salt, candidate.Verifier = bytes.Clone(master.Salt[:]), nil
 			} else if !old.Enabled || old.Format != "encrypted" {
 				return ErrLocked
 			}
@@ -392,7 +407,7 @@ func (s *Service) change(change Change, masterSalt, masterKey []byte) error {
 		}
 		candidate.Verifier = wrapper.Seal(nil, nil, []byte("DING-SSH recordings"), []byte("recording password v1"))
 	}
-	if masterSalt == nil && next.Enabled && next.Format == "encrypted" && len(candidate.Verifier) == 0 {
+	if master == nil && next.Enabled && next.Format == "encrypted" && len(candidate.Verifier) == 0 {
 		return errors.New("请先设置录制密码")
 	}
 	if next.Enabled && next.Format == "encrypted" && len(key) == 0 && (!old.Enabled || old.Format != "encrypted") {
@@ -439,9 +454,20 @@ func (s *Service) change(change Change, masterSalt, masterKey []byte) error {
 	if next.Format != "encrypted" || !next.Enabled || len(key) > 0 {
 		clear(s.key)
 		s.key = nil
+		s.reloadWriter = nil
 	}
-	if len(key) > 0 && next.Enabled && !s.locked && !s.closed && s.epoch == epoch {
-		s.key = bytes.Clone(key)
+	if len(key) > 0 && next.Enabled && !s.closed {
+		if master != nil {
+			s.reloadWriter = master.Reload
+		}
+		if !s.locked {
+			if s.epoch == epoch {
+				s.key = bytes.Clone(key)
+			} else {
+				// A complete sleep/wake cycle raced the settings write.
+				s.restoreWriterLocked()
+			}
+		}
 	}
 	for _, c := range s.live {
 		c.startLocked(true)
@@ -527,9 +553,24 @@ func (s *Service) applyLock() {
 		clear(s.importedNames)
 		return
 	}
+	s.restoreWriterLocked()
 	for _, c := range s.live {
 		c.startLocked(true)
 	}
+}
+
+// Only restore the previously authorized writer, never playback tokens.
+// A missing or locked vault must leave encrypted capture stopped.
+func (s *Service) restoreWriterLocked() {
+	if s.reloadWriter == nil || !s.config.Enabled || s.config.Format != "encrypted" {
+		return
+	}
+	key, err := s.reloadWriter()
+	if err != nil || len(key) != 32 {
+		clear(key)
+		return
+	}
+	s.key = key
 }
 
 func (s *Service) Shutdown() {
@@ -538,6 +579,7 @@ func (s *Service) Shutdown() {
 		s.closed = true
 		close(s.stop)
 		s.lockCaptures()
+		s.reloadWriter = nil
 		for id, p := range s.players {
 			p.close()
 			delete(s.players, id)

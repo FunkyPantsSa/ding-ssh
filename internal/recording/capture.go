@@ -424,6 +424,9 @@ func (s *Service) States() map[string]State {
 			state.Status = "paused"
 		case s.locked || c.current == nil:
 			state.Status = "locked"
+			if !s.locked && s.reloadWriter != nil && len(s.key) == 0 {
+				state.Detail = "录制密钥不可用，请重新保存录制设置"
+			}
 		}
 		out[id] = state
 	}

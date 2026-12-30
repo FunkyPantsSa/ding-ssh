@@ -66,13 +66,10 @@ func TestRecordingMasterRotationAndLegacyPlayback(t *testing.T) {
 	}
 	c.Output([]byte("after change\r\n"))
 	c.Close(true)
-	rec.ScreenLock(true)
-	rec.ScreenLock(false)
-	if err := service.Unlock(first); !errors.Is(err, cryptox.ErrBadPassword) {
-		t.Fatalf("unlocked using old master: %v", err)
-	}
-	if err := service.Unlock(second); err != nil {
-		t.Fatal(err)
+	rec.SystemLock(8, true)
+	rec.SystemLock(8, false)
+	if !rec.Settings().Unlocked {
+		t.Fatal("rotated recording key was not restored")
 	}
 	app.shutdown()
 
@@ -150,5 +147,94 @@ func TestRecordingMasterRotationAndLegacyPlayback(t *testing.T) {
 	if err != nil || bytes.Contains(meta, []byte(first)) || bytes.Contains(meta, []byte(second)) || bytes.Contains(meta, []byte(original)) ||
 		!bytes.Contains(meta, []byte(`"recordingKeys": "enc1:`)) {
 		t.Fatal("recording index must be encrypted")
+	}
+}
+
+func TestEncryptedRecordingResumesAfterWake(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(appdir.EnvDevConfigDir, dir)
+	app, service := recordingApp(t, dir)
+	const master = "wake-master"
+	if err := app.EnableMasterPassword(master); err != nil {
+		t.Fatal(err)
+	}
+	rec := app.recordings
+	cfg := rec.Settings().Config
+	cfg.Enabled, cfg.Directory = true, recording.ChooseDirectory(t.TempDir())
+	if err := service.Configure(cfg, "", master); err != nil {
+		t.Fatal(err)
+	}
+	active := rec.Begin(recording.Terminal{SessionID: "active", Kind: "ssh"})
+	paused := rec.Begin(recording.Terminal{SessionID: "paused", Kind: "local"})
+	if err := service.Pause([]string{"paused"}, true); err != nil {
+		t.Fatal(err)
+	}
+	active.Output([]byte("before sleep\r\n"))
+	before := rec.States()["active"].ID
+	rec.SystemLock(1, true)
+	rec.SystemLock(8, true)
+	active.Output([]byte("private during sleep"))
+	rec.SystemLock(1, false)
+	if rec.Settings().Unlocked || rec.States()["active"].Status != "locked" {
+		t.Fatal("resumed while screen was still locked")
+	}
+	rec.SystemLock(8, false)
+	after := rec.States()["active"]
+	if !rec.Settings().Unlocked || after.Status != "recording" || after.ID == before || rec.States()["paused"].Status != "paused" {
+		t.Fatalf("wrong states after wake: %+v", rec.States())
+	}
+	active.Output([]byte("after wake\r\n"))
+	active.Close(true)
+	paused.Close(true)
+	// Reopen the actual files after all asynchronous writers have drained.
+	app.shutdown()
+	app, service = recordingApp(t, dir)
+	rec = app.recordings
+	rec.SystemLock(1, true)
+	rec.SystemLock(1, false)
+	if rec.Settings().Unlocked {
+		t.Fatal("wake bypassed startup authentication")
+	}
+	rec.SystemLock(2, true)
+	if err := app.UnlockWithMasterPassword(master); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Settings().Unlocked {
+		t.Fatal("writer resumed before system unlock")
+	}
+	rec.SystemLock(2, false)
+	if !rec.Settings().Unlocked {
+		t.Fatal("lost workspace authentication while screen was locked")
+	}
+	for id, expected := range map[string]string{before: "before sleep", after.ID: "after wake"} {
+		if _, err := service.OpenPlayback(t.Context(), id, "", ""); err == nil {
+			t.Fatal("automatic writer recovery bypassed playback authentication")
+		}
+		if _, err := service.OpenPlayback(t.Context(), id, "wrong", ""); !errors.Is(err, cryptox.ErrBadPassword) {
+			t.Fatalf("wrong master password: %v", err)
+		}
+		player, err := service.OpenPlayback(t.Context(), id, master, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == after.ID && player.Metadata.Previous != before {
+			t.Fatal("resumed capture lost the previous recording")
+		}
+		page, err := rec.Read(player.Token, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []byte
+		for _, event := range page.Events {
+			out = append(out, event.Data...)
+		}
+		if !bytes.Contains(out, []byte(expected)) || bytes.Contains(out, []byte("private")) {
+			t.Fatalf("bad capture: %q", out)
+		}
+		rec.SystemLock(4, true)
+		rec.SystemLock(4, false)
+		if _, err := rec.Read(player.Token, false); !errors.Is(err, recording.ErrLocked) {
+			t.Fatalf("old playback token survived wake: %v", err)
+		}
 	}
 }

@@ -48,3 +48,14 @@ it('changes only the sessions that can take the selected group action', async ()
     wrapper.unmount()
   }
 })
+
+it('offers history but no separate unlock action while recording is suspended', () => {
+  const pinia = createPinia()
+  useRecordingsStore(pinia).states.live = new State({status: 'locked'})
+  const wrapper = mount(RecordingActions, {
+    props: {tabs: [{sessionId: 'live'} as SessionTab]}, global: {plugins: [pinia]},
+  })
+  try {
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看历史录制'])
+  } finally { wrapper.unmount() }
+})

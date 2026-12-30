@@ -91,19 +91,18 @@ func (s *RecordingService) Configure(config recording.Config, plainToken, master
 		return err
 	}
 	current := r.Settings()
-	var salt [16]byte
-	var key []byte
+	var master recording.MasterKey
 	if config.Enabled && config.Format == "encrypted" && (!current.Enabled || current.Format != "encrypted" || !current.Unlocked) {
 		if err := a.verifyMasterLocked(masterPassword); err != nil {
 			return err
 		}
-		salt, key, err = a.vault.RecordingWriterKey(masterPassword)
+		master, err = a.recordingMasterKey(masterPassword)
 		if err != nil {
 			return err
 		}
-		defer clear(key)
+		defer clear(master.Key)
 	}
-	return localizedRecordingError(r.ConfigureMaster(config, plainToken, salt, key))
+	return localizedRecordingError(r.ConfigureMaster(config, plainToken, master))
 }
 
 func (s *RecordingService) AuthorizePlain(config recording.Config, acknowledged bool, password string) (string, error) {
@@ -115,28 +114,17 @@ func (s *RecordingService) AuthorizePlain(config recording.Config, acknowledged 
 	return token, localizedRecordingError(err)
 }
 
-func (s *RecordingService) Unlock(password string) error {
-	r, err := s.service()
-	if err != nil {
-		return err
-	}
-	s.app.unlockMu.Lock()
-	defer s.app.unlockMu.Unlock()
-	if err := s.app.verifyMasterLocked(password); err != nil {
-		return err
-	}
-	return localizedRecordingError(s.app.setRecordingMaster(r, password))
-}
-
 // Caller holds unlockMu and has authenticated this master password.
-func (a *App) setRecordingMaster(r *recording.Service, password string) error {
-	salt, key, err := a.vault.RecordingWriterKey(password)
+func (a *App) recordingMasterKey(password string) (recording.MasterKey, error) {
+	vault := a.vault
+	salt, key, err := vault.RecordingWriterKey(password)
 	if err != nil {
-		_ = r.SetMasterKey(salt, nil)
-		return err
+		return recording.MasterKey{}, err
 	}
-	defer clear(key)
-	return r.SetMasterKey(salt, key)
+	// Retain only the vault and the authenticated salt across sleep.
+	return recording.MasterKey{Salt: salt, Key: key, Reload: func() ([]byte, error) {
+		return vault.RecordingKey(salt)
+	}}, nil
 }
 
 func (a *App) resumeEncryptedRecording(password string) {
@@ -145,7 +133,13 @@ func (a *App) resumeEncryptedRecording(password string) {
 	}
 	cfg := a.recordings.Settings()
 	if cfg.Enabled && cfg.Format == "encrypted" {
-		if err := a.setRecordingMaster(a.recordings, password); err != nil {
+		master, err := a.recordingMasterKey(password)
+		defer clear(master.Key)
+		// On failure an empty key revokes the previous generation as well.
+		if setErr := a.recordings.SetMasterKey(master); err == nil {
+			err = setErr
+		}
+		if err != nil {
 			logx.Warnf("[recording] encrypted recording remains locked: %v", err)
 		}
 	}

@@ -50,3 +50,15 @@ it('keeps the existing password prompt open on failure and submits the retry wit
     wrapper.unmount()
   }
 })
+
+it('explains automatic resume without offering a separate unlock button', async () => {
+  native.Settings.mockResolvedValue(new Settings({enabled: true, format: 'encrypted', unlocked: false}))
+  native.Library.mockResolvedValue(new Library())
+  const wrapper = mount(SettingsRecordingSection, {global: {plugins: [createPinia()]}})
+  try {
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('解锁录制')
+    expect(wrapper.text()).toContain('手动暂停的录制保持暂停')
+    expect(wrapper.text()).toContain('每次查看加密回放都需验证主密码')
+  } finally { wrapper.unmount() }
+})
