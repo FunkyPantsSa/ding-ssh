@@ -1165,3 +1165,31 @@ func TestTerminalGroupingSettingsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestIndependentSFTPOptIn(t *testing.T) {
+	db, err := OpenSQLite(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	legacy, err := NewJSONSettingsStore(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []SettingsStore{NewSQLiteSettingsStore(db), legacy} {
+		settings, err := s.Get()
+		if err != nil || settings.IndependentSFTP {
+			t.Fatalf("default should use drawer: %v", err)
+		}
+		for _, enabled := range []bool{true, false} {
+			settings.IndependentSFTP = enabled
+			if err := s.Save(settings); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get()
+			if err != nil || got.IndependentSFTP != enabled {
+				t.Fatalf("%T did not save %v: %v", s, enabled, err)
+			}
+		}
+	}
+}

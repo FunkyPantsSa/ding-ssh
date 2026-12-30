@@ -20,6 +20,9 @@ func (a *App) needsCloseConfirmation() bool {
 		logx.Debugf("[apphost] 关闭请求（未开启关闭确认），直接放行")
 		return false
 	}
+	// Only the main WebView handles the quit prompt. It may be hidden or
+	// behind a detached window, even when a previous prompt is still pending.
+	a.focusMainWindow()
 	if a.closePending.CompareAndSwap(false, true) {
 		logx.Infof("[apphost] 关闭请求已拦截，等待前端确认")
 		a.emit("app:confirm-close")

@@ -50,7 +50,9 @@ Enable **Settings → General → Group terminals by connection** to change the 
 - **Split the workspace.** Drag a terminal tab to the top, bottom, left, or right edge of the terminal area. In grouped mode, panes within one SSH connection or the local terminal group appear under one **Split · N** tab. Other terminals keep their own tabs. The standard layout also supports splits across connections.
 - **Cancel a split.** Click **Cancel split**, or drag the split tab to empty space in the top bar or to the status bar. To remove a single pane, drag its header to the same area or click **Remove** on the pane. The terminals keep running.
 
-The desktop app can open a terminal or the SFTP panel in a separate window. Terminals also support scrollback search, command history and completion, WebGL rendering, and configurable fonts and themes.
+The desktop app can open a terminal in a separate window. Terminals also support scrollback search, command history and completion, WebGL rendering, and configurable fonts and themes.
+
+SFTP opens in the right panel by default. On desktop, enable **Settings → General → Separate SFTP window**, then click **SFTP** to open a movable, resizable window. Browse local files on the left and remote files on the right. Use the transfer buttons or drag files and folders between panes. The bottom panel shows progress and history and lets you pause or cancel transfers. Browsing leaves the terminal's working directory unchanged. Check the side and path before deleting an item because deletion bypasses the trash.
 
 ### Serial consoles and local shells
 

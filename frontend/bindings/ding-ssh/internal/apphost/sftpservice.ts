@@ -13,6 +13,27 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as models$0 from "../models/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as sshx$0 from "../sshx/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+export function ChangeLocalEntry(id: string, dir: string, name: string, action: string): $CancellablePromise<void> {
+    return $Call.ByID(1358548053, id, dir, name, action);
+}
+
+export function FocusWorkspace(id: string, settings: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3157018733, id, settings);
+}
+
+export function ListLocalDirectory(id: string, dir: string): $CancellablePromise<$models.LocalDirectory> {
+    return $Call.ByID(504695322, id, dir).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
 
 export function LocalPathIsDir(path: string): $CancellablePromise<boolean> {
     return $Call.ByID(2857822995, path);
@@ -20,6 +41,10 @@ export function LocalPathIsDir(path: string): $CancellablePromise<boolean> {
 
 export function OpenSFTPWindow(sessionID: string, title: string): $CancellablePromise<void> {
     return $Call.ByID(1303292801, sessionID, title);
+}
+
+export function PauseFileTransfer(id: string, transferID: string, paused: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1257648063, id, transferID, paused);
 }
 
 export function ReadLocalFileBase64(path: string): $CancellablePromise<string> {
@@ -48,13 +73,13 @@ export function SftpDownloadFolder(sessionID: string, remoteDir: string, localPa
 
 export function SftpFolderDownloadDestination(remoteDir: string, localDir: string): $CancellablePromise<models$0.SFTPFolderDestination> {
     return $Call.ByID(3513947871, remoteDir, localDir).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
 export function SftpList(sessionID: string, path: string): $CancellablePromise<models$0.SFTPEntry[]> {
     return $Call.ByID(2943733477, sessionID, path).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -82,11 +107,16 @@ export function SyncSftpToTerminal(sessionID: string, path: string): $Cancellabl
     return $Call.ByID(1258719415, sessionID, path);
 }
 
+export function TransferFiles(id: string, request: sshx$0.FileTransferRequest): $CancellablePromise<number> {
+    return $Call.ByID(2895978242, id, request);
+}
+
 export function WriteLocalFileBase64(path: string, dataBase64: string): $CancellablePromise<void> {
     return $Call.ByID(3199538823, path, dataBase64);
 }
 
 // Private type creation functions
-const $$createType0 = models$0.SFTPFolderDestination.createFrom;
-const $$createType1 = models$0.SFTPEntry.createFrom;
-const $$createType2 = $Create.Array($$createType1);
+const $$createType0 = $models.LocalDirectory.createFrom;
+const $$createType1 = models$0.SFTPFolderDestination.createFrom;
+const $$createType2 = models$0.SFTPEntry.createFrom;
+const $$createType3 = $Create.Array($$createType2);

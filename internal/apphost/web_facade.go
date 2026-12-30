@@ -96,6 +96,7 @@ func (f *WebFacade) GetSettings() models.Settings {
 	settings := f.app.GetSettings()
 	settings.AutoStart = false
 	settings.TrayIconEnabled = false
+	settings.IndependentSFTP = false
 	settings.Debug = models.DefaultDebugSettings()
 	settings.Debug.Enabled = false
 	return settings
@@ -118,6 +119,7 @@ func (f *WebFacade) SaveSettings(settings models.Settings) error {
 	}
 	settings.AutoStart = previous.AutoStart
 	settings.TrayIconEnabled = previous.TrayIconEnabled
+	settings.IndependentSFTP = previous.IndependentSFTP
 	settings.Debug = previous.Debug
 	if err = f.app.settings.Save(settings); err != nil {
 		return err

@@ -5,6 +5,55 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+/**
+ * The file window always copies one immediate child to the opposite directory.
+ * Neither side accepts a filename supplied by the other as a relative path.
+ */
+export class FileTransferRequest {
+    "id": string;
+    "direction": string;
+    "name": string;
+    "localDir": string;
+    "remoteDir": string;
+    "isDir": boolean;
+    "overwrite": boolean;
+
+    /** Creates a new FileTransferRequest instance. */
+    constructor($$source: Partial<FileTransferRequest> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("direction" in $$source)) {
+            this["direction"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("localDir" in $$source)) {
+            this["localDir"] = "";
+        }
+        if (!("remoteDir" in $$source)) {
+            this["remoteDir"] = "";
+        }
+        if (!("isDir" in $$source)) {
+            this["isDir"] = false;
+        }
+        if (!("overwrite" in $$source)) {
+            this["overwrite"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileTransferRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileTransferRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FileTransferRequest($$parsedSource as Partial<FileTransferRequest>);
+    }
+}
+
 export class HostTrustRecord {
     "line": number;
     "hosts": string;

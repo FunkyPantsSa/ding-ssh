@@ -130,6 +130,35 @@ export class IdleLockState {
     }
 }
 
+export class LocalDirectory {
+    "path": string;
+    "entries": models$0.SFTPEntry[];
+
+    /** Creates a new LocalDirectory instance. */
+    constructor($$source: Partial<LocalDirectory> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalDirectory instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalDirectory {
+        const $$createField1_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
+        }
+        return new LocalDirectory($$parsedSource as Partial<LocalDirectory>);
+    }
+}
+
 export class SSHImportChoice {
     "alias": string;
     "strategy": string;
@@ -187,7 +216,7 @@ export class UpdateInfo {
      * Creates a new UpdateInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): UpdateInfo {
-        const $$createField0_0 = $$createType1;
+        const $$createField0_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
@@ -198,4 +227,6 @@ export class UpdateInfo {
 
 // Private type creation functions
 const $$createType0 = models$0.ServerNode.createFrom;
-const $$createType1 = updater$0.Manifest.createFrom;
+const $$createType1 = models$0.SFTPEntry.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = updater$0.Manifest.createFrom;

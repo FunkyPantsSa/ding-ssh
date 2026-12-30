@@ -16,6 +16,9 @@ func sftpWindowScope(ctx context.Context, sessionID string) (string, error) {
 		return "", nil
 	}
 	window, _ := ctx.Value(application.WindowKey).(application.Window)
+	if window != nil && strings.HasPrefix(window.Name(), fileWindowName("")) && !isFileWindow(ctx, sessionID) {
+		return "", errors.New("SFTP 窗口会话不匹配")
+	}
 	if window == nil || !strings.HasPrefix(window.Name(), "sftp-") {
 		return "", nil
 	}
@@ -35,6 +38,12 @@ func scopedSFTPRoot(ctx context.Context, id string) []string {
 
 func (a *App) validateSFTPWindowPath(ctx context.Context, id, target string, write, protectRoot bool) error {
 	root, err := sftpWindowScope(ctx, id)
+	if isFileWindow(ctx, id) {
+		if !path.IsAbs(target) || path.Clean(target) != target || strings.ContainsRune(target, 0) || (protectRoot && target == "/") {
+			return errors.New("无效的远端路径")
+		}
+		return a.ensureUnlocked()
+	}
 	if err != nil || root == "" {
 		return err
 	}

@@ -260,6 +260,19 @@ func formatTraySessionLabel(info models.SessionInfo) string {
 	}
 }
 
+func (a *App) focusMainWindow() bool {
+	w := a.window
+	if w == nil {
+		return false
+	}
+	if w.IsMinimised() {
+		w.UnMinimise()
+	}
+	w.Show()
+	w.Focus()
+	return true
+}
+
 func (a *App) openSSHSessionWindow(sessionID string) {
 	if sessionID == "" {
 		return
@@ -271,10 +284,7 @@ func (a *App) openSSHSessionWindow(sessionID string) {
 			return
 		}
 	}
-	if a.window != nil {
-		a.window.Show()
-		a.window.Focus()
-	}
+	a.focusMainWindow()
 	a.emit("tray:open-session", sessionID)
 }
 

@@ -19,6 +19,7 @@ const props = withDefaults(defineProps<{
   workspace: boolean
   onlineCount: number
   contextVisible: boolean
+  independentSftp?: boolean
   tab?: SessionTab
   sessionTabs: SessionTab[]
   showSessionContext?: boolean
@@ -268,13 +269,13 @@ function activeSessionStatusClass(): string {
         v-if="workspace && tab?.kind !== 'serial' && tab?.kind !== 'local'"
         class="topbar-chip-btn"
         :class="contextVisible && (!rightPanel || rightPanel === 'sftp') ? 'active' : ''"
-        :aria-label="$t('侧栏工具（SFTP / 运行状态）')"
-        :title="$t('侧栏工具（SFTP / 运行状态）')"
+        :aria-label="independentSftp ? $t('独立 SFTP 窗口') : $t('侧栏工具（SFTP / 运行状态）')"
+        :title="independentSftp ? $t('独立 SFTP 窗口') : $t('侧栏工具（SFTP / 运行状态）')"
         :aria-pressed="contextVisible && (!rightPanel || rightPanel === 'sftp')"
         @click="emit('toggleContext')"
       >
         <Icon name="folder" :size="12" />
-        <span>{{ $t('SFTP 抽屉') }}</span>
+        <span>{{ independentSftp ? 'SFTP' : $t('SFTP 抽屉') }}</span>
       </button>
 
       <button

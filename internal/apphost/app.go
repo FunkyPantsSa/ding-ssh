@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"os"
 	"reflect"
 	"runtime"
@@ -49,6 +50,7 @@ type App struct {
 	connectionGroupsMu   sync.Mutex
 	serialPrivacyMu      sync.RWMutex
 	serialPrivacy        bool
+	sftpWindowMu         sync.Mutex
 
 	web           *webRuntime
 	desktop       *application.App
@@ -662,6 +664,10 @@ func (a *App) SaveSettings(settings models.Settings) error {
 		a.audits.Append(debugsrv.AuditRecord{Source: "ui", Tool: "authorization.settings", ClientID: "local-owner", OK: true})
 	}
 	a.syncNativeAppearance(settings.Appearance)
+	if a.desktop != nil && (!reflect.DeepEqual(previous.Appearance, settings.Appearance) ||
+		!reflect.DeepEqual(previous.Fonts, settings.Fonts) || previous.UIScale != settings.UIScale) {
+		a.emit("settings:appearance")
+	}
 	a.syncSystemTray(settings.TrayIconEnabled)
 	// 日志四项开关（控制台 / 文件 / 级别 / 调用日志）立即生效
 	a.applyLogSettings(settings)
@@ -1840,8 +1846,24 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 	if info.Kind != "ssh" || info.Status != models.StatusConnected {
 		return errors.New("SFTP 需要已连接的远端会话")
 	}
+	settings, err := a.settings.Get()
+	if err != nil {
+		return err
+	}
+	// The legacy context-menu window remains confined to /tmp. Only the
+	// explicit desktop setting opens a file manager with normal SSH access.
 	winName := "sftp-" + sessionID
+	location := "/?mode=detached-sftp&session=" + sessionID
+	if settings.IndependentSFTP {
+		winName = fileWindowName(sessionID)
+		location += "&view=files"
+	}
+	a.sftpWindowMu.Lock()
+	defer a.sftpWindowMu.Unlock()
 	if existing, ok := a.desktop.Window.GetByName(winName); ok {
+		if existing.IsMinimised() {
+			existing.UnMinimise()
+		}
 		existing.Show()
 		existing.Focus()
 		return nil
@@ -1858,7 +1880,7 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 		MinHeight:        400,
 		InitialPosition:  application.WindowCentered,
 		Frameless:        runtime.GOOS == "windows",
-		URL:              "/?mode=detached-sftp&session=" + sessionID,
+		URL:              location,
 		EnableFileDrop:   true,
 		BackgroundColour: application.NewRGB(15, 23, 42),
 		Mac: application.MacWindow{
@@ -1875,8 +1897,22 @@ func (a *App) OpenSFTPWindow(sessionID, title string) error {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		opts.BackgroundType = application.BackgroundTypeTransparent
 	}
+	if settings.IndependentSFTP {
+		opts.Width, opts.Height = 1140, 760
+		opts.MinWidth, opts.MinHeight = 850, 560
+		opts.EnableFileDrop = false
+	}
 	win := a.desktop.Window.NewWithOptions(opts)
-	a.setupDetachedReturn(win, sessionID)
+	if settings.IndependentSFTP {
+		win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+			if !a.quitting.Load() && a.manager.HasFileTransfers(sessionID) {
+				event.Cancel()
+				win.EmitEvent("sftp:busy:" + sessionID)
+			}
+		})
+	} else {
+		a.setupDetachedReturn(win, sessionID)
+	}
 	a.setupNativeAppearance(win)
 	win.Show()
 	win.Focus()
@@ -1970,7 +2006,7 @@ func (a *App) SetSftpPathFromTerminal(sessionID, path string) error {
 func (a *App) SyncSftpToTerminal(ctx context.Context, sessionID, path string) error {
 	if root, err := sftpWindowScope(ctx, sessionID); err != nil {
 		return err
-	} else if root != "" {
+	} else if root != "" || isFileWindow(ctx, sessionID) {
 		return errors.New("独立 SFTP 不改变终端目录")
 	}
 	logx.Debugf("[apphost] SFTP 面板目录同步到终端: session=%s path=%q", sessionID, path)

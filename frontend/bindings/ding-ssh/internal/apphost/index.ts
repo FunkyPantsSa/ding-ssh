@@ -26,6 +26,7 @@ export {
     AgentIdentity,
     DesktopSession,
     IdleLockState,
+    LocalDirectory,
     SSHImportChoice,
     UpdateInfo
 } from "./models.js";

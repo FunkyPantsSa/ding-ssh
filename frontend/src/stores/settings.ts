@@ -85,6 +85,7 @@ export const useSettingsStore = defineStore('settings', {
     completionNavHotkey: DEFAULT_COMPLETION_NAV_HOTKEY,
     completionPanelLimit: 8,
     sftpToTerminalSync: true,
+    independentSftp: false,
     terminalToSftpSync: true,
     uiScale: 100,
     theme: defaultTheme() as Theme,
@@ -153,6 +154,7 @@ export const useSettingsStore = defineStore('settings', {
       this.completionNavHotkey = settings.completionNavHotkey || DEFAULT_COMPLETION_NAV_HOTKEY
       this.completionPanelLimit = clampPanelLimit(settings.completionPanelLimit)
       this.sftpToTerminalSync = settings.sftpToTerminalSync ?? true
+      this.independentSftp = settings.independentSftp ?? false
       this.terminalToSftpSync = settings.terminalToSftpSync ?? true
       this.uiScale = clampUIScale(settings.uiScale)
       this.theme = {...defaultTheme(), ...(settings.theme ?? {})}
@@ -330,7 +332,7 @@ export const useSettingsStore = defineStore('settings', {
       if (patch.logTraceTabs !== undefined) this.logTraceTabs = normalizeLogTraceTabs(patch.logTraceTabs)
       await this.save()
     },
-    async setBehavior(key: 'autoStart' | 'trayIconEnabled' | 'confirmTerminalUpload' | 'confirmCloseTab' | 'confirmCloseApp' | 'smoothAnimations', value: boolean) {
+    async setBehavior(key: 'independentSftp' | 'autoStart' | 'trayIconEnabled' | 'confirmTerminalUpload' | 'confirmCloseTab' | 'confirmCloseApp' | 'smoothAnimations', value: boolean) {
       const previous = this[key]
       this[key] = value
       try { await this.save() } catch (error) { this[key] = previous; throw error }
@@ -349,6 +351,7 @@ export const useSettingsStore = defineStore('settings', {
           completionNavHotkey: this.completionNavHotkey || DEFAULT_COMPLETION_NAV_HOTKEY,
           completionPanelLimit: clampPanelLimit(this.completionPanelLimit),
           sftpToTerminalSync: this.sftpToTerminalSync,
+          independentSftp: this.independentSftp,
           terminalToSftpSync: this.terminalToSftpSync,
           uiScale: clampUIScale(this.uiScale),
           theme: this.theme,

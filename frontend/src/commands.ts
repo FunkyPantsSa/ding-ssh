@@ -52,6 +52,7 @@ export interface CommandContext {
   sessions: ReturnType<typeof useSessionsStore>
   servers: ReturnType<typeof useServersStore>
   ui: ReturnType<typeof useUIStore>
+  openSftp?: () => void
   serialProfiles?: ReturnType<typeof useSerialProfilesStore>
 }
 
@@ -152,7 +153,8 @@ export function buildCommands(ctx: CommandContext): AppCommand[] {
     items.push({
       id: 'show-sftp', get title() { return t("打开 SFTP") }, get section() { return t("工作区") }, ...commandEffect('show-sftp'),
       run: () => {
-        sessions.showRightPanel('sftp')
+        if (ctx.openSftp) ctx.openSftp()
+        else sessions.showRightPanel('sftp')
         return {ok: true}
       },
     })

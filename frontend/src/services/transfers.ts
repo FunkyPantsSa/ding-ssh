@@ -5,7 +5,7 @@
 // 不需要参与配置迁移 / 加密，也不需要额外 IPC。
 import type {TransferRecord} from '../types'
 
-const STORAGE_KEY = 'ding-ssh:sftp-transfer-history'
+export const TRANSFER_HISTORY_KEY = 'ding-ssh:sftp-transfer-history'
 /** 最多保留的记录条数：只留最近的一批，避免 localStorage 无限增长。 */
 export const TRANSFER_HISTORY_LIMIT = 200
 
@@ -18,6 +18,8 @@ function revive(list: unknown): TransferRecord[] {
     if (typeof r.id !== 'string' || typeof r.name !== 'string') continue
     out.push({
       id: r.id,
+      isDir: r.isDir === true,
+      endpoint: typeof r.endpoint === 'string' ? r.endpoint : '',
       direction: r.direction === 'download' ? 'download' : 'upload',
       name: r.name,
       size: Number(r.size) || 0,
@@ -40,7 +42,7 @@ function revive(list: unknown): TransferRecord[] {
 /** 读取全部传输记录（最新的在最前）。 */
 export function loadTransferHistory(): TransferRecord[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(TRANSFER_HISTORY_KEY)
     if (!raw) return []
     return revive(JSON.parse(raw))
   } catch {
@@ -52,7 +54,7 @@ export function loadTransferHistory(): TransferRecord[] {
 /** 覆盖写入传输记录（调用方负责截断与排序）。 */
 export function saveTransferHistory(list: TransferRecord[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, TRANSFER_HISTORY_LIMIT)))
+    localStorage.setItem(TRANSFER_HISTORY_KEY, JSON.stringify(list.slice(0, TRANSFER_HISTORY_LIMIT)))
   } catch {
     // 配额不足 / 隐私模式：忽略，历史记录不是关键路径
   }

@@ -320,6 +320,21 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div v-if="!isWebMode()" class="neo" data-ui="independent-sftp">
+      <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div class="min-w-0 flex-1 basis-64">
+          <p class="text-sm font-medium text-slate-200">{{ $t('独立 SFTP 窗口') }}</p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ $t('点击 SFTP 时在单独的窗口中浏览本机和远端目录，查看传输进度与历史。独立窗口中的目录切换不影响终端。') }}</p>
+        </div>
+        <ToggleSwitch
+          :aria-label="$t('独立 SFTP 窗口')"
+          :model-value="settings.independentSftp"
+          :disabled="saving"
+          @update:model-value="v => set(() => settings.setBehavior('independentSftp', v))"
+        />
+      </div>
+    </div>
+
     <div class="neo">
       <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div class="min-w-0 flex-1 basis-64">

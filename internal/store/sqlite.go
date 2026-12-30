@@ -430,6 +430,7 @@ func (s *SQLiteSettingsStore) Get() (models.Settings, error) {
 	if v, ok := values["sftpToTerminalSync"]; ok {
 		st.SftpToTerminalSync = v == "true"
 	}
+	st.IndependentSFTP = values["independentSftp"] == "true"
 	if v, ok := values["terminalToSftpSync"]; ok {
 		st.TerminalToSftpSync = v == "true"
 	}
@@ -695,6 +696,7 @@ func (s *SQLiteSettingsStore) Save(st models.Settings) error {
 		{"completionNavHotkey", st.CompletionNavHotkey},
 		{"completionPanelLimit", fmt.Sprintf("%d", st.CompletionPanelLimit)},
 		{"sftpToTerminalSync", boolStr(st.SftpToTerminalSync)},
+		{"independentSftp", boolStr(st.IndependentSFTP)},
 		{"terminalToSftpSync", boolStr(st.TerminalToSftpSync)},
 		{"uiScale", fmt.Sprintf("%d", st.UIScale)},
 		{"theme", string(theme)},

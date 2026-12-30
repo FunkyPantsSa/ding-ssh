@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {paneDropTarget} from './panes/drop'
-import {ResolveAppClose, GetDesktopSession} from './services/backend'
+import {ResolveAppClose, GetDesktopSession, OpenSFTPWindow} from './services/backend'
 import {GetWebSessions} from './services/backend'
 import {isWebMode} from './services/web-runtime'
 import UpdatePanel from './components/UpdatePanel.vue'
@@ -12,12 +12,14 @@ import {t as $t} from './i18n'
 import {t} from './i18n'
 
 import {confirmAppClose} from './services/closeConfirmation'
-import {EventsOn} from './services/desktop'
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {EventsOn, WindowClose} from './services/desktop'
+import {computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import Icon from './components/Icon.vue'
 import {createWorkspaceCollectors, sysInfoService} from './services/sysinfo'
 import {useWorkspaceLayout} from './composables/useWorkspaceLayout'
 import {usePageMeta} from './composables/usePageMeta'
+import {TRANSFER_HISTORY_KEY} from './services/transfers'
+import {useTransfersStore} from './stores/transfers'
 import SftpPanel from './components/SftpPanel.vue'
 import SysInfoPanel from './components/SysInfoPanel.vue'
 import TransferHistoryPanel from './components/TransferHistoryPanel.vue'
@@ -75,6 +77,16 @@ const queryParams = typeof window !== 'undefined' ? new URLSearchParams(window.l
 const detachedMode = ref(queryParams?.get('mode') || '')
 const detachedSession = ref(queryParams?.get('session') || '')
 
+const SftpWindow = defineAsyncComponent(() => import('./components/sftp/SftpWindow.vue'))
+const fileWindow = detachedMode.value === 'detached-sftp' && queryParams?.get('view') === 'files'
+const independentSftp = computed(() => !isWebMode() && settings.independentSftp)
+
+// Restoring a split also restores the previous sidebar state. Keep monitoring
+// available, but don't reserve space or mount a second SFTP client in this mode.
+watch([independentSftp, () => sessions.sftpVisible, () => sessions.rightPanel], ([independent, visible, panel]) => {
+  if (independent && visible && panel === 'sftp') sessions.sftpVisible = false
+}, {immediate: true})
+
 function handleExternalUrl(urlString: string) {
   try {
     if (urlString.startsWith('ding-ssh://connect/')) {
@@ -131,9 +143,10 @@ async function initializeDetached() {
   if (!detachedMode.value || !detachedSession.value) return
   try {
     const info = await GetDesktopSession(detachedSession.value)
+    const scoped = detachedMode.value === 'detached-sftp' && !fileWindow
     const tab = {...info, clientId: info.sessionId, attached: true,
-      sftpPath: detachedMode.value === 'detached-sftp' ? '/tmp' : '/',
-      sftpRoot: detachedMode.value === 'detached-sftp' ? '/tmp' as const : undefined}
+      sftpPath: scoped ? '/tmp' : '/',
+      sftpRoot: scoped ? '/tmp' as const : undefined}
     sessions.tabs = [tab]
     sessions.activeId = tab.clientId
     ui.showWorkspace()
@@ -147,7 +160,22 @@ function onWorkspaceAction<T>(name: string, handler: (data: T) => void) {
 }
 
 onMounted(() => {
-  appEventDisposers = [
+  const history = useTransfersStore()
+  const refreshHistory = (event: StorageEvent) => {
+    if (event.key === TRANSFER_HISTORY_KEY) history.load()
+  }
+  window.addEventListener('storage', refreshHistory)
+  appEventDisposers = [() => window.removeEventListener('storage', refreshHistory)]
+  if (detachedMode.value) {
+    appEventDisposers.push(EventsOn('settings:appearance', () => { void settings.load() }))
+    if (detachedMode.value === 'detached-sftp') return
+  }
+  appEventDisposers.push(
+    onWorkspaceAction('settings:file-transfer', () => {
+      if (detachedMode.value) return
+      ui.showSettings('general')
+      void nextTick(() => document.querySelector('[data-ui="independent-sftp"]')?.scrollIntoView({block: 'center'}))
+    }),
     EventsOn('app:confirm-close', async () => {
       const confirmed = !workspaceShielded.value && await confirmAppClose()
       await ResolveAppClose(confirmed)
@@ -204,7 +232,7 @@ onMounted(() => {
     EventsOn('system:network-changed', () => {
       toast.show(t('系统网络状态已变更'), {tone: 'info'})
     }),
-  ]
+  )
 })
 
 onBeforeUnmount(() => {
@@ -587,7 +615,7 @@ watch(mergedTerminals, clearTerminalDrag)
 watch(() => ui.view, clearTerminalDrag)
 
 const commands = computed<AppCommand[]>(() => {
-  const available = buildCommands({sessions, servers, ui, serialProfiles: useSerialProfilesStore()})
+  const available = buildCommands({sessions, servers, ui, openSftp: independentSftp.value ? () => handleTogglePanel('sftp') : undefined, serialProfiles: useSerialProfilesStore()})
   if (!mergedTerminals.value) return available
   return [...available, ...sessions.tabs.map<AppCommand>(tab => ({
     id: 'terminal-' + tab.clientId,
@@ -635,7 +663,9 @@ const closeTabShortcut = {
   },
 }
 
-useHotkeys([
+useHotkeys(detachedMode.value === 'detached-sftp' ? [
+  {...hotkeyById('close-tab'), keys: 'Mod+W', run: event => { event.preventDefault(); void WindowClose() }},
+] : [
   {...hotkeyById('command-palette'), enabled: () => needsUnlock.value === false, run: (event) => { event.preventDefault(); ui.cmdOpen ? closeCmd() : openCmd() }},
   {...hotkeyById('close-overlay'), run: () => { closeCmd(); ui.closeTerminalSidebar() }},
   closeTabShortcut,
@@ -647,7 +677,15 @@ useHotkeys([
     run: (event: KeyboardEvent) => { event.preventDefault(); selectSession(sessions.tabs[index].clientId) },
   })),
   {...hotkeyById('toggle-sidebar'), enabled: () => needsUnlock.value === false, run: (event) => { event.preventDefault(); effectiveNavCollapsed.value = !effectiveNavCollapsed.value }},
-  {...hotkeyById('toggle-context'), enabled: () => ui.view === 'workspace' && !!activeConnected.value, run: (event) => { event.preventDefault(); sessions.sftpVisible = !sessions.sftpVisible }},
+  {
+    ...hotkeyById('toggle-context'),
+    enabled: () => ui.view === 'workspace' && !!activeConnected.value,
+    run(event) {
+      event.preventDefault()
+      if (independentSftp.value) handleTogglePanel('sftp')
+      else sessions.sftpVisible = !sessions.sftpVisible
+    },
+  },
 ])
 
 // ---- 启动时恢复「上次关闭时仍在打开的服务器」 ----
@@ -815,6 +853,16 @@ async function doUnlock() {
 }
 
 function handleTogglePanel(panel: 'sftp' | 'sysinfo' | 'transfers') {
+  if (panel === 'sftp' && independentSftp.value) {
+    const tab = activeConnected.value
+    if (!tab?.sessionId) {
+      toast.error(t('SFTP 需要已连接的远端会话'))
+      return
+    }
+    void OpenSFTPWindow(tab.sessionId, tab.serverName + ' · SFTP')
+      .catch(e => toast.error(t('打开 SFTP 窗口失败'), errorText(e)))
+    return
+  }
   if (!sessions.sftpVisible) {
     sessions.sftpVisible = true
     sessions.rightPanel = panel
@@ -841,7 +889,7 @@ onBeforeUnmount(() => {
   <Teleport v-else-if="workspaceShielded" to="body">
     <div class="fixed inset-0 z-[2147483647] bg-slate-950" />
   </Teleport>
-  <UpdatePanel v-if="!isWebMode()" :suppressed="needsUnlock !== false || workspaceShielded" />
+  <UpdatePanel v-if="!isWebMode() && detachedMode !== 'detached-sftp'" :suppressed="needsUnlock !== false || workspaceShielded" />
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 
@@ -860,7 +908,8 @@ onBeforeUnmount(() => {
 
     <!-- 独立 SFTP 窗口模式 -->
     <div v-else-if="detachedMode === 'detached-sftp'" class="detached-workspace detached-sftp">
-      <SftpPanel v-if="sessions.activeTab && sessions.activeTab.kind !== 'serial'" :tab="sessions.activeTab" class="flex-1 w-full h-full min-h-0" />
+      <SftpWindow v-if="fileWindow && sessions.activeTab && sessions.activeTab.kind !== 'serial'" :tab="sessions.activeTab" />
+      <SftpPanel v-else-if="sessions.activeTab && sessions.activeTab.kind !== 'serial'" :tab="sessions.activeTab" class="flex-1 w-full h-full min-h-0" />
     </div>
 
     <!-- 主壳 -->
@@ -909,6 +958,7 @@ onBeforeUnmount(() => {
           :show-session-context="mergedTerminals || settings.tabBarPlacement === 'side'"
           :online-count="onlineCount"
           :context-visible="sessions.sftpVisible"
+          :independent-sftp="independentSftp"
           :tab="sessions.activeTab"
           :session-tabs="sessions.tabs"
           :right-panel="sessions.rightPanel"
@@ -974,7 +1024,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <SftpPanel
-                  v-if="activeConnected && sessions.sftpVisible"
+                  v-if="activeConnected && sessions.sftpVisible && !independentSftp"
                   v-show="sessions.rightPanel === 'sftp'"
                   :key="activeConnected.clientId"
                   :tab="activeConnected"
@@ -1028,7 +1078,7 @@ onBeforeUnmount(() => {
     </AppLayout>
 
     <TerminalGroupMenu v-if="mergedTerminals && needsUnlock === false" ref="groupMenu" @rename="renameId = $event" />
-    <QuickConnectPanel v-if="needsUnlock === false" />
+    <QuickConnectPanel v-if="needsUnlock === false && detachedMode !== 'detached-sftp'" />
 
     <!-- 启动恢复确认框 -->
     <Dialog :close-on-overlay="false" :close-on-escape="false" :show-close="false" v-model="restorePromptVisible" :title="$t('恢复上次的会话')" :width="460" @close="cancelRestore">
@@ -1049,7 +1099,7 @@ onBeforeUnmount(() => {
       @duplicate-server="ui.requestDuplicateServer($event)"
       @clear-recent="commandStore.clear()"
     />
-    <ToastProvider />
+    <ToastProvider :top="fileWindow" />
   </div>
 </template>
 

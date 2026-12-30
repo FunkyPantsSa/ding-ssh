@@ -1187,6 +1187,11 @@ export class Settings {
     "sftpToTerminalSync": boolean;
 
     /**
+     * 桌面端使用独立双栏文件传输窗口
+     */
+    "independentSftp": boolean;
+
+    /**
      * 终端目录变化是否同步到 SFTP 面板，默认开启
      */
     "terminalToSftpSync": boolean;
@@ -1328,6 +1333,9 @@ export class Settings {
         if (!("sftpToTerminalSync" in $$source)) {
             this["sftpToTerminalSync"] = false;
         }
+        if (!("independentSftp" in $$source)) {
+            this["independentSftp"] = false;
+        }
         if (!("terminalToSftpSync" in $$source)) {
             this["terminalToSftpSync"] = false;
         }
@@ -1394,29 +1402,29 @@ export class Settings {
      */
     static createFrom($$source: any = {}): Settings {
         const $$createField11_0 = $$createType2;
-        const $$createField21_0 = $$createType8;
-        const $$createField22_0 = $$createType9;
-        const $$createField23_0 = $$createType10;
-        const $$createField30_0 = $$createType2;
-        const $$createField36_0 = $$createType11;
+        const $$createField22_0 = $$createType8;
+        const $$createField23_0 = $$createType9;
+        const $$createField24_0 = $$createType10;
+        const $$createField31_0 = $$createType2;
+        const $$createField37_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("logTraceTabs" in $$parsedSource) {
             $$parsedSource["logTraceTabs"] = $$createField11_0($$parsedSource["logTraceTabs"]);
         }
         if ("theme" in $$parsedSource) {
-            $$parsedSource["theme"] = $$createField21_0($$parsedSource["theme"]);
+            $$parsedSource["theme"] = $$createField22_0($$parsedSource["theme"]);
         }
         if ("appearance" in $$parsedSource) {
-            $$parsedSource["appearance"] = $$createField22_0($$parsedSource["appearance"]);
+            $$parsedSource["appearance"] = $$createField23_0($$parsedSource["appearance"]);
         }
         if ("fonts" in $$parsedSource) {
-            $$parsedSource["fonts"] = $$createField23_0($$parsedSource["fonts"]);
+            $$parsedSource["fonts"] = $$createField24_0($$parsedSource["fonts"]);
         }
         if ("lastOpenServers" in $$parsedSource) {
-            $$parsedSource["lastOpenServers"] = $$createField30_0($$parsedSource["lastOpenServers"]);
+            $$parsedSource["lastOpenServers"] = $$createField31_0($$parsedSource["lastOpenServers"]);
         }
         if ("debug" in $$parsedSource) {
-            $$parsedSource["debug"] = $$createField36_0($$parsedSource["debug"]);
+            $$parsedSource["debug"] = $$createField37_0($$parsedSource["debug"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

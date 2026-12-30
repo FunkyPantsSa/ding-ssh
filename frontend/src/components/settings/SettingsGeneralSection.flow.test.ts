@@ -89,3 +89,21 @@ it('updates existing option labels when switching languages without remounting',
   expect(wrapper.text()).toContain('左侧导航')
  } finally {wrapper.unmount();language.value='zh-CN';localStorage.removeItem('ding-ssh.language')}
 })
+
+it('opts into a separate SFTP window and rolls back on save failure', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const settings = useSettingsStore()
+  settings.loaded = true
+  const wrapper = mount(SettingsGeneralSection, {global: {plugins: [pinia]}})
+  const toggle = wrapper.get('[data-ui="independent-sftp"] [role=switch]')
+  expect(toggle.attributes('aria-checked')).toBe('false')
+  await toggle.trigger('click')
+  await flushPromises()
+  expect(settingsService.saveSettings).toHaveBeenCalledWith(expect.objectContaining({independentSftp: true}))
+  vi.mocked(settingsService.saveSettings).mockRejectedValueOnce(new Error('save failed'))
+  await toggle.trigger('click')
+  await flushPromises()
+  expect(toggle.attributes('aria-checked')).toBe('true')
+  wrapper.unmount()
+})
