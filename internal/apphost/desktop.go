@@ -129,9 +129,23 @@ func setupApplicationMenu(a *App, desktop *application.App) {
 		a.emit("menu:export-config")
 	})
 	fileMenu.AddSeparator()
-	fileMenu.Add(i18n.T("隐藏窗口")).SetAccelerator("CmdOrCtrl+W").OnClick(func(ctx *application.Context) {
-		if a.window != nil {
-			a.window.Hide()
+	// Only macOS reserves Command+W for the focused native window.
+	// Ctrl+W must still reach line editors in a focused PTY on other systems.
+	hide := fileMenu.Add(i18n.T("隐藏窗口"))
+	if runtime.GOOS == "darwin" {
+		hide.SetAccelerator("CmdOrCtrl+W")
+	}
+	hide.OnClick(func(ctx *application.Context) {
+		w := desktop.Window.Current()
+		if w == nil {
+			return
+		}
+		if w.Name() == "main" {
+			w.Hide()
+			return
+		}
+		if strings.HasPrefix(w.Name(), "terminal-") || strings.HasPrefix(w.Name(), "sftp-") || strings.HasPrefix(w.Name(), "files-") {
+			w.Close()
 		}
 	})
 

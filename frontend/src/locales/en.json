@@ -2268,6 +2268,7 @@
   "SFTP 需要已连接的远端会话": "SFTP requires an active SSH connection",
   "上级目录": "Parent folder",
   "会话已断开，请在终端重新连接": "Disconnected. Reconnect in the terminal.",
+  "恢复工作区失败": "Could not restore the workspace",
   "传输历史": "History",
   "无法更新传输历史": "Could not update transfer history",
   "本地传输历史不可用": "Local transfer history unavailable",

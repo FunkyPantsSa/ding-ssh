@@ -534,4 +534,32 @@ it.each([
     height.mockRestore()
   }
   expect(frame.size).toBe(0)
+}, 30000)
+
+it.each(['ssh', 'local'] as const)('reopens the existing %s PTY after reload and ends it only on an explicit close', async kind => {
+  mocks.webMode = false
+  const sessions = useSessionsStore()
+  const tab = kind === 'local' ? sessions.openLocalTab() : sessions.openTab(node)
+  tab.sessionId = 'live'
+  tab.recovered = true
+  tab.status = 'connected'
+  vi.mocked(AttachDesktopSession).mockResolvedValue({sessionId:'live',server:'original'})
+  const attach = () => mount(TerminalView, {props:{tab}, global:{stubs:{TerminalConnectionOverlay:true, TerminalSudoPopover:true, TerminalCompletionPanel:true, TerminalContextMenu:true, TerminalTransferOverlay:true}}})
+  wrapper = attach()
+  await flushPromises()
+  expect(AttachDesktopSession).toHaveBeenCalledExactlyOnceWith('live')
+  expect(tab.recovered).toBe(false)
+  expect(mocks.snapshot).toBeTypeOf('function')
+  wrapper.unmount()
+  expect(sshService.disconnect).not.toHaveBeenCalled()
+  tab.recovered = true
+  wrapper = attach()
+  await flushPromises()
+  expect(AttachDesktopSession).toHaveBeenCalledTimes(2)
+  expect(sshService.connect).not.toHaveBeenCalled()
+  expect(sshService.connectLocal).not.toHaveBeenCalled()
+  sessions.closeTab(tab.clientId, true)
+  wrapper.unmount()
+  wrapper = undefined
+  expect(sshService.disconnect).toHaveBeenCalledExactlyOnceWith('live')
 })

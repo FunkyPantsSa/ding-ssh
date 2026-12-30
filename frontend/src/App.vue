@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import {paneDropTarget} from './panes/drop'
 import {ResolveAppClose, GetDesktopSession, OpenSFTPWindow} from './services/backend'
+import {openWorkspace} from './services/workspace'
+import {isDesktop} from './services/desktop-environment'
 import {GetWebSessions} from './services/backend'
 import {isWebMode} from './services/web-runtime'
 import UpdatePanel from './components/UpdatePanel.vue'
@@ -661,14 +663,14 @@ const closeTabShortcut = {
   },
 }
 
-useHotkeys(detachedMode.value === 'detached-sftp' ? [
+useHotkeys(detachedMode.value ? [
   {...hotkeyById('close-tab'), keys: 'Mod+W', run: event => { event.preventDefault(); void WindowClose() }},
 ] : [
   {...hotkeyById('command-palette'), enabled: () => needsUnlock.value === false, run: (event) => { event.preventDefault(); ui.cmdOpen ? closeCmd() : openCmd() }},
   {...hotkeyById('close-overlay'), run: () => { closeCmd(); ui.closeTerminalSidebar() }},
   closeTabShortcut,
-  // Keep the previous shortcut when the native window menu doesn't consume it.
-  ...(closeTabShortcut.keys === 'Mod+W' ? [] : [{...closeTabShortcut, keys: 'Mod+W'}]),
+  // Desktop macOS reserves Command+W for the focused native window.
+  ...(isWebMode() && closeTabShortcut.keys !== 'Mod+W' ? [{...closeTabShortcut, keys: 'Mod+W'}] : []),
   ...Array.from({length: 9}, (_, index) => ({
     ...hotkeyById(`switch-tab-${index + 1}`),
     enabled: () => sessions.tabs.length > index,
@@ -767,6 +769,23 @@ async function maybeRestoreLastServers() {
     if (sessions.tabs.length) ui.showWorkspace()
     return
   }
+  if (isDesktop()) {
+    try {
+      stopWorkspace = await openWorkspace(sessions, servers.servers, canRestore)
+    } catch (error) {
+      if (canRestore()) toast.error(t('恢复工作区失败'), errorText(error))
+    }
+    if (!canRestore()) {
+      afterUnlock(maybeRestoreLastServers)
+      return
+    }
+    if (!stopWorkspace) return
+    if (sessions.tabs.length) {
+      ui.showWorkspace()
+      scheduleSyncOpenServers()
+      return
+    }
+  }
   if (!settings.loaded || !settings.autoLoginLastServer) return
   try {
     if (sessionStorage.getItem(RESTORE_PROMPT_SESSION_KEY) === '1') return
@@ -807,13 +826,32 @@ function markRestorePromptSettled() {
   }
 }
 
+let stopWorkspace: (() => void) | undefined
+let disposedWorkspace = false
+onBeforeUnmount(() => {
+  disposedWorkspace = true
+  stopWorkspace?.()
+})
+
+function canRestore() {
+  return !disposedWorkspace && !workspaceShielded.value && needsUnlock.value === false
+}
+
+function afterUnlock(initialize: () => Promise<void>) {
+  if (disposedWorkspace) return
+  if (canRestore()) return initialize()
+  const stop = watch(canRestore, ready => {
+    if (ready) { stop(); void initialize() }
+  })
+  stopWorkspace = stop
+}
+
 async function loadUnlockedWorkspace(serialEnabled?: boolean) {
   await settings.load()
   const loading = [servers.load()]
   if (serialEnabled && !detachedMode.value && !isWebMode()) loading.push(useSerialProfilesStore().init())
   await Promise.allSettled(loading)
-  if (detachedMode.value) await initializeDetached()
-  else await maybeRestoreLastServers()
+  await afterUnlock(detachedMode.value ? initializeDetached : maybeRestoreLastServers)
 }
 
 onMounted(async () => {
@@ -823,6 +861,17 @@ onMounted(async () => {
   needsUnlock.value = needsSetup.value || !st.unlocked || st.needsUnlock || !!initializationError.value
   if (needsUnlock.value === false) await loadUnlockedWorkspace(st.serialEnabled)
   window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', onSchemeChange)
+})
+
+// A reload while already idle-locked is covered by the shared native lock.
+// Recheck the vault on its unlock notification, including from another window.
+watch(idleLocked, async (locked, wasLocked) => {
+  if (!wasLocked || locked || unlocking.value || !needsUnlock.value || needsSetup.value) return
+  const st = await getStartupSecurityStatus()
+  if (disposedWorkspace || idleLocked.value || unlocking.value || !needsUnlock.value ||
+      st.initializationError || !st.unlocked || st.needsUnlock) return
+  needsUnlock.value = false
+  await loadUnlockedWorkspace(st.serialEnabled)
 })
 
 async function doUnlock() {
@@ -891,7 +940,7 @@ onBeforeUnmount(() => {
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 
-    <div v-if="needsUnlock === null" aria-busy="true" />
+    <div v-if="needsUnlock === null || (needsUnlock && idleLocked)" aria-busy="true" />
     <AppUnlock v-else-if="needsUnlock" :setup-required="needsSetup" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
     <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->

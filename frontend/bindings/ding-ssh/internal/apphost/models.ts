@@ -225,8 +225,43 @@ export class UpdateInfo {
     }
 }
 
+export class WorkspaceSnapshot {
+    "epoch": number;
+    "layout": string;
+    "sessions": DesktopSession[];
+
+    /** Creates a new WorkspaceSnapshot instance. */
+    constructor($$source: Partial<WorkspaceSnapshot> = {}) {
+        if (!("epoch" in $$source)) {
+            this["epoch"] = 0;
+        }
+        if (!("layout" in $$source)) {
+            this["layout"] = "";
+        }
+        if (!("sessions" in $$source)) {
+            this["sessions"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceSnapshot {
+        const $$createField2_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sessions" in $$parsedSource) {
+            $$parsedSource["sessions"] = $$createField2_0($$parsedSource["sessions"]);
+        }
+        return new WorkspaceSnapshot($$parsedSource as Partial<WorkspaceSnapshot>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = models$0.ServerNode.createFrom;
 const $$createType1 = models$0.SFTPEntry.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = updater$0.Manifest.createFrom;
+const $$createType4 = DesktopSession.createFrom;
+const $$createType5 = $Create.Array($$createType4);

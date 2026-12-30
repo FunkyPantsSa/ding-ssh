@@ -43,6 +43,7 @@ type serialLifecycle interface {
 
 // App 是 Wails 绑定到前端的应用对象。
 type App struct {
+	workspace            desktopWorkspace
 	serial               serialLifecycle
 	recordings           *recording.Service
 	stopRecordingMonitor func()

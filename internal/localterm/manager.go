@@ -137,6 +137,22 @@ func (m *Manager) SessionInfo(id string) (models.SessionInfo, bool) {
 	return s.Info(), true
 }
 
+// List returns live PTYs without exposing process handles or input.
+func (m *Manager) List() []models.SessionInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.SessionInfo, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if !closed {
+			out = append(out, s.Info())
+		}
+	}
+	return out
+}
+
 // SessionName reports the shell actually started for this session.
 func (m *Manager) SessionName(sessionID string) string {
 	s, err := m.get(sessionID)

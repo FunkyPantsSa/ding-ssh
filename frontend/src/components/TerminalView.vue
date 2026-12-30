@@ -921,7 +921,8 @@ async function connect(keepBuffer = false): Promise<boolean> {
  * @param keepBuffer 重连时保留已有缓冲区，并在新会话输出前追加分隔行。
  */
 async function doConnect(keepBuffer = false): Promise<boolean> {
-  const attaching = !!props.tab.attached || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
+  const attachingDesktop = props.tab.attached || props.tab.recovered
+  const attaching = !!attachingDesktop || (isWebMode() && !!props.tab.sessionId && (props.tab.status === 'connected' || terminalStream?.wasTakenOver?.() === true))
   if (!reconnectMode.value) cancelAutoReconnect()
   sudo.reset()
   resetTransfer()
@@ -1043,12 +1044,11 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     const isLocal = props.tab.kind === 'local'
     const node = props.tab.node
     const target = !attaching && !isLocal ? sessions.targetFor(node, props.tab.sshTarget?.scopeId ?? props.tab.clientId) : undefined
-    const result = props.tab.attached ? await AttachDesktopSession(sid) : attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
+    const result = attachingDesktop ? await AttachDesktopSession(sid) : attaching ? await AttachWebSession(sid, term?.cols ?? 80, term?.rows ?? 24) : isLocal
       ? await sshService.connectLocal(sid, term?.cols ?? 80, term?.rows ?? 24)
       : await sshService.connect(sid, node, term?.cols ?? 80, term?.rows ?? 24, props.tab.securityPrompts !== false)
     if (disposed) {
-      const keepSession = props.tab.attached || (isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId))
-      if (!props.tab.attached) void (keepSession ? DetachWebSession(result.sessionId) : sshService.disconnect(result.sessionId)).catch(() => {})
+      releaseView(result.sessionId)
       return false
     }
     if (target) sessions.updateTarget(props.tab.clientId, target)
@@ -1057,6 +1057,7 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     openStream(result.sessionId, result.terminalGeneration)
     // Honor an SSH exit or transport loss delivered before Connect returned.
     if (props.tab.status === 'connecting') sessions.setStatus(props.tab.clientId, 'connected', '')
+    props.tab.recovered = false
     if (!attaching) recordConnection()
     if (!isLocal && !props.tab.attached) await setupZmodem(result.sessionId)
     fit()
@@ -1470,6 +1471,17 @@ watch(
 
 watch(() => settings.uiScale, () => layout.request({renderer: true}))
 
+// Only a removed tab ends the PTY. A WebView reload unmounts a view while
+// its owner is still in the store. Detached views never own the connection.
+function releaseView(id: string) {
+  if (props.tab.attached) return
+  if (!sessions.tabs.some(tab => tab.clientId === props.tab.clientId)) {
+    void sshService.disconnect(id).catch(() => {})
+  } else if (isWebMode()) {
+    void DetachWebSession(id).catch(() => {})
+  }
+}
+
 onBeforeUnmount(() => {
   container.value?.removeEventListener('pointerdown', onUserSelection, true)
   window.removeEventListener('keydown', onSearchShortcut, true)
@@ -1491,10 +1503,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('click', onWindowClick)
   zmodem?.dispose()
   disableWebGL()
-  if (props.tab.sessionId && !props.tab.attached) {
-    const keepSession = props.tab.attached || (isWebMode() && sessions.tabs.some(tab => tab.clientId === props.tab.clientId))
-    void (keepSession ? DetachWebSession(props.tab.sessionId) : sshService.disconnect(props.tab.sessionId)).catch(() => {})
-  }
+  if (props.tab.sessionId) releaseView(props.tab.sessionId)
   // 补写挂起的半行（没有换行结尾的最后一段输出，否则会随终端一起丢掉）
   if (term) {
     const tail = colorize.flush()

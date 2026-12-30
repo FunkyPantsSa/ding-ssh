@@ -28,5 +28,6 @@ export {
     IdleLockState,
     LocalDirectory,
     SSHImportChoice,
-    UpdateInfo
+    UpdateInfo,
+    WorkspaceSnapshot
 } from "./models.js";
