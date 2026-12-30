@@ -30,8 +30,8 @@ func (s *SFTPService) SftpRename(ctx context.Context, sessionID, oldPath, newPat
 	return s.app.SftpRename(ctx, sessionID, oldPath, newPath)
 }
 
-func (s *SFTPService) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string) error {
-	return s.app.SftpUpload(ctx, sessionID, localPath, remotePath)
+func (s *SFTPService) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string, expected *models.SFTPEntry) error {
+	return s.app.SftpUpload(ctx, sessionID, localPath, remotePath, expected)
 }
 
 func (s *SFTPService) SftpUploadFolder(ctx context.Context, sessionID, localDir, remoteDir string) error {

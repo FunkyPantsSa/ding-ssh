@@ -10,6 +10,7 @@ import type {ServerSessionTab, TransferRecord} from '../../types'
 import {childPath, parentPath, type Side} from './files'
 
 export type Transfer = Omit<FileTransferRequest, 'id' | 'overwrite' | 'direction'> & {size: number; direction: TransferRecord['direction']}
+export type QueueAction = 'retry' | 'discard' | 'forget' | 'pause' | 'resume' | 'cancel'
 export interface Job extends Transfer {
   id: string
   overwrite: boolean
@@ -125,11 +126,9 @@ export function useTransferQueue(tab: ServerSessionTab, refresh: (side: Side, di
     }
   }
 
-  async function control(job: Job, cancel: boolean) {
+  async function control(job: Job, action: QueueAction) {
     if (job.busy || job.state === 'cancelling') return
     job.busy = true
-    const action = job.state === 'interrupted' ? (cancel ? 'discard' : 'retry')
-      : cancel ? 'cancel' : job.state === 'paused' ? 'resume' : 'pause'
     try {
       await ControlFileTransfer(session, job.id, action)
       await sync()

@@ -95,7 +95,8 @@ beforeEach(() => {
   })
   mocks.control.mockImplementation(async (_: string, id: string, action: string) => {
     const job = tasks.find(item => item.request.id === id)!
-    if (action === 'cancel' || action === 'discard') finish(job, 'cancelled')
+    if (action === 'forget') tasks = tasks.filter(item => item !== job)
+    else if (action === 'cancel' || action === 'discard') finish(job, 'cancelled')
     else job.state = action === 'pause' ? 'paused' : 'running'
   })
 })
@@ -268,6 +269,7 @@ it('gets live scanning and transfer progress after reopening without re-enqueuin
 it.each([
   {label: '恢复传输', action: 'retry'},
   {label: '清理断点', action: 'discard'},
+  {label: '仅移除任务记录', action: 'forget'},
 ])('requires confirmation for $action and addresses the interrupted job by ID', async ({label, action}) => {
   const view = await open()
   const job = task({
@@ -289,6 +291,7 @@ it.each([
   expect(prompt.text()).toContain('/home/one.txt')
   expect(prompt.text()).toContain('/srv/test/one.txt')
   expect(prompt.text()).toContain('connection lost')
+  if (action === 'forget') expect(prompt.text()).toContain('保留所有文件和临时文件')
   await prompt.get('footer button').trigger('click')
   expect(mocks.control).not.toHaveBeenCalled()
   await view.get(button).trigger('click')

@@ -5,16 +5,21 @@ import (
 	"errors"
 	"io"
 	"path"
+
+	"ding-ssh/internal/models"
 )
 
 // SftpUploadReader streams browser uploads through the existing progress,
 // cancellation and atomic-publication machinery without a local staging file.
-func (m *Manager) SftpUploadReader(ctx context.Context, sessionID, remotePath string, size int64, reader io.Reader) error {
+func (m *Manager) SftpUploadReader(ctx context.Context, sessionID, remotePath string, size int64, reader io.Reader, expected *models.SFTPEntry) error {
 	client, err := m.SftpClient(sessionID)
 	if err != nil {
 		return err
 	}
 	if err = client.MkdirAll(path.Dir(remotePath)); err != nil {
+		return err
+	}
+	if err = checkUploadTarget(client, remotePath, expected); err != nil {
 		return err
 	}
 	temp, dst, err := openRemoteTempFile(client, remotePath)
@@ -43,7 +48,7 @@ func (m *Manager) SftpUploadReader(ctx context.Context, sessionID, remotePath st
 	if err = dst.Close(); err != nil {
 		return err
 	}
-	if err = replaceRemoteFile(client, temp, remotePath); err != nil {
+	if err = publishUpload(client, temp, remotePath, expected); err != nil {
 		return err
 	}
 	committed = true

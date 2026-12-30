@@ -7,6 +7,7 @@ import {t as translate} from '../i18n'
 
 import {copyText as ClipboardSetText} from '../utils/clipboard'
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch} from 'vue'
+import UploadOverwriteDialog from './sftp/UploadOverwriteDialog.vue'
 import Icon from './Icon.vue'
 import {sortDirectory as sortEntries} from './sftp/files'
 import {useFileRows} from './sftp/useFileRows'
@@ -526,7 +527,7 @@ function newTransferItem(direction: 'upload' | 'download', name: string): Transf
 }
 
 /** 传输结束时写入历史记录（成功 / 失败 / 取消都会记一条）。 */
-function recordHistory(t: TransferItem, cancelled: boolean) {
+function recordHistory(t: TransferItem, cancelled: boolean, serverName: string, host: string) {
   const finishedAt = t.finishedAt || Date.now()
   const durationMs = Math.max(0, finishedAt - t.startedAt)
   const record: TransferRecord = {
@@ -539,8 +540,8 @@ function recordHistory(t: TransferItem, cancelled: boolean) {
     finishedAt,
     durationMs,
     avgBytesPerSec: durationMs > 0 ? (t.transferred * 1000) / durationMs : 0,
-    serverName: props.tab.serverName,
-    host: props.tab.host,
+    serverName,
+    host,
     remotePath: t.remotePath,
     localPath: t.localPath,
     status: t.error ? (cancelled ? 'cancelled' : 'error') : 'done',
@@ -557,6 +558,7 @@ async function runTransfer(
   task: () => Promise<void>,
 ) {
   if (transfers.value.some((t) => t.direction === direction && t.name === name && !t.done)) return
+  const {serverName, host} = props.tab
   const t = reactive(newTransferItem(direction, name))
   t.remotePath = paths.remotePath
   t.localPath = paths.localPath
@@ -579,7 +581,7 @@ async function runTransfer(
   }
   // 取消的判定：错误文案由后端在取消时给出「已取消」
   if (t.error && t.error.includes(translate("已取消"))) cancelled = true
-  const recordId = recordHistory(t, cancelled)
+  const recordId = recordHistory(t, cancelled, serverName, host)
   if (direction === 'download' && !t.error && t.localPath && !isWebMode()) {
     const target = t.localPath
     toast.show(translate('下载完成'), {
@@ -609,84 +611,79 @@ async function runTransfer(
   transferTimers.add(timer)
 }
 
+const dragOver = ref(false)
+const dropTarget = computed(() => 'sftp-drop-' + props.tab.clientId)
+let disposeFileDrop: (() => void) | undefined
+const overwrite = shallowRef<InstanceType<typeof UploadOverwriteDialog>>()
+let connection = 0
+watch([() => props.tab.sessionId, () => props.tab.status, () => props.tab.createdAt], () => {
+  connection++
+  overwrite.value?.cancel()
+}, {flush: 'sync'})
+
+// Capture before opening a picker or checking a dropped path. Terminal directory
+// sync may move the visible panel while the batch is still running.
+function beginUpload() {
+  const {sessionId, status} = props.tab
+  if (!sessionId || status !== 'connected' || !canWrite()) return
+  const version = connection
+  const dir = path.value
+  const current = () => !disposed && version === connection
+  return async (files: (string | File)[], kind: 'file' | 'folder' | 'drop') => {
+    for (const file of files) {
+      if (!current()) return
+      const localPath = typeof file === 'string' ? file : file.name
+      const name = typeof file === 'string' ? file.split(file.startsWith('/') ? '/' : /[\\/]/).filter(Boolean).pop() : file.name
+      if (!name) continue
+      const remotePath = joinPath(dir, typeof file === 'string' ? name : file.webkitRelativePath || name)
+      try {
+        const folder = typeof file === 'string' && (kind === 'folder' ||
+          (kind === 'drop' && await sshService.localPathIsDir(file)))
+        if (!current()) return
+        const expected = await overwrite.value!.check(sessionId, remotePath, current, folder)
+        if (expected === false || !current()) continue
+        await runTransfer('upload', name, {remotePath, localPath}, () => {
+          if (typeof file !== 'string') return uploadBrowserFile(sessionId, remotePath, file, expected)
+          if (folder) return sshService.sftpUploadFolder(sessionId, file, dir)
+          return sshService.sftpUpload(sessionId, file, remotePath, expected)
+        })
+      } catch (e) {
+        if (current()) toast.error(translate('上传失败'), remotePath + ' · ' + sftpError(e))
+      }
+    }
+  }
+}
+
 async function upload() {
-  if (!canWrite()) return
-  if (isWebMode()) return uploadWebFiles(await chooseBrowserFiles({multiple: true}))
-  const files = await sshService.selectLocalFiles()
-  if (!files.length) return
-  for (const localPath of files) {
-    const name = localPath.split(/[/\\]/).pop() || 'file'
-    const remotePath = joinPath(path.value, name)
-    await runTransfer('upload', name, {remotePath, localPath}, () =>
-      sshService.sftpUpload(props.tab.sessionId, localPath, remotePath),
-    )
-  }
+  const send = beginUpload()
+  if (send) await send(isWebMode() ? await chooseBrowserFiles({multiple: true}) : await sshService.selectLocalFiles(), 'file')
 }
 
-// 上传文件夹：选择本地文件夹后整体递归上传到当前远端目录，
-// 后端保留文件夹名（当前目录/<本地文件夹名>/...），整条传输显示一个聚合进度。
 async function uploadFolder() {
-  if (!canWrite()) return
-  if (!props.tab.sessionId) return
-  if (isWebMode()) return uploadWebFiles(await chooseBrowserFiles({directory: true, multiple: true}))
+  const send = beginUpload()
+  if (!send) return
+  if (isWebMode()) return send(await chooseBrowserFiles({directory: true, multiple: true}), 'folder')
   const localDir = await sshService.selectLocalFolder()
-  if (!localDir) return
-  const name = localDir.split(/[/\\]/).filter(Boolean).pop() || 'folder'
-  await runTransfer('upload', name, {remotePath: joinPath(path.value, name), localPath: localDir}, () =>
-    sshService.sftpUploadFolder(props.tab.sessionId, localDir, path.value),
-  )
-}
-
-async function uploadWebFiles(files: File[]) {
-  if (!canWrite() || !props.tab.sessionId) return
-  for (const file of files) {
-    const name = file.webkitRelativePath || file.name
-    const remotePath = joinPath(path.value, name)
-    await runTransfer('upload', file.name, {remotePath, localPath: file.name}, () => uploadBrowserFile(props.tab.sessionId, remotePath, file))
-  }
+  if (localDir) await send([localDir], 'folder')
 }
 
 function onBrowserDrop(event: DragEvent) {
   dragOver.value = false
-  if (isWebMode() && event.dataTransfer?.files.length) void uploadWebFiles(Array.from(event.dataTransfer.files))
+  if (isWebMode() && event.dataTransfer?.files.length) void beginUpload()?.(Array.from(event.dataTransfer.files), 'drop')
 }
 
-// 拖拽上传：Wails 文件拖放事件拿到本地路径数组，逐个上传到当前目录。
-// 路径是文件夹时走递归上传（保留文件夹名），是文件时沿用原来的单文件上传。
-const dragOver = ref(false)
-const dropTarget = computed(() => 'sftp-drop-' + props.tab.clientId)
-let disposeFileDrop: (() => void) | undefined
-
 async function uploadPaths(localPaths: string[]) {
-  if (!canWrite()) return
-  if (!props.tab.sessionId || !localPaths.length) return
-  for (const localPath of localPaths) {
-    let isDir = false
-    try {
-      isDir = await sshService.localPathIsDir(localPath)
-    } catch {
-      // 路径不可访问：按文件交给后端，传输时报错会如实展示
-    }
-    const name = localPath.split(/[/\\]/).filter(Boolean).pop() || 'file'
-    if (isDir) {
-      await runTransfer('upload', name, {remotePath: joinPath(path.value, name), localPath}, () =>
-        sshService.sftpUploadFolder(props.tab.sessionId, localPath, path.value),
-      )
-    } else {
-      const remotePath = joinPath(path.value, name)
-      await runTransfer('upload', name, {remotePath, localPath}, () =>
-        sshService.sftpUpload(props.tab.sessionId, localPath, remotePath),
-      )
-    }
-  }
+  await beginUpload()?.(localPaths, 'drop')
 }
 
 async function download(entry: SFTPEntry) {
   if (isWebMode()) { downloadBrowserFile(props.tab.sessionId, entry.path); return }
+  const {sessionId} = props.tab
+  const version = connection
   const localPath = await sshService.selectSavePath(entry.name)
-  if (!localPath) return
+  if (!localPath || disposed || version !== connection) return
   await runTransfer('download', entry.name, {remotePath: entry.path, localPath}, () =>
-    sshService.sftpDownload(props.tab.sessionId, entry.path, localPath),
+    sshService.sftpDownload(sessionId, entry.path, localPath),
   )
 }
 
@@ -846,6 +843,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="tool sftp-panel" data-ui="context-panel" data-keyboard-nav="grid" @keydown="onKeydown">
+    <UploadOverwriteDialog ref="overwrite" :server="tab.serverName || tab.host" />
     <Dialog :model-value="!!folderOverwrite" :title="$t('目标文件夹已存在')" :width="440"
             initial-focus="[data-sftp-overwrite-cancel]" footer-navigation @close="folderOverwrite = undefined">
       <p class="text-sm leading-relaxed">{{ $t('继续下载会覆盖同名文件，并保留文件夹里的其他文件。') }}</p>

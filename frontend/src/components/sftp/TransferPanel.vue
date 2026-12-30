@@ -6,19 +6,22 @@ import type {TransferRecord} from '../../types'
 import Icon from '../Icon.vue'
 import {Button, Dialog} from '../ui'
 import {bytes, childPath, dateTime, parentPath} from './files'
-import type {Job} from './useTransferQueue'
+import type {Job, QueueAction} from './useTransferQueue'
 
 const props = defineProps<{jobs: Job[]; history: TransferRecord[]; connected: boolean}>()
 const historyVisible = defineModel<boolean>('historyVisible')
 const collapsed = defineModel<boolean>('collapsed')
-const emit = defineEmits<{control: [job: Job, cancel: boolean]; retry: [record: TransferRecord]; reveal: [record: TransferRecord]}>()
-const recovery = ref<{job: Job; discard: boolean}>()
+const emit = defineEmits<{control: [job: Job, action: QueueAction]; retry: [record: TransferRecord]; reveal: [record: TransferRecord]}>()
+type RecoveryAction = 'retry' | 'discard' | 'forget'
+const recovery = ref<{job: Job; action: RecoveryAction}>()
+const recoveryTitle = computed(() => recovery.value?.action === 'forget' ? t('仅移除任务记录')
+  : recovery.value?.action === 'discard' ? t('清理断点') : t('恢复传输'))
 function confirmRecovery() {
   if (!recovery.value) return
-  const {job, discard} = recovery.value
+  const {job, action} = recovery.value
   const current = props.jobs.find(item => item.id === job.id && item.state === 'interrupted')
   recovery.value = undefined
-  if (current && props.connected) emit('control', current, discard)
+  if (current && (props.connected || action === 'forget')) emit('control', current, action)
 }
 const rates = computed(() => {
   const result = {upload: 0, download: 0}
@@ -82,17 +85,19 @@ function destination(record: TransferRecord) {
           <span>{{ job.speed ? bytes(job.speed) + '/s' : '—' }}</span><span>{{ remaining(job) }}</span>
           <div v-if="job.state === 'interrupted'" class="actions">
             <Button variant="ghost" size="icon" :title="t('恢复传输')" :aria-label="t('恢复传输')" :disabled="job.busy || !connected"
-              @click="recovery = {job, discard: false}"><Icon name="play" :size="14" /></Button>
+              @click="recovery = {job, action: 'retry'}"><Icon name="play" :size="14" /></Button>
             <Button variant="ghost" size="icon" :title="t('清理断点')" :aria-label="t('清理断点')" :disabled="job.busy || !connected"
-              @click="recovery = {job, discard: true}"><Icon name="close" :size="15" /></Button>
+              @click="recovery = {job, action: 'discard'}"><Icon name="close" :size="15" /></Button>
+            <Button variant="ghost" size="icon" :title="t('仅移除任务记录')" :aria-label="t('仅移除任务记录')" :disabled="job.busy"
+              @click="recovery = {job, action: 'forget'}"><Icon name="minus" :size="15" /></Button>
           </div>
           <div v-else class="actions">
             <Button variant="ghost" size="icon" :aria-label="job.state === 'paused' ? t('继续') : t('暂停')"
-              :disabled="job.busy || job.state === 'waiting' || job.state === 'cancelling'" @click="$emit('control', job, false)">
+              :disabled="job.busy || job.state === 'waiting' || job.state === 'cancelling'" @click="$emit('control', job, job.state === 'paused' ? 'resume' : 'pause')">
               <Icon :name="job.state === 'paused' ? 'play' : 'pause'" :size="14" />
             </Button>
             <Button variant="ghost" size="icon" :aria-label="t('取消传输')" :disabled="job.busy || job.state === 'cancelling'"
-              @click="$emit('control', job, true)"><Icon name="close" :size="15" /></Button>
+              @click="$emit('control', job, 'cancel')"><Icon name="close" :size="15" /></Button>
           </div>
         </div>
       </template>
@@ -120,17 +125,18 @@ function destination(record: TransferRecord) {
       </template>
     </div>
     <Dialog :model-value="!!recovery" :width="450" @close="recovery = undefined"
-      :title="recovery?.discard ? t('清理断点') : t('恢复传输')">
+      initial-focus="[data-recovery-cancel]" :title="recoveryTitle">
       <template v-if="recovery">
         <p class="break-all">{{ t('本机') }} · {{ childPath(recovery.job.localDir, recovery.job.name) }}</p>
         <p class="break-all">{{ t('远端') }} · {{ childPath(recovery.job.remoteDir, recovery.job.name) }}</p>
         <p v-if="recovery.job.error" class="text-[var(--status-error)] break-all my-2">{{ errorText(recovery.job.error) }}</p>
-        <p>{{ recovery.discard ? t('将删除此任务的临时文件并移除断点，原目标保持不变。') : t('将校验服务器、源文件和临时文件。校验通过后继续传输，未开始的任务会从头传输。') }}</p>
+        <p v-if="recovery.action === 'forget'">{{ t('仅移除任务记录并释放路径，保留所有文件和临时文件。移除后无法继续此任务。') }}</p>
+        <p v-else>{{ recovery.action === 'discard' ? t('将删除此任务的临时文件并移除断点，原目标保持不变。') : t('将校验服务器、源文件和临时文件。校验通过后继续传输，未开始的任务会从头传输。') }}</p>
       </template>
       <template #footer>
-        <Button variant="ghost" @click="recovery = undefined">{{ t('取消') }}</Button>
-        <Button :variant="recovery?.discard ? 'danger' : 'primary'" :disabled="!connected" @click="confirmRecovery">
-          {{ recovery?.discard ? t('清理断点') : t('恢复传输') }}
+        <Button variant="ghost" data-recovery-cancel @click="recovery = undefined">{{ t('取消') }}</Button>
+        <Button :variant="recovery?.action === 'retry' ? 'primary' : 'danger'" :disabled="!connected && recovery?.action !== 'forget'" @click="confirmRecovery">
+          {{ recoveryTitle }}
         </Button>
       </template>
     </Dialog>
@@ -152,7 +158,7 @@ header>button[aria-pressed=true] span {background:var(--accent-weak-bg)}
 .body {overflow:auto;min-height:0;flex:1}
 .empty {height:100%;justify-content:center;gap:10px;color:var(--text-muted);font-size:12px}
 .row {display:grid;align-items:center;gap:12px;padding-inline:14px;font-size:12px;min-height:37px;border-bottom:1px solid var(--border-subtle);font-variant-numeric:tabular-nums;color:var(--text-secondary)}
-.queue {grid-template-columns:minmax(0,1.3fr) 66px minmax(100px,1fr) 148px 90px 74px 60px}
+.queue {grid-template-columns:minmax(0,1.3fr) 66px minmax(100px,1fr) 148px 90px 74px 90px}
 .history {grid-template-columns:minmax(0,1.25fr) 66px minmax(0,1fr) 85px 122px 70px 56px}
 .labels {position:sticky;top:0;background:var(--toolbar-bg);min-height:30px;font-size:11px;color:var(--text-muted);z-index:1}
 .labels span:last-child {text-align:center}
@@ -169,7 +175,7 @@ progress::-webkit-progress-bar {background:var(--border-default)}
 progress::-webkit-progress-value {background:var(--accent-bg);border-radius:var(--radius-pill)}
 @container (max-width: 820px) {
   .row {gap:6px;padding-inline:10px;font-size:11px}
-  .queue {grid-template-columns:minmax(0,1fr) 55px minmax(80px,1fr) 74px 55px 58px}
+  .queue {grid-template-columns:minmax(0,1fr) 55px minmax(80px,1fr) 74px 55px 90px}
   .history {grid-template-columns:minmax(0,1fr) 55px minmax(0,1fr) 68px 60px 50px}
   .amount,.date {display:none}
 }

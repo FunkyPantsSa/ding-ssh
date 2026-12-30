@@ -665,10 +665,14 @@ const transferNotifyInterval = 100 * time.Millisecond
 // SftpUpload 上传本地文件到远程路径，过程中通过 sftp:transfer:{sessionID} 上报进度。
 // 传输注册到取消表，用户可通过 SftpCancelTransfer 取消。
 func (m *Manager) SftpUpload(sessionID, localPath, remotePath string) error {
-	return m.sftpUpload(sessionID, localPath, remotePath, nil)
+	return m.SftpUploadChecked(sessionID, localPath, remotePath, nil)
 }
 
-func (m *Manager) sftpUpload(sessionID, localPath, remotePath string, job *fileJob) error {
+func (m *Manager) SftpUploadChecked(sessionID, localPath, remotePath string, expected *models.SFTPEntry) error {
+	return m.sftpUpload(sessionID, localPath, remotePath, nil, expected)
+}
+
+func (m *Manager) sftpUpload(sessionID, localPath, remotePath string, job *fileJob, expected *models.SFTPEntry) error {
 	start := time.Now()
 	logx.Debugf("[sshx] 开始上传文件: session=%s local=%s remote=%s", sessionID, localPath, remotePath)
 	transfer, err := m.startFileCopy(sessionID, "upload", filepath.Base(localPath), job)
@@ -677,6 +681,13 @@ func (m *Manager) sftpUpload(sessionID, localPath, remotePath string, job *fileJ
 	}
 	defer m.endFileCopy(transfer)
 	ctx, client := transfer.ctx, transfer.client
+	if job == nil {
+		if err := checkUploadTarget(client, remotePath, expected); err != nil {
+			return err
+		}
+	} else if job.request.Overwrite {
+		expected = job.request.Expected
+	}
 	src, err := os.Open(localPath)
 	if err != nil {
 		return fmt.Errorf(i18n.T("打开本地文件失败: %w"), err)
@@ -709,7 +720,7 @@ func (m *Manager) sftpUpload(sessionID, localPath, remotePath string, job *fileJ
 		_ = client.Remove(tempPath)
 		return fmt.Errorf(i18n.T("上传失败: %w"), err)
 	}
-	if err := job.publishRemote(client, tempPath, remotePath); err != nil {
+	if err := publishUpload(client, tempPath, remotePath, expected); err != nil {
 		_ = client.Remove(tempPath)
 		return fmt.Errorf(i18n.T("上传失败: %w"), err)
 	}
@@ -818,12 +829,8 @@ func (m *Manager) sftpUploadFolder(sessionID, localDir, remoteDir string, job *f
 			return err
 		}
 	}
-	// 远端目标目录整体创建（已存在时 MkdirAll 不报错）。
-	mkdir := client.MkdirAll
-	if job != nil {
-		mkdir = client.Mkdir
-	}
-	if err := mkdir(root); err != nil {
+	// Never merge an unconfirmed directory, even if it appeared during scanning.
+	if err := client.Mkdir(root); err != nil {
 		return fmt.Errorf(i18n.T("创建远端目录失败: %w"), err)
 	}
 
@@ -1210,7 +1217,7 @@ func dirBytesContext(ctx context.Context, root string) (int64, error) {
 }
 
 // uploadFolderTree 深度优先遍历本地文件夹：
-//   - 目录：在远端对应路径 MkdirAll（父目录先于子项被访问，天然满足自底向上的依赖）；
+//   - 目录：在远端对应路径 Mkdir（父目录先于子项被访问，天然满足自底向上的依赖）；
 //   - 常规文件：逐一流式上传，字节数累计进 transferred（整条文件夹传输共用一个计数器）。
 //
 // 符号链接 / 设备等非常规条目一律跳过，避免链接循环或意外传输。
@@ -1241,7 +1248,7 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 				}
 			}
 			logx.Debugf("[sshx] 上传文件夹: 创建远端目录 remote=%s", dir)
-			return client.MkdirAll(dir)
+			return client.Mkdir(dir)
 		}
 		if !d.Type().IsRegular() {
 			return nil
@@ -1293,7 +1300,7 @@ func (m *Manager) uploadFolderTree(ctx context.Context, client *sftp.Client, loc
 				return err
 			}
 		}
-		if err := replaceRemoteFile(client, tempPath, remotePath); err != nil {
+		if err := publishUpload(client, tempPath, remotePath, nil); err != nil {
 			_ = client.Remove(tempPath)
 			return fmt.Errorf(i18n.T("发布远程文件失败: %w"), err)
 		}

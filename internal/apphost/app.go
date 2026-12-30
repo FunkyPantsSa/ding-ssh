@@ -379,6 +379,11 @@ func (a *App) shutdown() {
 	if a.manager != nil {
 		a.manager.CloseAll()
 		a.fileQueue.workers.Wait()
+		a.fileQueue.mu.Lock()
+		if err := a.flushPendingHistoryLocked(); err != nil {
+			logx.Warnf("flush transfer history: %v", err)
+		}
+		a.fileQueue.mu.Unlock()
 		logx.Debugf("[apphost] SSH 会话与隧道已全部关闭")
 	}
 	if a.recordings != nil {
@@ -928,14 +933,25 @@ func (a *App) SelectSavePath(defaultName string) (string, error) {
 	return path, nil
 }
 
+// SftpUploadTarget returns an uncached snapshot for explicit replacement confirmation.
+func (a *App) SftpUploadTarget(ctx context.Context, sessionID, target string) (*models.SFTPEntry, error) {
+	if err := a.validateSFTPWindowPath(ctx, sessionID, target, true, true); err != nil {
+		return nil, err
+	}
+	if err := a.ensureUnlocked(); err != nil {
+		return nil, err
+	}
+	return a.manager.SftpUploadTarget(sessionID, target)
+}
+
 // SftpUpload 上传本地文件到远程路径（含进度事件）。
-func (a *App) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string) error {
+func (a *App) SftpUpload(ctx context.Context, sessionID, localPath, remotePath string, expected *models.SFTPEntry) error {
 	if err := a.validateSFTPWindowPath(ctx, sessionID, remotePath, true, true); err != nil {
 		return err
 	}
 	start := time.Now()
 	logx.Infof("[apphost] SFTP 上传开始: session=%s local=%q remote=%q", sessionID, localPath, remotePath)
-	if err := a.manager.SftpUpload(sessionID, localPath, remotePath); err != nil {
+	if err := a.manager.SftpUploadChecked(sessionID, localPath, remotePath, expected); err != nil {
 		logx.Errorf("[apphost] SFTP 上传失败: session=%s local=%s remote=%s err=%v", sessionID, localPath, remotePath, err)
 		return err
 	}

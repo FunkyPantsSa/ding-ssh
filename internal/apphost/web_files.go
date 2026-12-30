@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -40,7 +41,15 @@ func WebFileHandler(f *WebFacade) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxWebUploadBytes)
-		err = f.app.manager.SftpUploadReader(r.Context(), id, target, r.ContentLength, r.Body)
+		var expected *models.SFTPEntry
+		if raw := r.Header.Get("X-Ding-Upload-Expected"); raw != "" {
+			data, decodeErr := url.PathUnescape(raw)
+			if decodeErr != nil || json.Unmarshal([]byte(data), &expected) != nil || expected == nil || expected.Path != target || expected.Revision == "" {
+				webFileError(w, errors.New("invalid upload confirmation"), http.StatusBadRequest)
+				return
+			}
+		}
+		err = f.app.manager.SftpUploadReader(r.Context(), id, target, r.ContentLength, r.Body, expected)
 		if err != nil {
 			status := http.StatusBadRequest
 			var maxErr *http.MaxBytesError

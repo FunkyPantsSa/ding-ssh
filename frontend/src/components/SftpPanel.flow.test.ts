@@ -20,6 +20,7 @@ vi.mock('../services/ssh', () => ({
     sftpCancelTransfer: vi.fn().mockResolvedValue(undefined),
     selectLocalFiles: vi.fn(),
     sftpUpload: vi.fn(),
+    sftpUploadTarget: vi.fn().mockResolvedValue(null),
     sftpDownload: vi.fn(),
     sftpDownloadFolder: vi.fn(),
     sftpFolderDownloadDestination: vi.fn(),
@@ -448,7 +449,7 @@ it('uploads a native file drop only in its target SFTP pane', async () => {
   }
   await flushPromises()
 
-  expect(sshService.sftpUpload).toHaveBeenCalledExactlyOnceWith('sess-2', '/test/upload.txt', '/other/upload.txt')
+  expect(sshService.sftpUpload).toHaveBeenCalledExactlyOnceWith('sess-2', '/test/upload.txt', '/other/upload.txt', null)
   first.unmount()
   second.unmount()
 })
@@ -509,5 +510,46 @@ it('shows loading rather than an empty directory until the first response arrive
   expect(wrapper.text()).not.toContain('空目录')
   resolve([]); await flushPromises()
   expect(wrapper.text()).toContain('空目录')
+  wrapper.unmount()
+})
+
+it.each(['navigate', 'disconnect', 'close'])('binds the whole upload batch to its initial pane and directory on %s', async action => {
+  const wrapper = mount(SftpPanel, {attachTo: document.body, props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [createPinia()]}})
+  await flushPromises()
+  vi.mocked(sshService.localPathIsDir).mockResolvedValue(false)
+  let finish!: () => void
+  vi.mocked(sshService.sftpUpload).mockImplementationOnce(() => new Promise<void>(resolve => {finish = resolve})).mockResolvedValue(undefined)
+  const work = (window as any).__dingSftpPanel.uploadPaths(['/tmp/a.txt', '/tmp/b.txt'])
+  await flushPromises()
+  expect(sshService.sftpUpload).toHaveBeenCalledExactlyOnceWith('sess-1', '/tmp/a.txt', '/home/a.txt', null)
+  if (action === 'navigate') await wrapper.get('[data-path="/home/logs"]').trigger('dblclick')
+  else if (action === 'disconnect') await wrapper.setProps({tab: {...tab, sessionId: 'sess-2', sftpPath: '/other'}})
+  else wrapper.unmount()
+  await flushPromises()
+  finish()
+  await work
+  if (action === 'navigate') expect(sshService.sftpUpload).toHaveBeenLastCalledWith('sess-1', '/tmp/b.txt', '/home/b.txt', null)
+  else expect(sshService.sftpUpload).toHaveBeenCalledTimes(1)
+  if (action !== 'close') wrapper.unmount()
+})
+
+it('requires confirmation against the exact fresh target and cancels the prompt on session change', async () => {
+  const entry = {name: 'a.txt', path: '/home/a.txt', size: 42, isDir: false, revision: 'version', modTime: 1}
+  const wrapper = mount(SftpPanel, {props: {tab: {...tab, sftpPath: '/home'}}, global: {plugins: [createPinia()], stubs: {teleport: true}}})
+  vi.mocked(sshService.localPathIsDir).mockResolvedValue(false)
+  vi.mocked(sshService.sftpUploadTarget).mockResolvedValueOnce(entry).mockResolvedValueOnce(entry)
+  const upload = () => (window as any).__dingSftpPanel.uploadPaths(['/tmp/a.txt'])
+  const first = upload()
+  await flushPromises()
+  expect(wrapper.get('[role=dialog]').text()).toContain('/home/a.txt')
+  expect(sshService.sftpUpload).not.toHaveBeenCalled()
+  await wrapper.get('[data-upload-replace]').trigger('click')
+  await first
+  expect(sshService.sftpUpload).toHaveBeenCalledExactlyOnceWith('sess-1', '/tmp/a.txt', '/home/a.txt', entry)
+  const second = upload()
+  await flushPromises()
+  await wrapper.setProps({tab: {...tab, sessionId: 'changed'}})
+  await second
+  expect(sshService.sftpUpload).toHaveBeenCalledTimes(1)
   wrapper.unmount()
 })

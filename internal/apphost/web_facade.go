@@ -386,6 +386,10 @@ func (f *WebFacade) TerminalDirectory(sessionID string) (string, error) {
 	return f.app.TerminalDirectory(sessionID)
 }
 
+func (f *WebFacade) SftpUploadTarget(sessionID, target string) (*models.SFTPEntry, error) {
+	return f.app.SftpUploadTarget(context.Background(), sessionID, target)
+}
+
 func (f *WebFacade) SftpList(sessionID, path string, force bool) ([]models.SFTPEntry, error) {
 	return f.app.SftpList(context.Background(), sessionID, path, force)
 }

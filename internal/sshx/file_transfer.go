@@ -119,7 +119,7 @@ func (m *Manager) TransferFiles(sessionID string, req FileTransferRequest) (int6
 	case req.Direction == "upload" && req.IsDir:
 		err = m.sftpUploadFolder(sessionID, local, req.RemoteDir, job, remote)
 	case req.Direction == "upload":
-		err = m.sftpUpload(sessionID, local, remote, job)
+		err = m.sftpUpload(sessionID, local, remote, job, nil)
 	case req.IsDir:
 		err = m.sftpDownloadFolder(sessionID, remote, local, false, job)
 	default:
@@ -244,18 +244,54 @@ func (j *fileJob) publishLocal(temp, target string) error {
 }
 
 func (j *fileJob) publishRemote(client *sftp.Client, temp, target string) error {
+	var expected *models.SFTPEntry
 	if j != nil && j.request.Overwrite {
-		if err := checkOverwrite(client, target, j.request.Expected); err != nil {
-			return err
-		}
+		expected = j.request.Expected
 	}
-	if j == nil || j.request.Overwrite {
-		return replaceRemoteFile(client, temp, target)
+	return publishUpload(client, temp, target, expected)
+}
+
+// Only a freshly confirmed regular file may be replaced. Repeat the check
+// after staging, as another writer may have arrived during a long upload.
+func checkUploadTarget(client *sftp.Client, target string, expected *models.SFTPEntry) error {
+	if expected != nil {
+		return checkOverwrite(client, target, expected)
 	}
-	if _, err := client.Lstat(target); err == nil {
-		return os.ErrExist
-	} else if !errors.Is(err, os.ErrNotExist) {
+	_, err := client.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		return errors.New("目标已存在，请刷新目录后重试")
+	}
+	return err
+}
+
+func publishUpload(client *sftp.Client, temp, target string, expected *models.SFTPEntry) error {
+	if err := checkUploadTarget(client, target, expected); err != nil {
 		return err
 	}
+	if expected != nil {
+		return replaceRemoteFile(client, temp, target)
+	}
 	return client.Rename(temp, target)
+}
+
+func (m *Manager) SftpUploadTarget(sessionID, target string) (*models.SFTPEntry, error) {
+	client, err := m.SftpClient(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	info, err := client.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("存在同名文件夹或类型冲突，请更换目标目录")
+	}
+	entry := RemoteEntry(client, target, info)
+	return &entry, nil
 }

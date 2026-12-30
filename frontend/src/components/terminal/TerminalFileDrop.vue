@@ -9,6 +9,7 @@ import {sshService} from '../../services/ssh'
 import {isWebMode} from '../../services/web-runtime'
 import {useSettingsStore} from '../../stores/settings'
 import type {ServerSessionTab} from '../../types'
+import UploadOverwriteDialog from '../sftp/UploadOverwriteDialog.vue'
 import {Button, Dialog} from '../ui'
 
 const props = defineProps<{tab: ServerSessionTab}>()
@@ -23,11 +24,13 @@ interface Upload {
   sources: Source[]
   generation: number
 }
+const overwrite = shallowRef<InstanceType<typeof UploadOverwriteDialog>>()
 const pending = shallowRef<Upload>()
 let generation = 0
 let unsubscribe: (() => void) | undefined
 function invalidate() {
   generation++
+  overwrite.value?.cancel()
   pending.value = undefined
 }
 watch([() => props.tab.sessionId, () => props.tab.status], () => {
@@ -85,10 +88,13 @@ async function send(upload: Upload) {
     }
     const remotePath = directory.replace(/\/$/, '') + '/' + source.name
     try {
+      const current = () => generation === upload.generation
+      const expected = await overwrite.value!.check(sessionId, remotePath, current)
+      if (expected === false || !current()) continue
       if ('file' in source) {
-        await uploadBrowserFile(sessionId, remotePath, source.file)
+        await uploadBrowserFile(sessionId, remotePath, source.file, expected)
       } else {
-        await sshService.sftpUpload(sessionId, source.localPath, remotePath)
+        await sshService.sftpUpload(sessionId, source.localPath, remotePath, expected)
       }
       toast.success(t('上传完成'), remotePath, 'uploaded:' + sessionId + ':' + remotePath)
     } catch (error) {
@@ -126,6 +132,7 @@ onMounted(() => {
   <div :id="targetId" data-file-drop-target class="absolute inset-0" @dragover="browserDragOver" @drop="browserDrop">
     <slot />
   </div>
+  <UploadOverwriteDialog ref="overwrite" :server="tab.serverName || tab.host" />
   <Dialog :model-value="!!pending" :title="t('确认上传')" :width="460" initial-focus="[data-upload-cancel]" footer-navigation @update:model-value="pending = undefined">
     <div v-if="pending" class="space-y-2 text-sm break-words">
       <p>{{ t('将以下文件上传到远端目录 {0}？', [pending.directory]) }}</p>

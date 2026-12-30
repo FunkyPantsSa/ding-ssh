@@ -44,7 +44,15 @@ type queuedFile struct {
 	cancel        context.CancelFunc
 }
 
+// A finished row has no resumable checkpoint. It survives a failed history
+// transaction, and only the database write may be retried after a restart.
+type persistedFile struct {
+	FileTask
+	Finished *store.TransferRecord `json:"finished,omitempty"`
+}
+
 type fileQueue struct {
+	pending  []store.TransferRecord
 	mu       sync.Mutex
 	tasks    []*queuedFile
 	stopping bool
@@ -79,21 +87,35 @@ func (q *fileQueue) load(db *sql.DB) error {
 	if q.loaded {
 		return nil
 	}
-	rows, err := db.Query("SELECT endpoint, task, checkpoint IS NOT NULL FROM file_jobs ORDER BY rowid")
+	rows, err := db.Query("SELECT task_id, endpoint, task, checkpoint IS NOT NULL FROM file_jobs ORDER BY rowid")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	var tasks []*queuedFile
+	var pending []store.TransferRecord
 	for rows.Next() {
 		var raw []byte
 		t := &queuedFile{}
-		if err := rows.Scan(&t.endpoint, &raw, &t.hasCheckpoint); err != nil {
+		var id string
+		if err := rows.Scan(&id, &t.endpoint, &raw, &t.hasCheckpoint); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(raw, &t.FileTask); err != nil {
+		var row persistedFile
+		if err := json.Unmarshal(raw, &row); err != nil {
 			return err
 		}
+		if id != row.Request.ID {
+			return errors.New("无效的传输记录")
+		}
+		if r := row.Finished; r != nil {
+			if r.ID != id || r.Endpoint != t.endpoint {
+				return errors.New("无效的传输记录")
+			}
+			pending = append(pending, *r)
+			continue
+		}
+		t.FileTask = row.FileTask
 		// Never start a transfer merely because a server was reconnected.
 		t.State = "interrupted"
 		t.Scanning = false
@@ -104,6 +126,22 @@ func (q *fileQueue) load(db *sql.DB) error {
 	}
 	q.loaded = true
 	q.tasks = tasks
+	q.pending = pending
+	return nil
+}
+
+// Called under q.mu on history/queue reads, including the first read after a
+// restart. Stop on failure instead of spinning or rescheduling file transfers.
+func (a *App) flushPendingHistoryLocked() error {
+	q := &a.fileQueue
+	for len(q.pending) != 0 {
+		rev, err := store.FinishFileJob(a.db, q.pending[0])
+		if err != nil {
+			return err
+		}
+		q.pending = q.pending[1:]
+		a.emit("sftp:history", rev)
+	}
 	return nil
 }
 
@@ -117,6 +155,9 @@ func (s *SFTPService) FileTransferQueue(ctx context.Context, id string) ([]FileT
 	defer q.mu.Unlock()
 	if err = q.load(s.app.db); err != nil {
 		return nil, err
+	}
+	if err := s.app.flushPendingHistoryLocked(); err != nil {
+		s.app.emit("sftp:history-error:"+id, err.Error())
 	}
 	endpoint := fileEndpoint(info)
 	list := []FileTask{}
@@ -331,11 +372,19 @@ func (a *App) finishFile(t *queuedFile, size int64, err error, detached bool) {
 		record := store.TransferRecord{ID: r.ID, Endpoint: t.endpoint, IsDir: r.IsDir, Direction: r.Direction, Name: r.Name, Size: t.Size, Transferred: t.Transferred,
 			StartedAt: started, FinishedAt: finished, DurationMS: duration, AvgBytesPerSec: float64(t.Transferred) * 1000 / float64(duration),
 			ServerName: t.server, Host: t.host, RemotePath: path.Join(r.RemoteDir, r.Name), LocalPath: filepath.ToSlash(filepath.Join(r.LocalDir, r.Name)), Status: status, Error: t.Error}
+		// Mark the job terminal before writing history. If even that write
+		// fails, still attempt the atomic finish and keep a retry in memory.
+		raw, saveErr := json.Marshal(persistedFile{FileTask: t.FileTask, Finished: &record})
+		if saveErr == nil {
+			_, saveErr = a.db.Exec("UPDATE file_jobs SET task=?, checkpoint=NULL WHERE task_id=?", raw, r.ID)
+		}
 		if rev, dbErr := store.FinishFileJob(a.db, record); dbErr == nil {
 			a.emit("sftp:history", rev)
 		} else {
-			logx.Errorf("finish transfer history: %v", dbErr)
-			a.emit("sftp:history-error:"+session, dbErr.Error())
+			q.pending = append(q.pending, record)
+			failure := errors.Join(saveErr, dbErr)
+			logx.Errorf("finish transfer history: %v", failure)
+			a.emit("sftp:history-error:"+session, failure.Error())
 		}
 		q.tasks = slices.DeleteFunc(q.tasks, func(task *queuedFile) bool { return task == t })
 		a.emit("sftp:queue-done:"+session, record)
@@ -367,7 +416,11 @@ func (s *SFTPService) ControlFileTransfer(ctx context.Context, id, taskID, actio
 	if err != nil {
 		return err
 	}
-	a := s.app
+	return s.app.controlFileTransfer(info, taskID, action)
+}
+
+func (a *App) controlFileTransfer(info DesktopSession, taskID, action string) error {
+	id := info.SessionID
 	q := &a.fileQueue
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -379,6 +432,20 @@ func (s *SFTPService) ControlFileTransfer(ctx context.Context, id, taskID, actio
 			continue
 		}
 		if t.State == "interrupted" {
+			if action == "forget" && t.cancel == nil {
+				// No remote or filesystem access. Only the scoped interrupted
+				// record is removed, even if the original path has been reused.
+				result, err := a.db.Exec("DELETE FROM file_jobs WHERE task_id=? AND endpoint=?", taskID, t.endpoint)
+				if err != nil {
+					return err
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					return errors.New("传输任务不存在或已结束")
+				}
+				q.tasks = slices.DeleteFunc(q.tasks, func(task *queuedFile) bool { return task == t })
+				a.emit("sftp:queue-recovery", true)
+				return nil
+			}
 			if info.Status != models.StatusConnected {
 				return errors.New("SFTP 需要已连接的远端会话")
 			}

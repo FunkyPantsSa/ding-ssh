@@ -878,8 +878,8 @@ export function SftpRename(sessionID: string, oldPath: string, newPath: string):
 /**
  * SftpUpload 上传本地文件到远程路径（含进度事件）。
  */
-export function SftpUpload(sessionID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
-    return $Call.ByID(2990977185, sessionID, localPath, remotePath);
+export function SftpUpload(sessionID: string, localPath: string, remotePath: string, expected: models$0.SFTPEntry | null): $CancellablePromise<void> {
+    return $Call.ByID(2990977185, sessionID, localPath, remotePath, expected);
 }
 
 /**
@@ -887,6 +887,15 @@ export function SftpUpload(sessionID: string, localPath: string, remotePath: str
  */
 export function SftpUploadFolder(sessionID: string, localDir: string, remoteDir: string): $CancellablePromise<void> {
     return $Call.ByID(3346901953, sessionID, localDir, remoteDir);
+}
+
+/**
+ * SftpUploadTarget returns an uncached snapshot for explicit replacement confirmation.
+ */
+export function SftpUploadTarget(sessionID: string, target: string): $CancellablePromise<models$0.SFTPEntry | null> {
+    return $Call.ByID(3200693204, sessionID, target).then(($result: any) => {
+        return $$createType37($result);
+    });
 }
 
 /**
@@ -965,7 +974,7 @@ export function TerminalDirectory(sessionID: string): $CancellablePromise<string
  */
 export function TestServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(675809434, node).then(($result: any) => {
-        return $$createType37($result);
+        return $$createType38($result);
     });
 }
 
@@ -975,13 +984,13 @@ export function TestServer(node: models$0.ServerNode): $CancellablePromise<model
  */
 export function TestServerLogin(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(1942956463, node).then(($result: any) => {
-        return $$createType37($result);
+        return $$createType38($result);
     });
 }
 
 export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases: { [_ in string]?: string }): $CancellablePromise<models$0.ServerTestResult> {
     return $Call.ByID(392419702, node, phrases).then(($result: any) => {
-        return $$createType37($result);
+        return $$createType38($result);
     });
 }
 
@@ -990,7 +999,7 @@ export function TestServerLoginAuthenticated(node: models$0.ServerNode, phrases:
  */
 export function TestServers(nodes: models$0.ServerNode[]): $CancellablePromise<models$0.ServerTestResult[]> {
     return $Call.ByID(1382418123, nodes).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType39($result);
     });
 }
 
@@ -1116,5 +1125,6 @@ const $$createType33 = $Create.Array($$createType32);
 const $$createType34 = models$0.SFTPFolderDestination.createFrom;
 const $$createType35 = models$0.SFTPEntry.createFrom;
 const $$createType36 = $Create.Array($$createType35);
-const $$createType37 = models$0.ServerTestResult.createFrom;
-const $$createType38 = $Create.Array($$createType37);
+const $$createType37 = $Create.Nullable($$createType35);
+const $$createType38 = models$0.ServerTestResult.createFrom;
+const $$createType39 = $Create.Array($$createType38);

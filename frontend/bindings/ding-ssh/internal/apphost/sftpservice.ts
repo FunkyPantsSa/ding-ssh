@@ -108,8 +108,8 @@ export function SftpRename(sessionID: string, oldPath: string, newPath: string):
     return $Call.ByID(2102320375, sessionID, oldPath, newPath);
 }
 
-export function SftpUpload(sessionID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
-    return $Call.ByID(1566974016, sessionID, localPath, remotePath);
+export function SftpUpload(sessionID: string, localPath: string, remotePath: string, expected: models$0.SFTPEntry | null): $CancellablePromise<void> {
+    return $Call.ByID(1566974016, sessionID, localPath, remotePath, expected);
 }
 
 export function SftpUploadFolder(sessionID: string, localDir: string, remoteDir: string): $CancellablePromise<void> {

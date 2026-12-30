@@ -12,11 +12,12 @@ const mocks = vi.hoisted(() => ({
   directory: vi.fn(),
   browserUpload: vi.fn(),
   nativeUpload: vi.fn(),
+  target: vi.fn(),
   listen: vi.fn(),
 }))
 vi.mock('../../services/backend', () => ({TerminalDirectory: mocks.directory}))
 vi.mock('../../services/browser-files', () => ({uploadBrowserFile: mocks.browserUpload}))
-vi.mock('../../services/ssh', () => ({sshService: {sftpUpload: mocks.nativeUpload}}))
+vi.mock('../../services/ssh', () => ({sshService: {sftpUpload: mocks.nativeUpload, sftpUploadTarget: mocks.target}}))
 vi.mock('../../services/web-runtime', () => ({isWebMode: () => mocks.web}))
 vi.mock('../../services/desktop', () => ({EventsOn: mocks.listen}))
 
@@ -28,6 +29,7 @@ let tab: ServerSessionTab
 beforeEach(() => {
   setActivePinia(createPinia())
   mocks.web = true
+  mocks.target.mockResolvedValue(null)
   mocks.directory.mockResolvedValue('/work/project')
   tab = reactive({clientId: 'pane', sessionId: 'ssh', status: 'connected', sftpPath: '/other'} as ServerSessionTab)
   settings().terminalToSftpSync = false
@@ -58,7 +60,7 @@ it('shows the filenames and the terminal directory, supports cancel, and uploads
   mocks.directory.mockResolvedValue('/later')
   await wrapper.get('footer button:last-child').trigger('click')
   await flushPromises()
-  expect(mocks.browserUpload).toHaveBeenCalledExactlyOnceWith('ssh', '/work/project/notes 1.txt', file)
+  expect(mocks.browserUpload).toHaveBeenCalledExactlyOnceWith('ssh', '/work/project/notes 1.txt', file, null)
   expect(toast.items.at(-1)?.tone).toBe('success')
 })
 
@@ -97,7 +99,23 @@ it('routes native drops only to the matching window and pane', async () => {
   receive({target: wrapper.get('[data-file-drop-target]').attributes('id'), paths})
   await flushPromises()
   expect(mocks.nativeUpload.mock.calls).toEqual([
-    ['ssh', paths[0], '/work/project/one.txt'],
-    ['ssh', paths[1], '/work/project/two.txt'],
+    ['ssh', paths[0], '/work/project/one.txt', null],
+    ['ssh', paths[1], '/work/project/two.txt', null],
   ])
+})
+
+it('requires separate overwrite approval even with the initial drop prompt disabled', async () => {
+  const entry = {name: file.name, path: '/work/project/' + file.name, revision: 'abc'}
+  mocks.target.mockResolvedValue(entry)
+  settings().confirmTerminalUpload = false
+  open()
+  await drop()
+  expect(mocks.browserUpload).not.toHaveBeenCalled()
+  await wrapper.get('[data-upload-skip]').trigger('click')
+  await flushPromises()
+  expect(mocks.browserUpload).not.toHaveBeenCalled()
+  await drop()
+  await wrapper.get('[data-upload-replace]').trigger('click')
+  await flushPromises()
+  expect(mocks.browserUpload).toHaveBeenCalledExactlyOnceWith('ssh', entry.path, file, entry)
 })

@@ -37,6 +37,7 @@ import {
   SftpRemove,
   SftpRename,
   SftpUpload,
+  SftpUploadTarget,
   SftpUploadFolder,
   StartTunnel,
   StopTunnel,
@@ -85,8 +86,10 @@ export const sshService = {
   selectLocalFolder: (): Promise<string> => SelectLocalFolder(),
   localPathIsDir: (path: string): Promise<boolean> => LocalPathIsDir(path),
   selectSavePath: (defaultName: string): Promise<string> => SelectSavePath(defaultName),
-  sftpUpload: (sessionID: string, localPath: string, remotePath: string): Promise<void> =>
-    SftpUpload(sessionID, localPath, remotePath),
+  sftpUploadTarget: (sessionID: string, path: string): Promise<SFTPEntry | null> =>
+    SftpUploadTarget(sessionID, path),
+  sftpUpload: (sessionID: string, localPath: string, remotePath: string, expected: SFTPEntry | null): Promise<void> =>
+    SftpUpload(sessionID, localPath, remotePath, expected),
   // 上传文件夹：后端保留本地文件夹名，作为 remoteDir 下的子目录递归上传。
   sftpUploadFolder: (sessionID: string, localDir: string, remoteDir: string): Promise<void> =>
     SftpUploadFolder(sessionID, localDir, remoteDir),

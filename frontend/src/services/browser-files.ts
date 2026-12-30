@@ -1,3 +1,5 @@
+import type {SFTPEntry} from '../types'
+
 export function chooseBrowserFiles(options: {multiple?: boolean; accept?: string; directory?: boolean} = {}): Promise<File[]> {
   return new Promise(resolve => {
     const input = document.createElement('input')
@@ -23,9 +25,11 @@ export async function requireOK(response: Response): Promise<Response> {
   return response
 }
 
-export async function uploadBrowserFile(sessionId: string, path: string, file: File): Promise<void> {
+export async function uploadBrowserFile(sessionId: string, path: string, file: File, expected: SFTPEntry | null): Promise<void> {
   const query = new URLSearchParams({sessionId, path})
-  await requireOK(await fetch(`/api/files/upload?${query}`, {method: 'POST', body: file, headers: {'Content-Type': 'application/octet-stream'}}))
+  const headers = new Headers({'Content-Type': 'application/octet-stream'})
+  if (expected) headers.set('X-Ding-Upload-Expected', encodeURIComponent(JSON.stringify(expected)))
+  await requireOK(await fetch(`/api/files/upload?${query}`, {method: 'POST', body: file, headers}))
 }
 
 export function downloadBrowserFile(sessionId: string, path: string): void {

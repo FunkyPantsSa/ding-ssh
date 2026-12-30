@@ -2,7 +2,9 @@ package apphost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -121,5 +123,109 @@ func TestFileQueueCancellationAndScope(t *testing.T) {
 func TestFileQueueOverlappingPaths(t *testing.T) {
 	if !overlaps("/dir/a", "/dir/a/item") || !overlaps("/dir/a", "/dir/a") || overlaps("/dir/a", "/dir/ab") {
 		t.Fatal("path segment matching")
+	}
+}
+
+func persistedQueueTask(t *testing.T, a *App, info DesktopSession, req sshx.FileTransferRequest) *queuedFile {
+	t.Helper()
+	raw, err := json.Marshal(FileTask{Request: req, State: "running", Size: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.db.Exec("INSERT INTO file_jobs(task_id,endpoint,task,checkpoint) VALUES(?,?,?,?)", req.ID, fileEndpoint(info), raw, []byte("checkpoint")); err != nil {
+		t.Fatal(err)
+	}
+	q := &a.fileQueue
+	if err = q.load(a.db); err != nil {
+		t.Fatal(err)
+	}
+	task := q.tasks[0]
+	task.session = info.SessionID
+	return task
+}
+
+func TestFileQueueHistoryFailureOnlyRetriesHistory(t *testing.T) {
+	for _, status := range []string{"done", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			a, info, req := newQueueFixture(t)
+			task := persistedQueueTask(t, a, info, req)
+			task.State = "running"
+			if _, err := a.db.Exec("CREATE TRIGGER fail_history BEFORE INSERT ON transfer_history BEGIN SELECT RAISE(ABORT,'simulated history I/O failure'); END"); err != nil {
+				t.Fatal(err)
+			}
+			var result error
+			if status == "cancelled" {
+				result = sshx.ErrTransferCancelled
+			}
+			a.finishFile(task, 100, result, false)
+			if len(a.fileQueue.tasks) != 0 || len(a.fileQueue.pending) != 1 {
+				t.Fatal("expected a pending history write only")
+			}
+			restored := &App{db: a.db}
+			if err := restored.recoverTransferHistory(); err == nil {
+				t.Fatal("expected persistent failure")
+			}
+			if len(restored.fileQueue.tasks) != 0 || len(restored.fileQueue.pending) != 1 {
+				t.Fatal("restored an already finished job")
+			}
+			if _, err := a.db.Exec("DROP TRIGGER fail_history"); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := restored.recoverTransferHistory(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h, err := store.ReadTransferHistory(a.db, -1)
+			if err != nil || len(h.Records) != 1 || h.Records[0].Status != status || h.Records[0].ID != req.ID {
+				t.Fatal(h, err)
+			}
+			var q fileQueue
+			if err = q.load(a.db); err != nil || len(q.tasks)+len(q.pending) != 0 {
+				t.Fatal("stale jobs", err)
+			}
+		})
+	}
+}
+
+func TestFileQueueForgetOnlyInterruptedMetadata(t *testing.T) {
+	a, info, req := newQueueFixture(t)
+	task := persistedQueueTask(t, a, info, req)
+	target := filepath.Join(req.LocalDir, req.Name)
+	if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := info
+	other.Host = "another.example"
+	if err := a.controlFileTransfer(other, req.ID, "forget"); err == nil {
+		t.Fatal("foreign endpoint")
+	}
+	task.State = "running"
+	if err := a.controlFileTransfer(info, req.ID, "forget"); err == nil {
+		t.Fatal("active task removed")
+	}
+	task.State = "interrupted"
+	if _, err := a.db.Exec("CREATE TRIGGER fail_forget BEFORE DELETE ON file_jobs BEGIN SELECT RAISE(ABORT,'busy'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.controlFileTransfer(info, req.ID, "forget"); err == nil || len(a.fileQueue.tasks) != 1 {
+		t.Fatal("lost job on SQL error")
+	}
+	if _, err := a.db.Exec("DROP TRIGGER fail_forget"); err != nil {
+		t.Fatal(err)
+	}
+	info.Status = models.StatusDisconnected
+	if err := a.controlFileTransfer(info, req.ID, "forget"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep" {
+		t.Fatal("target modified", err)
+	}
+	if a.fileQueue.conflict(req, fileEndpoint(info), nil) {
+		t.Fatal("path still blocked")
+	}
+	var restored fileQueue
+	if err := restored.load(a.db); err != nil || len(restored.tasks) != 0 {
+		t.Fatal("forgotten job resurrected", err)
 	}
 }
