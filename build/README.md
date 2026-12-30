@@ -1,6 +1,6 @@
 # Desktop build
 
-The root Taskfile drives Wails v3.1.0 and writes native artifacts to `build/bin`.
+The root Taskfile drives Wails v3.2.0 and writes native artifacts to `build/bin`.
 
 - Run `wails3 build` for the current platform. Use `wails3 task build GOOS=darwin ARCH=amd64` on macOS to build for Intel.
 - Run `npm --prefix frontend ci` once before `wails3 dev`. The dev watcher uses `build/config.yml`, with Vite on loopback port 9245.

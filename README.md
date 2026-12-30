@@ -155,13 +155,13 @@ go build -o build/bin/ding-ssh-mcp ./cmd/ding-ssh-mcp
 
 ## 从源码开发
 
-Go 版本以 [`go.mod`](go.mod) 为准，当前工具链为 `go1.26.10`。使用 Node.js `>=22.12`，[`.nvmrc`](.nvmrc) 给出了项目建议版本。桌面开发使用 Wails CLI `v3.1.0`。macOS 需要 Xcode Command Line Tools，Windows 安装器打包需要 NSIS，Linux 桌面版需安装 GTK3 与 WebKitGTK 开发依赖。[平台构建说明](build/README.md)
+Go 版本以 [`go.mod`](go.mod) 为准，当前工具链为 `go1.26.10`。使用 Node.js `>=22.12`，[`.nvmrc`](.nvmrc) 给出了项目建议版本。桌面开发使用 Wails CLI `v3.2.0`。macOS 需要 Xcode Command Line Tools，Windows 安装器打包需要 NSIS，Linux 桌面版需安装 GTK3 与 WebKitGTK 开发依赖。[平台构建说明](build/README.md)
 
 ```sh
 # macOS / Windows
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 # Linux GTK3 使用这条安装命令
-# GOFLAGS=-tags=gtk3 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+# GOFLAGS=-tags=gtk3 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
 npm --prefix frontend ci
 wails3 dev

@@ -134,7 +134,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       NODE_OPTIONS: --max-old-space-size=4096
-      WAILS_CLI_VERSION: v3.1.0
+      WAILS_CLI_VERSION: v3.2.0
       APP_VERSION: 0.0.0-${{ github.ref_name }}.${{ github.sha }}
       SKIP_FRONTEND: "true"
     steps:

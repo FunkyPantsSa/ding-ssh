@@ -10,7 +10,7 @@ permissions:
 
 env:
   NODE_OPTIONS: --max-old-space-size=4096
-  WAILS_CLI_VERSION: v3.1.0
+  WAILS_CLI_VERSION: v3.2.0
 
 jobs:
   test:

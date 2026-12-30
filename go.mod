@@ -6,11 +6,12 @@ toolchain go1.26.10
 
 require (
 	github.com/aymanbagabas/go-pty v0.2.2
-	github.com/creack/pty v1.1.21
+	github.com/creack/pty v1.1.24
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/google/uuid v1.6.0
 	github.com/oomol-lab/sysproxy v0.0.0-20250609040630-bacc3356fc00
 	github.com/pkg/sftp v1.13.11
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/wailsapp/wails/v3 v3.2.0
 	github.com/zalando/go-keyring v0.2.6
 	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.57.0
@@ -22,9 +23,9 @@ require (
 )
 
 require (
-	github.com/coder/websocket v1.8.14 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
-	golang.org/x/term v0.46.0 // indirect
+	github.com/coder/websocket v1.8.14
+	github.com/ebitengine/purego v0.11.3 // indirect
+	golang.org/x/term v0.46.0
 )
 
 require (
@@ -33,7 +34,6 @@ require (
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect

@@ -155,13 +155,13 @@ The bridge discovers the debug service from `debug.json` in the desktop data dir
 
 ## Develop from source
 
-Use the Go toolchain in [`go.mod`](go.mod), currently `go1.26.10`. The frontend requires Node.js `>=22.12`, with a recommended version in [`.nvmrc`](.nvmrc). Desktop development uses Wails CLI `v3.1.0`. macOS requires Xcode Command Line Tools, Windows installer packaging requires NSIS, and Linux desktop builds require GTK3 and WebKitGTK development libraries. [Platform build guide](build/README.md)
+Use the Go toolchain in [`go.mod`](go.mod), currently `go1.26.10`. The frontend requires Node.js `>=22.12`, with a recommended version in [`.nvmrc`](.nvmrc). Desktop development uses Wails CLI `v3.2.0`. macOS requires Xcode Command Line Tools, Windows installer packaging requires NSIS, and Linux desktop builds require GTK3 and WebKitGTK development libraries. [Platform build guide](build/README.md)
 
 ```sh
 # macOS / Windows
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 # Use this install command for Linux GTK3
-# GOFLAGS=-tags=gtk3 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+# GOFLAGS=-tags=gtk3 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
 npm --prefix frontend ci
 wails3 dev
