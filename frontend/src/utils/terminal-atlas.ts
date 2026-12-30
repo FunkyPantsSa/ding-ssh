@@ -13,6 +13,7 @@
  * 用法），再整屏重绘。上游修复见 xtermjs/xterm.js#6042、#6055。
  */
 type ModelTarget = {
+  isVisible?: () => boolean
   /** 丢弃 WebGL 顶点模型缓存，让下一次重绘按当前图集坐标重建。 */
   invalidateModel: () => void
   /** 整屏重绘（0 .. rows-1）。 */
@@ -21,31 +22,19 @@ type ModelTarget = {
 
 const terminals = new Set<ModelTarget>()
 let pending = false
-let globalHooksInstalled = false
-
-function installGlobalHooks() {
-  if (globalHooksInstalled || typeof window === 'undefined') return
-  globalHooksInstalled = true
-  // 从其它窗口切回来时，GPU 侧的字形图集/渲染缓存可能已经失效：重建模型并重绘一次。
-  window.addEventListener('focus', scheduleSharedAtlasReset)
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') scheduleSharedAtlasReset()
-  })
-}
 
 export function registerSharedAtlasTerminal(term: ModelTarget): void {
   terminals.add(term)
-  installGlobalHooks()
 }
 
 export function unregisterSharedAtlasTerminal(term: ModelTarget): void {
   terminals.delete(term)
 }
 
-/** 立即丢弃所有终端的顶点模型并整屏重绘（共享图集刚被清空/合并时调用）。 */
+/** 隐藏终端在重新显示时自行重建图集，避免共享图集更新触发后台重绘。 */
 export function resetSharedAtlasTerminals(): void {
   // 复制一份再遍历：重绘过程中可能有终端被注销
-  const targets = [...terminals]
+  const targets = [...terminals].filter(target => target.isVisible?.() !== false)
   for (const target of targets) {
     try {
       target.invalidateModel()

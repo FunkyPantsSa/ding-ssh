@@ -354,7 +354,8 @@ const activeMetrics = computed(() => collectors.metricsFor(sessions.activeTab, m
 const monitorTab = computed(() => sessions.activeTab?.kind !== 'local' && sessions.activeTab?.kind !== 'serial' &&
   (mergedTerminals.value || activeConnected.value) ? sessions.activeTab : undefined)
 const contextTab = computed(() => sessions.rightPanel === 'sysinfo' ? monitorTab.value : activeConnected.value)
-const updateCollectorVisibility = () => { void collectors.visibilityChanged() }
+const updateCollectorVisibility = () => { void collectors.visibilityChanged(activeMetrics.value?.sessionId ?? '') }
+watch(() => activeMetrics.value?.sessionId, updateCollectorVisibility, {immediate: true})
 onMounted(() => document.addEventListener('visibilitychange', updateCollectorVisibility))
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', updateCollectorVisibility)

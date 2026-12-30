@@ -21,8 +21,6 @@ import {
   matchHotkey,
 } from '../completion/hotkey'
 import {
-  base64ToBytes,
-  onSessionOutput,
   onSessionProgress,
   onSessionStatus,
   onSudoPrompt,
@@ -34,15 +32,16 @@ import {attachZmodem, type ZmodemController, type ZmodemProgress} from '../servi
 import {Colorizer} from '../utils/output-color'
 import {patchXtermZoomCoords} from '../utils/xterm-zoom'
 import {openTerminalStream, type TerminalStreamClient} from '../services/terminal-stream'
-import {invalidateWebglGlyphModel, patchWebglZoomCanvas, syncWebglCanvas, webglCanvasReport, webglGeometrySnapshot} from '../utils/xterm-webgl-zoom'
+import {disposeWebglRenderer, invalidateWebglGlyphModel, patchWebglZoomCanvas, syncWebglCanvas, webglCanvasReport, webglGeometrySnapshot} from '../utils/xterm-webgl-zoom'
 import {
   registerSharedAtlasTerminal,
-  resetSharedAtlasTerminals,
   scheduleSharedAtlasReset,
   unregisterSharedAtlasTerminal,
 } from '../utils/terminal-atlas'
+import {createTerminalLayout, type LayoutWork} from '../utils/terminal-layout'
 import {registerDebugTerminal, unregisterDebugTerminal, type DebugTerminalEntry} from '../debug/registry'
 import Icon from './Icon.vue'
+import {desktopSnapshot} from './recording/replay-stream'
 import TerminalFileDrop from './terminal/TerminalFileDrop.vue'
 import TerminalContextMenu from './terminal/TerminalContextMenu.vue'
 import TerminalPasteDialog from './terminal/TerminalPasteDialog.vue'
@@ -86,6 +85,8 @@ const menu = ref<{x: number; y: number} | null>(null)
 const pasteDialogOpen = ref(false)
 const fontSize = ref(settings.fonts.terminalFontSize || 13)
 const zmodemMsg = ref('')
+const outputGap = ref('')
+let pendingSnapshots = 0
 const zmodemProgress = ref<ZmodemProgress | null>(null)
 const webglFallbackToast = ref('')
 
@@ -139,7 +140,6 @@ let webglAddon: WebglAddon | null = null
 // WebGL 画布位图补丁探测结果：null = 尚未探测，false = 私有 API 不可用（缩放≠100% 时回退 DOM）
 let webglZoomPatched: boolean | null = null
 let zmodem: ZmodemController | null = null
-let resizeObserver: ResizeObserver | null = null
 const disposers: Array<() => void> = []
 // Terminal-lifetime hooks must survive session reconnect cleanup.
 const terminalDisposers: Array<() => void> = []
@@ -165,7 +165,12 @@ let focusTimer: ReturnType<typeof setTimeout> | null = null
  * 共享图集协调登记项：图集被清空/合并时，先丢弃本终端的 WebGL 顶点模型（只 refresh
  * 不会重建未变化的单元格），再整屏重绘。
  */
+const layout = createTerminalLayout(() => container.value, renderLayout, {
+  active: () => !!webglAddon,
+  release: disableWebGL,
+})
 const atlasEntry = {
+  isVisible: layout.isVisible,
   invalidateModel: () => {
     if (!webglAddon) return
     // 私有 API 不可用时退回公开的 clearTextureAtlas（会连带清图集，但保证模型失效）
@@ -339,9 +344,6 @@ function applyTheme() {
     brightCyan: bright[6],
     brightWhite: bright[7],
   }
-  term.refresh(0, term.rows - 1)
-  atlasEntry.invalidateModel()
-  atlasEntry.refresh()
 }
 
 let fontLoadSeq = 0
@@ -351,20 +353,13 @@ function applyFontSettings() {
   const seq = ++fontLoadSeq
   term.options.fontFamily = monoFontStack(settings.fonts.terminalFont)
   term.options.fontSize = effectiveFontSize()
-  fit()
-  void loadTerminalFonts(settings.fonts.terminalFont, effectiveFontSize(), terminalFontWeight(settings.theme.bgImage)).then(() => {
-    if (!term || seq !== fontLoadSeq) return
-    term.clearTextureAtlas()
-    fit()
-    // 图集是多终端共享的：清空后必须让兄弟终端也重建顶点模型，否则切回其它标签会整屏乱码。
-    resetSharedAtlasTerminals()
-  }).catch((error: unknown) => {
-    if (!term || seq !== fontLoadSeq) return
-    term.clearTextureAtlas()
-    fit()
-    resetSharedAtlasTerminals()
-    logClient('warn', t("[fonts] 终端字体加载失败，使用回退字体：{0}", [errorText(error)]))
-  })
+  void loadTerminalFonts(settings.fonts.terminalFont, effectiveFontSize(), terminalFontWeight(settings.theme.bgImage))
+    .catch((error: unknown) => {
+      if (term && seq === fontLoadSeq) logClient('warn', t("[fonts] 终端字体加载失败，使用回退字体：{0}", [errorText(error)]))
+    })
+    .then(() => {
+      if (term && seq === fontLoadSeq) layout.request({fontsLoaded: true})
+    })
 }
 
 /**
@@ -411,7 +406,6 @@ function tryEnableWebGL() {
     return
   }
   try {
-    webglAddon?.dispose()
     webglAddon = new WebglAddon()
     webglAddon.onContextLoss(() => {
       disableWebGL()
@@ -478,8 +472,9 @@ async function toggleLogTrace() {
 }
 
 function disableWebGL() {
-  webglAddon?.dispose()
+  const previous = webglAddon
   webglAddon = null
+  if (previous) disposeWebglRenderer(previous)
 }
 
 function terminalFocusAllowed(intent: 'background' | 'activate' | 'restore' = 'background') {
@@ -524,21 +519,50 @@ function scheduleFocusActiveSurface(intent: 'background' | 'activate' = 'backgro
   }, 0)
 }
 
-function fit() {
+let lastResize: {sessionId: string; generation: number; cols: number; rows: number} | undefined
+
+function fit(force = false) {
+  layout.request(force ? {resizePTY: true} : undefined)
+}
+
+function renderLayout(work: LayoutWork) {
   if (!term || !fitAddon || disposed) return
+  if (work.theme) applyTheme()
+  if (work.fonts) applyFontSettings()
+  if (work.renderer) {
+    if (!webglUsable()) disableWebGL()
+    else if (!webglAddon) tryEnableWebGL()
+  }
+  if (work.fontsLoaded && !work.fonts && webglAddon) {
+    term.clearTextureAtlas()
+    // Several visible panes can finish loading the same fonts together.
+    scheduleSharedAtlasReset()
+  }
   fitAddon.fit()
   lastFitAt = Date.now()
-  // fit 改了网格尺寸：WebGL 下确保 canvas 位图 / GL viewport 跟着对齐
-  // （CSS zoom 下观察器上报的是含 zoom 的尺寸，不能直接采用）
   if (webglAddon) syncWebglCanvas(webglAddon)
-  if (props.tab.sessionId && container.value?.clientWidth && container.value?.clientHeight) {
-    if (!isWebMode()) {
-      void ResizeDesktopSession(props.tab.sessionId, term.cols, term.rows).catch(() => {})
-    } else if (terminalStream && terminalStream.isOpen()) {
-      terminalStream.sendResize(term.cols, term.rows)
-    }
+  if (work.redraw || work.theme || work.renderer || (work.fontsLoaded && !webglAddon)) {
+    atlasEntry.invalidateModel()
+    atlasEntry.refresh()
   }
   positionSudo()
+
+  const {sessionId, connectionGeneration: generation = 0, status} = props.tab
+  if (!sessionId || status !== 'connected') return
+  const {cols, rows} = term
+  // A native focus change can give this view control of a shared PTY again.
+  if (!work.resizePTY && lastResize?.sessionId === sessionId && lastResize.generation === generation
+    && lastResize.cols === cols && lastResize.rows === rows) return
+  const resize = {sessionId, generation, cols, rows}
+  if (!isWebMode()) {
+    lastResize = resize
+    void ResizeDesktopSession(sessionId, cols, rows).catch(() => {
+      if (lastResize === resize) lastResize = undefined
+    })
+  } else if (terminalStream?.isOpen()) {
+    terminalStream.sendResize(cols, rows)
+    lastResize = resize
+  }
 }
 
 function effectiveFontSize(): number {
@@ -547,8 +571,7 @@ function effectiveFontSize(): number {
 
 function applyFontSize() {
   if (!term) return
-  term.options.fontSize = effectiveFontSize()
-  fit()
+  layout.request({fonts: true})
 }
 
 function adjustFontSize(delta: number) {
@@ -579,7 +602,7 @@ function terminalInteractionAllowed(): boolean {
 }
 
 function canSendInput(): boolean {
-  if (disposed || !term) return false
+  if (disposed || !term || pendingSnapshots) return false
   if (!terminalInteractionAllowed()) return false
   if (props.tab.status !== 'connected') return false
   return !inputLocked && !zmodem?.active()
@@ -963,11 +986,17 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     }),
   )
 
-  // 输出监听必须在发起连接之前注册：远端登录横幅（/etc/motd、fastfetch 等）通常在
-  // Connect 返回前就已回传，而 Wails 事件不缓存、无监听即丢弃 —— 订阅晚了会丢掉开头
-  // 几行输出（表现为「终端顶部吞字符」，且滚屏也找不回来）。
-  // 会话 id 由前端生成并传入后端（后端事件名、返回值都用它），因此可以提前订阅。
-  let streamReady = false
+  outputGap.value = ''
+  // A recovered view consumes one contiguous historical snapshot. Skip the
+  // live Zmodem/command path and suppress xterm's automatic device responses
+  // until it is parsed. CAN terminates any trailing partial escape sequence.
+  const showSnapshot = (bytes: Uint8Array) => {
+    if (disposed || !term) return
+    const {text: safe, omitted} = desktopSnapshot(bytes)
+    if (omitted) outputGap.value = t('已跳过包含 Zmodem 传输数据的终端历史')
+    pendingSnapshots++
+    term.write(safe + '\x18', () => { pendingSnapshots-- })
+  }
   const handleTerminalBytes = (bytes: Uint8Array) => {
     if (disposed || !term) return
     if (sudoSensitive.value && !zmodem?.active()) {
@@ -984,10 +1013,20 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     }
   }
 
-  const openStream = (id: string) => {
+  const openStream = (id: string, generation?: number) => {
     terminalStream = openTerminalStream(id, handleTerminalBytes, (ready) => {
-      streamReady = ready
+      if (ready && isWebMode()) fit(true)
       if (!ready && terminalStream?.wasTakenOver?.()) sessions.setStatus(props.tab.clientId, 'disconnected', t('会话已在另一页面接管，可手动重新连接'))
+    }, {
+      generation,
+      onSnapshot: attaching && !isWebMode() ? showSnapshot : undefined,
+      onGap: missing => {
+        if (disposed || !term) return
+        if (zmodem?.active()) resetTransfer()
+        colorize.reset()
+        term.write('\x18')
+        outputGap.value = t('部分终端输出已超出回放缓存，缺少 {0} 字节', [missing])
+      },
     })
     if (terminalStream) {
       disposers.push(() => {
@@ -996,20 +1035,9 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
       })
     }
   }
-  // Web retains login output and replays it on attach. Attach only after
-  // Connect has registered the session so the socket can accept input at once.
-  if (!isWebMode()) openStream(sid)
-
-  disposers.push(
-    onSudoPrompt(sid, (event) => {
-      if (disposed) return
-      sudo.handleEvent(event)
-    }),
-    onSessionOutput(sid, (data) => {
-      if (isWebMode() || disposed || !term || streamReady) return
-      handleTerminalBytes(base64ToBytes(data))
-    }),
-  )
+  disposers.push(onSudoPrompt(sid, event => {
+    if (!disposed) sudo.handleEvent(event)
+  }))
 
   try {
     const isLocal = props.tab.kind === 'local'
@@ -1025,7 +1053,8 @@ async function doConnect(keepBuffer = false): Promise<boolean> {
     }
     if (target) sessions.updateTarget(props.tab.clientId, target)
     sessions.bindSession(props.tab.clientId, result.sessionId, result.server)
-    if (isWebMode()) openStream(result.sessionId)
+    // Both runtimes retain login output before the first subscription.
+    openStream(result.sessionId, result.terminalGeneration)
     // Honor an SSH exit or transport loss delivered before Connect returned.
     if (props.tab.status === 'connecting') sessions.setStatus(props.tab.clientId, 'connected', '')
     if (!attaching) recordConnection()
@@ -1288,8 +1317,6 @@ onMounted(() => {
   window.addEventListener('terminal:reconnect-active', onReconnectRequested)
   terminalDisposers.push(() => window.removeEventListener('terminal:reconnect-active', onReconnectRequested))
   patchXtermZoomCoords(term, uiZoom)
-  tryEnableWebGL()
-  applyFontSize()
 
   // 返回 false 只跳过 xterm 自身的按键处理，保留浏览器的原生复制和应用快捷键。
   term.attachCustomKeyEventHandler((e) => {
@@ -1340,10 +1367,7 @@ onMounted(() => {
     if (selection) void ClipboardSetText(selection).catch(() => {})
   })
 
-  resizeObserver = new ResizeObserver(() => fit())
-  resizeObserver.observe(container.value!)
-  applyTheme()
-  applyFontSettings()
+  layout.mount()
   // 拖动滚动条后焦点可能离开 xterm 的输入框，在窗口捕获回车和首个输入字符。
   window.addEventListener('keydown', onScrollbackKeydown, true)
   terminalDisposers.push(() => window.removeEventListener('keydown', onScrollbackKeydown, true))
@@ -1358,8 +1382,6 @@ onMounted(() => {
   // 捕获阶段拦截原生粘贴（WebView2 关闭加速键时不会触发；浏览器 / 未来环境可用时避免与 xterm 重复写入）
   container.value?.addEventListener('paste', onPasteEvent, true)
   window.addEventListener('click', onWindowClick)
-  window.addEventListener('focus', fit)
-  terminalDisposers.push(() => window.removeEventListener('focus', fit))
   void connect()
   scheduleFocusActiveSurface('activate')
 })
@@ -1376,7 +1398,7 @@ watch(
   () => {
     // Update xterm options only. The Terminal instance, SSH session, scroll
     // position, input buffer and viewport size are never recreated here.
-    applyTheme()
+    layout.request({theme: true})
   },
   {deep: true},
 )
@@ -1395,7 +1417,7 @@ watch(
   () => settings.fonts,
   () => {
     fontSize.value = settings.fonts.terminalFontSize || 13
-    applyFontSettings()
+    layout.request({fonts: true})
   },
   {deep: true},
 )
@@ -1405,7 +1427,7 @@ watch(
 watch(
   () => terminalFontReadyKeys(settings.fonts.terminalFont).map(key => remoteFontStatus[key] === 'ready'),
   (ready, previous) => {
-    if (ready.some((value, index) => value && !previous?.[index])) applyFontSettings()
+    if (ready.some((value, index) => value && !previous?.[index])) layout.request({fonts: true})
   },
 )
 
@@ -1414,8 +1436,7 @@ watch(
   (loaded) => {
     if (loaded) {
       fontSize.value = settings.fonts.terminalFontSize || 13
-      applyTheme()
-      applyFontSettings()
+      layout.request({theme: true, fonts: true})
     }
   },
 )
@@ -1423,8 +1444,8 @@ watch(
 watch(
   () => settings.webGLEnabled,
   (enabled) => {
-    if (enabled) tryEnableWebGL()
-    else disableWebGL()
+    if (!enabled) disableWebGL()
+    layout.request({renderer: true})
   },
 )
 
@@ -1437,35 +1458,17 @@ watch(
 
 watch(
   () => [isActiveTab.value, props.tab.status, ui.view] as const,
-  ([active, , view], previous) => {
+  ([active, status, view], previous) => {
+    if (status === 'connected' && previous?.[1] !== status) fit(true)
     if (!active) { sudo.cancel(false); return }
-    // 共享字形图集可能在后台标签渲染时被清空/重排；切回时丢弃顶点模型并整屏重绘。
-    atlasEntry.invalidateModel()
-    atlasEntry.refresh()
     const activated = !previous?.[0] || (view === 'workspace' && previous?.[2] !== 'workspace')
+    if (activated) layout.request({redraw: true})
     scheduleFocusActiveSurface(activated ? 'activate' : 'background')
   },
   {immediate: true},
 )
 
-watch(
-  () => settings.uiScale,
-  () => {
-    if (!term || disposed) return
-    nextTick(() => {
-      applyFontSize()
-      // 缩放变化会改变 CSS zoom：补丁可用的环境继续用 WebGL（位图已在 fit() 里重新对齐），
-      // 补丁不可用且缩放 ≠ 100% 时回退 DOM
-      if (!settings.webGLEnabled) return
-      if (webglAddon && !webglUsable()) disableWebGL()
-      else if (!webglAddon && webglUsable()) tryEnableWebGL()
-      else if (webglAddon) {
-        syncWebglCanvas(webglAddon)
-        logClient('debug', `[webgl] uiScale→${settings.uiScale}% ${renderDiag()}`)
-      }
-    })
-  },
-)
+watch(() => settings.uiScale, () => layout.request({renderer: true}))
 
 onBeforeUnmount(() => {
   container.value?.removeEventListener('pointerdown', onUserSelection, true)
@@ -1483,7 +1486,7 @@ onBeforeUnmount(() => {
   disposeCompletion()
   terminalDisposers.forEach(dispose => dispose())
   disposers.forEach((d) => d())
-  resizeObserver?.disconnect()
+  layout.dispose()
   container.value?.removeEventListener('paste', onPasteEvent, true)
   window.removeEventListener('click', onWindowClick)
   zmodem?.dispose()
@@ -1550,6 +1553,7 @@ onBeforeUnmount(() => {
       />
     </TerminalFileDrop>
 
+    <button v-if="outputGap" type="button" class="toast neo absolute bottom-3 left-3 z-40" role="status" @click="outputGap = ''">{{ outputGap }} ×</button>
     <TerminalTransferOverlay
       :webgl-fallback-toast="webglFallbackToast"
       :zmodem-msg="zmodemMsg"

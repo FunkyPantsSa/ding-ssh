@@ -510,6 +510,15 @@ export function QueryCommandHistory(serverID: string, prefix: string, limit: num
 }
 
 /**
+ * ReadDesktopOutput is invoked only while a native stream is unavailable.
+ * Use the same byte offsets and generation as the normal binary transport.
+ * An empty RPC result means this generation has permanently ended.
+ */
+export function ReadDesktopOutput(id: string, generation: number, offset: number): $CancellablePromise<string> {
+    return $Call.ByID(4270764054, id, generation, offset);
+}
+
+/**
  * ReadLocalFileBase64 读取本地文件并返回 base64 内容（Zmodem 传输用，日志只记路径与字节数）。
  */
 export function ReadLocalFileBase64(path: string): $CancellablePromise<string> {

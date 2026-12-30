@@ -63,8 +63,9 @@ type ServerNode struct {
 
 // ConnectResult 连接结果，返回给前端用于建立会话。
 type ConnectResult struct {
-	SessionID string `json:"sessionId"`
-	Server    string `json:"server"`
+	TerminalGeneration uint64 `json:"terminalGeneration,omitempty"`
+	SessionID          string `json:"sessionId"`
+	Server             string `json:"server"`
 }
 
 // ServerTestResult 服务器在线状态测试结果（TCP 延迟 + SSH 端口连通性）。

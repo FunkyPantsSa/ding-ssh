@@ -156,3 +156,16 @@ export function invalidateWebglGlyphModel(addon: unknown): boolean {
     return false
   }
 }
+
+/** The addon removes its canvas but the context can survive until GC. Release
+ * the detached canvas only after xterm has restored its DOM renderer. */
+export function disposeWebglRenderer(addon: {dispose(): void}): void {
+  const canvas = rendererOf(addon)?._canvas
+  addon.dispose()
+  try {
+    const gl = canvas?.getContext('webgl2')
+    if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
+  } catch {
+    // Browsers without the extension reclaim the detached context normally.
+  }
+}

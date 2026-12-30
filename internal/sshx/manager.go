@@ -70,9 +70,10 @@ type Manager struct {
 	cache       *SFTPCacheManager // SWR 目录缓存
 	getSettings SettingsGetter    // 读取应用设置（可为 nil，使用默认值）
 
-	rawSubsMu sync.RWMutex
-	rawSubs   map[string]map[uint64]func([]byte)
-	nextSubID uint64
+	outputFactory func(string) (func([]byte), func())
+	rawSubsMu     sync.RWMutex
+	rawSubs       map[string]map[uint64]func([]byte)
+	nextSubID     uint64
 }
 
 // SetRecorder is called during desktop startup before any connections open.
@@ -106,6 +107,12 @@ func (m *Manager) DescribeSession(id string) (models.SessionInfo, models.ServerN
 	node.Password = ""
 	node.KeyContent = ""
 	return info, node, nil
+}
+
+// SetOutputFactory installs a session-scoped host output sink at startup.
+// The default notifier remains available to standalone manager clients.
+func (m *Manager) SetOutputFactory(factory func(string) (func([]byte), func())) {
+	m.outputFactory = factory
 }
 
 // SubscribeRawOutput 注册指定会话的原始二进制输出监听器（返回注销函数）。
@@ -199,9 +206,18 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		}
 	}()
 	cfg := m.currentSettings()
+	var publish func([]byte)
+	release := func() {}
+	if m.outputFactory != nil {
+		publish, release = m.outputFactory(sessionID)
+	}
 	s, err := newSession(sessionID, node, cols, rows,
 		func(id string, data []byte) {
 			m.dispatchRawOutput(id, data)
+			if publish != nil {
+				publish(data)
+				return
+			}
 			// 事件按会话粒度命名，便于前端独立注册/注销监听。
 			m.notify("ssh:output:"+id, models.OutputEvent{
 				SessionID: id,
@@ -216,6 +232,7 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 			})
 		},
 		func(id string) {
+			release()
 			m.remove(id)
 		},
 		func(id string, path string) {
@@ -245,6 +262,7 @@ func (m *Manager) Connect(sessionID string, node models.ServerNode, cols, rows i
 		m.recorder,
 	)
 	if err != nil {
+		release()
 		logx.Errorf("[sshx] SSH 连接失败: session=%s server=%s host=%s:%d user=%s elapsed=%s err=%v",
 			sessionID, node.Name, node.Host, node.Port, node.User, time.Since(start), err)
 		return err

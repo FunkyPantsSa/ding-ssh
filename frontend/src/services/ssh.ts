@@ -154,11 +154,6 @@ export const sshService = {
   revealLocalPath: (path: string): Promise<void> => RevealLocalPath(path),
 }
 
-export function onSessionOutput(sessionId: string, handler: (data: string) => void): () => void {
-  const event = `ssh:output:${sessionId}`
-  return EventsOn(event, (payload: {data: string}) => handler(payload.data))
-}
-
 export function onSessionStatus(sessionId: string, handler: (evt: StatusEvent) => void): () => void {
   const event = `ssh:status:${sessionId}`
   return EventsOn(event, (payload: StatusEvent) => handler(payload))

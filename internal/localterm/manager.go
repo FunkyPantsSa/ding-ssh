@@ -36,9 +36,10 @@ type Manager struct {
 	notify    Notifier
 	getShell  ShellPrefGetter
 
-	rawSubsMu sync.RWMutex
-	rawSubs   map[string]map[uint64]func([]byte)
-	nextSubID uint64
+	outputFactory func(string) (func([]byte), func())
+	rawSubsMu     sync.RWMutex
+	rawSubs       map[string]map[uint64]func([]byte)
+	nextSubID     uint64
 }
 
 // SetRecorder is called during desktop startup before any connections open.
@@ -52,6 +53,12 @@ func NewManager(notify Notifier) *Manager {
 		notify:   notify,
 		rawSubs:  make(map[string]map[uint64]func([]byte)),
 	}
+}
+
+// SetOutputFactory installs a session-scoped host output sink at startup.
+// The default notifier remains available to standalone manager clients.
+func (m *Manager) SetOutputFactory(factory func(string) (func([]byte), func())) {
+	m.outputFactory = factory
 }
 
 // SubscribeRawOutput 注册指定本地终端会话的原始二进制输出监听器（返回注销函数）。
@@ -183,6 +190,11 @@ func (m *Manager) Connect(sessionID string, shellPref string, cols, rows int) er
 
 	var s *Session
 	var err error
+	var publish func([]byte)
+	release := func() {}
+	if m.outputFactory != nil {
+		publish, release = m.outputFactory(sessionID)
+	}
 	s, err = newSession(
 		sessionID,
 		shellPref,
@@ -190,6 +202,10 @@ func (m *Manager) Connect(sessionID string, shellPref string, cols, rows int) er
 		rows,
 		func(id string, data []byte) {
 			m.dispatchRawOutput(id, data)
+			if publish != nil {
+				publish(data)
+				return
+			}
 			m.notify("ssh:output:"+id, models.OutputEvent{
 				SessionID: id,
 				Data:      encodeBase64(data),
@@ -203,10 +219,12 @@ func (m *Manager) Connect(sessionID string, shellPref string, cols, rows int) er
 			})
 		},
 		func(id string) {
+			release()
 			m.remove(id, s)
 		},
 	)
 	if err != nil {
+		release()
 		logx.Errorf("[localterm] 创建本地终端失败: session=%s shell=%s err=%v", sessionID, shellPref, err)
 		m.notify("ssh:status:"+sessionID, models.StatusEvent{
 			SessionID: sessionID,

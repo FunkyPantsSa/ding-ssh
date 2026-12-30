@@ -52,6 +52,8 @@ type App struct {
 	serialPrivacy        bool
 	sftpWindowMu         sync.Mutex
 
+	outputs       desktopOutputs
+	debugEvents   atomic.Pointer[debugsrv.Hub]
 	web           *webRuntime
 	desktop       *application.App
 	window        *application.WebviewWindow
@@ -155,8 +157,8 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 		// 调试模式：同一份事件同时投递给 SSE 订阅者（GET /v1/stream）
-		if a.debug != nil && a.debug.hub != nil && !a.recordingOutputProtected(eventName, payload) {
-			a.debug.hub.PublishRaw(eventName, payload)
+		if hub := a.debugEvents.Load(); hub != nil && !a.recordingOutputProtected(eventName, payload) {
+			hub.PublishRaw(eventName, payload)
 		}
 		// 日志：命中 LogTraceTabs 的会话，其输出旁路一份到日志（见 debug.go 的 traceEvent）
 		a.traceEvent(eventName, payload)
@@ -167,6 +169,8 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.manager = sshx.NewManager(notify)
 	a.local = localterm.NewManager(notify)
+	a.manager.SetOutputFactory(a.bindTerminalOutput)
+	a.local.SetOutputFactory(a.bindTerminalOutput)
 	logx.Debugf("[apphost] SSH 会话管理器与本机终端管理器已初始化: elapsed=%s", time.Since(start))
 
 	// 安全保险库（主密钥 / 主密码）
@@ -1515,7 +1519,7 @@ func (a *App) Connect(sessionID string, node models.ServerNode, cols, rows int) 
 	logx.Infof("[apphost] SSH 连接已建立: session=%s server=%s host=%s:%d elapsed=%s",
 		sessionID, node.Name, node.Host, node.Port, time.Since(start))
 	a.updateBadge()
-	return models.ConnectResult{SessionID: sessionID, Server: node.Name}, nil
+	return models.ConnectResult{TerminalGeneration: a.outputs.generation(sessionID), SessionID: sessionID, Server: node.Name}, nil
 }
 
 // ConnectLocal 打开本机终端会话（复用 ssh:output / ssh:status 事件通道）。
@@ -1542,7 +1546,7 @@ func (a *App) ConnectLocal(sessionID string, cols, rows int) (models.ConnectResu
 	label := a.local.SessionName(sessionID)
 	logx.Infof("[apphost] 本机终端已打开: session=%s shell=%s elapsed=%s", sessionID, label, time.Since(start))
 	a.updateBadge()
-	return models.ConnectResult{SessionID: sessionID, Server: label}, nil
+	return models.ConnectResult{TerminalGeneration: a.outputs.generation(sessionID), SessionID: sessionID, Server: label}, nil
 }
 
 // GetRuntimeStatus 返回用于排查应用无响应的后端快照。
@@ -1647,7 +1651,7 @@ func (a *App) Reconnect(sessionID string, cols, rows int) (models.ConnectResult,
 			return models.ConnectResult{}, err
 		}
 		logx.Infof("[apphost] 本机终端重连完成: session=%s elapsed=%s", sessionID, time.Since(start))
-		return models.ConnectResult{SessionID: sessionID}, nil
+		return models.ConnectResult{TerminalGeneration: a.outputs.generation(sessionID), SessionID: sessionID}, nil
 	}
 	logx.Infof("[apphost] 重连 SSH 会话: session=%s cols=%d rows=%d", sessionID, cols, rows)
 	if err := a.manager.Reconnect(sessionID, cols, rows); err != nil {
@@ -1655,7 +1659,7 @@ func (a *App) Reconnect(sessionID string, cols, rows int) (models.ConnectResult,
 		return models.ConnectResult{}, err
 	}
 	logx.Infof("[apphost] SSH 会话重连完成: session=%s elapsed=%s", sessionID, time.Since(start))
-	return models.ConnectResult{SessionID: sessionID}, nil
+	return models.ConnectResult{TerminalGeneration: a.outputs.generation(sessionID), SessionID: sessionID}, nil
 }
 
 // Write 向会话写入终端输入（data 为 base64 编码）。

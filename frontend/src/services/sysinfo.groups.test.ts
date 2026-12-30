@@ -100,3 +100,25 @@ it('reacts to the default realtime preference for an independent collector', asy
   expect(realtime.value).toBe(true)
   expect(mock.start).toHaveBeenCalledExactlyOnceWith(session.sessionId)
 })
+
+it('keeps only the active status bar and monitor source at full polling frequency', async () => {
+  const service = createWorkspaceCollectors()
+  const [a, b] = [tab('active'), tab('other')]
+  await service.visibilityChanged(a.sessionId)
+  await service.setSessions([a, b], false, true, true, () => true)
+  expect(mock.idle.mock.calls).toEqual([['other', true]])
+  await service.visibilityChanged(b.sessionId)
+  await service.visibilityChanged(b.sessionId)
+  expect(mock.idle.mock.calls).toEqual([['other', true], ['active', true], ['other', false]])
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    await service.visibilityChanged(b.sessionId)
+    expect(mock.idle).toHaveBeenLastCalledWith('other', true)
+  } finally {
+    hidden.mockRestore()
+  }
+  await service.visibilityChanged(b.sessionId)
+  expect(mock.idle).toHaveBeenLastCalledWith('other', false)
+  expect(mock.start).toHaveBeenCalledTimes(2)
+  expect(mock.stop).not.toHaveBeenCalled()
+})

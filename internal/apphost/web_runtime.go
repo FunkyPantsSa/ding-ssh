@@ -12,8 +12,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const webReplayBytes = 256 * 1024
-
 type webRuntime struct {
 	mu          sync.Mutex
 	sessions    map[string]*webSession
@@ -33,8 +31,7 @@ type webTerminalConn interface {
 
 type webSession struct {
 	info        WebSessionInfo
-	buffer      []byte
-	offset      uint64
+	output      outputRing
 	controller  webTerminalConn
 	timer       *time.Timer
 	expiry      uint64
@@ -110,12 +107,8 @@ func (f *WebFacade) remember(id string, node models.ServerNode, kind string) err
 		if w.sessions[id] != entry {
 			return
 		}
-		start := entry.offset
-		entry.offset += uint64(len(data))
-		entry.buffer = append(entry.buffer, data...)
-		if len(entry.buffer) > webReplayBytes {
-			entry.buffer = append([]byte(nil), entry.buffer[len(entry.buffer)-webReplayBytes:]...)
-		}
+		start := entry.output.end
+		entry.output.append(data)
 		if entry.controller != nil {
 			frame := webOutputFrame(start, data)
 			if err := entry.controller.TrySend(frame); err != nil {
@@ -276,10 +269,8 @@ func (a *App) handleWebTerminal(c webTerminalConn) {
 				if entry.timer != nil {
 					entry.timer.Stop()
 				}
-				base := entry.offset - uint64(len(entry.buffer))
-				start := max(base, min(msg.Offset, entry.offset))
-				if len(entry.buffer) > 0 && start < entry.offset {
-					err = c.TrySend(webOutputFrame(start, entry.buffer[start-base:]))
+				if msg.Offset < entry.output.end {
+					err = c.TrySend(entry.output.frame(msg.Offset))
 				}
 				w.mu.Unlock()
 				if err != nil {

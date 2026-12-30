@@ -556,6 +556,8 @@
   "WebGL 在界面缩放下不可用，已降级 DOM 渲染": "WebGL is unavailable at this scale; switched to DOM rendering",
   "[webgl] 画布位图补丁不可用（uiScale={0}）→ DOM 渲染": "[webgl] Canvas patch unavailable (uiScale={0}) → DOM rendering",
   "[webgl] 初始化失败，已回退 DOM 渲染": "[webgl] Initialization failed; switched to DOM rendering",
+  "已跳过包含 Zmodem 传输数据的终端历史": "Skipped terminal history containing Zmodem transfer data.",
+  "部分终端输出已超出回放缓存，缺少 {0} 字节": "Some terminal output exceeded the replay buffer. {0} bytes are missing.",
   "当前环境不支持 WebGL，已降级 DOM 渲染": "WebGL is unsupported in this environment; using DOM rendering",
   "\r\n\u001b[33m── 重新连接 ──\u001b[0m\r\n": "\r\n\u001b[33m── Reconnecting ──\u001b[0m\r\n",
   "[sftp-sync] 开关已关，忽略": "[sftp-sync] Disabled; ignoring",

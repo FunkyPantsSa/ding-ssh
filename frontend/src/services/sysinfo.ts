@@ -98,6 +98,8 @@ export function createWorkspaceCollectors() {
   const desired = shallowRef(new Map<string, CollectorSource>())
   const groupRealtime = reactive(new Map<string, boolean>())
   const appliedRealtime = new Map<string, boolean>()
+  const idleSessions = new Set<string>()
+  let visibleSession: string | undefined
   const defaultRealtime = shallowRef(false)
   let queue = Promise.resolve()
 
@@ -117,9 +119,19 @@ export function createWorkspaceCollectors() {
     appliedRealtime.set(id, value)
   }
 
+  async function applyIdle(sessionId: string) {
+    // The status bar and monitor share the active group's collector.
+    const idle = document.hidden || (visibleSession !== undefined && visibleSession !== sessionId)
+    if (idle === idleSessions.has(sessionId)) return
+    await sysInfoService.setIdle(sessionId, idle)
+    if (idle) idleSessions.add(sessionId)
+    else idleSessions.delete(sessionId)
+  }
+
   async function retire(entry: WorkspaceSource) {
     entry.dispose()
     appliedRealtime.delete(entry.sessionId)
+    idleSessions.delete(entry.sessionId)
     await sysInfoService.stop(entry.sessionId).catch(() => {})
   }
 
@@ -200,7 +212,7 @@ export function createWorkspaceCollectors() {
           await applyRealtime(source.sessionId, realtime())
           if (isCurrent(source)) {
             await sysInfoService.start(source.sessionId)
-            if (document.hidden && isCurrent(source)) await sysInfoService.setIdle(source.sessionId, true)
+            if (isCurrent(source)) await applyIdle(source.sessionId).catch(() => {})
           }
         } catch (error) {
           if (isCurrent(source)) {
@@ -211,10 +223,11 @@ export function createWorkspaceCollectors() {
     })
   }
 
-  function visibilityChanged() {
+  function visibilityChanged(sessionId: string) {
+    visibleSession = sessionId
     return enqueue(async () => {
       await Promise.allSettled([...entries.values()].filter(entry => isCurrent(entry.source))
-        .map(entry => sysInfoService.setIdle(entry.sessionId, document.hidden)))
+        .map(entry => applyIdle(entry.sessionId)))
     })
   }
 

@@ -3,7 +3,6 @@ package apphost
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/base64"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"ding-ssh/internal/appdir"
+	"ding-ssh/internal/debugsrv"
 	"ding-ssh/internal/logx"
 	"ding-ssh/internal/models"
 	"ding-ssh/internal/recording"
@@ -58,10 +58,14 @@ func TestRecordingIsIndependentOfLogsAndDiagnostics(t *testing.T) {
 	t.Cleanup(s.Shutdown)
 	host := &App{recordings: s, settings: legacy}
 	host.setTraceTabs([]string{"fixture"})
+	hub := debugsrv.NewHub()
+	host.debugEvents.Store(hub)
+	publish, release := host.bindTerminalOutput("fixture")
+	defer release()
 	c := s.Begin(recording.Terminal{SessionID: "fixture", Kind: "local", Name: "Log QA"})
 	send := func(text string) {
 		c.Output([]byte(text + "\r\n"))
-		host.traceEvent("ssh:output:fixture", models.OutputEvent{SessionID: "fixture", Data: base64.StdEncoding.EncodeToString([]byte(text))})
+		publish([]byte(text))
 	}
 	send("before-recording-log-sample")
 	if lib, err := s.Library(); err != nil || s.Settings().Enabled || len(lib.Entries) != 0 {
@@ -79,6 +83,9 @@ func TestRecordingIsIndependentOfLogsAndDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	send("paused-excluded-everywhere")
+	if events := hub.Recent(10, "ssh.output"); len(events) != 1 {
+		t.Fatalf("recording or pause leaked output to debug subscribers: got %d events, want one pre-recording event", len(events))
+	}
 	if err := s.Pause([]string{"fixture"}, false); err != nil {
 		t.Fatal(err)
 	}

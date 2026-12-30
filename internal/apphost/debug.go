@@ -758,6 +758,7 @@ func (a *App) startDebug() {
 		settingsUndo: make(map[string]models.Settings),
 	}
 	a.debug = c
+	a.debugEvents.Store(c.hub)
 	c.start()
 }
 
@@ -768,6 +769,7 @@ func (a *App) stopDebug() {
 		return
 	}
 	logx.Infof("[apphost] 停止调试模式")
+	a.debugEvents.Store(nil)
 	a.debug.stop()
 	a.debug = nil
 }

@@ -45,6 +45,7 @@ export class CommandSuggestion {
  * ConnectResult 连接结果，返回给前端用于建立会话。
  */
 export class ConnectResult {
+    "terminalGeneration"?: number;
     "sessionId": string;
     "server": string;
 

@@ -43,7 +43,7 @@ func (a *App) AttachDesktopSession(sessionID string) (models.ConnectResult, erro
 	if info.Status != models.StatusConnected {
 		return models.ConnectResult{}, errors.New("会话未连接，请在主窗口重连")
 	}
-	return models.ConnectResult{SessionID: sessionID, Server: info.ServerName}, nil
+	return models.ConnectResult{TerminalGeneration: a.outputs.generation(sessionID), SessionID: sessionID, Server: info.ServerName}, nil
 }
 
 // ResizeDesktopSession applies view resize requests only when the native caller

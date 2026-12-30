@@ -36,8 +36,18 @@ func TestSSHTransportSharesConcurrentTerminalsAndReconnect(t *testing.T) {
 	trustLocal(t, server)
 	node := localNode(t, server, "shared")
 	node.JumpServerMode = true // Only the interactive channels are needed here.
-	m := NewManager(func(string, any) {})
+	m := NewManager(func(_ string, payload any) {
+		if _, ok := payload.(models.OutputEvent); ok {
+			t.Error("unexpected Base64 event with binary output active")
+		}
+	})
 	t.Cleanup(m.CloseAll)
+	var started, stopped atomic.Int32
+	binaryOutput := make(chan string, 8)
+	m.SetOutputFactory(func(session string) (func([]byte), func()) {
+		started.Add(1)
+		return func(data []byte) { binaryOutput <- session + ":" + string(data) }, func() { stopped.Add(1) }
+	})
 
 	ids := []string{"one", "two", "three"}
 	open := func(ids []string, connect func(string) error) {
@@ -81,6 +91,14 @@ func TestSSHTransportSharesConcurrentTerminalsAndReconnect(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatalf("terminal %s had no output", id)
 		}
+		select {
+		case got := <-binaryOutput:
+			if got != id+":"+id {
+				t.Fatalf("wrong binary route: %q", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing binary output")
+		}
 	}
 
 	open(ids, func(id string) error { return m.Connect(id, node, 80, 24) })
@@ -121,6 +139,9 @@ func TestSSHTransportSharesConcurrentTerminalsAndReconnect(t *testing.T) {
 	awaitTerminalCondition(t, "last terminal did not close its SSH transport", func() bool {
 		return server.closed.Load() == 2
 	})
+	if started.Load() != 3 || stopped.Load() != 3 {
+		t.Fatalf("reconnect replaced or leaked a subscription: opened=%d closed=%d", started.Load(), stopped.Load())
+	}
 	if err := m.Connect("new", node, 80, 24); err != nil {
 		t.Fatal(err)
 	}

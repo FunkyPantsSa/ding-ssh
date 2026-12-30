@@ -6,24 +6,25 @@ import {useSessionsStore} from '../stores/sessions'
 import {useSettingsStore} from '../stores/settings'
 import {useUIStore} from '../stores/ui'
 import {getDebugTerminal} from '../debug/registry'
-import {AttachWebSession, DetachWebSession, AttachDesktopSession} from '../services/backend'
+import {AttachWebSession, DetachWebSession, AttachDesktopSession, ResizeDesktopSession} from '../services/backend'
 import {recordRecentServer} from '../services/recent'
 import {reconnect, sshService} from '../services/ssh'
 import type {ServerNode, SessionStatus} from '../types'
 
 const mocks = vi.hoisted(() => ({
-  webMode: true, takenOver: false, write: vi.fn(), copy: vi.fn().mockResolvedValue(undefined),
+  fit: vi.fn(), webMode: true, takenOver: false, write: vi.fn(), copy: vi.fn().mockResolvedValue(undefined),
   keyHandler: undefined as undefined | ((event: KeyboardEvent) => boolean),
   status: undefined as undefined | ((event: {status: SessionStatus; message?: string}) => void),
   progress: undefined as undefined | ((event: {step: string; status: string}) => void),
   sftpSync: undefined as undefined | ((path: string) => void),
   output: undefined as undefined | ((bytes: Uint8Array) => void),
+  snapshot: undefined as undefined | ((bytes: Uint8Array) => void),
   stream: {send: vi.fn(), sendInteractive: vi.fn(), sendResize: vi.fn(), close: vi.fn(), isOpen: () => true, wasTakenOver: () => mocks.takenOver},
 }))
 vi.mock('../services/web-runtime', () => ({isWebMode: () => mocks.webMode, serverTerminalEnabled: () => true, localTerminalLabel: () => '服务端终端'}))
 vi.mock('../services/backend', () => ({AttachDesktopSession: vi.fn(), ResizeDesktopSession: vi.fn().mockResolvedValue(undefined), AttachWebSession: vi.fn(), DetachWebSession: vi.fn().mockResolvedValue(undefined), LogClient: vi.fn().mockResolvedValue(undefined), SetLogTrace: vi.fn()}))
 vi.mock('../services/ssh', () => ({
-  onSessionOutput: () => () => {}, onSudoPrompt: () => () => {},
+  onSudoPrompt: () => () => {},
   onSftpSyncPath: (_: string, handler: typeof mocks.sftpSync) => {
     mocks.sftpSync = handler
     return () => { mocks.sftpSync = undefined }
@@ -39,7 +40,8 @@ vi.mock('../services/ssh', () => ({
   reconnect: vi.fn(),
   sshService: {connect: vi.fn(), connectLocal: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined)},
 }))
-vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, output: typeof mocks.output) => {
+vi.mock('../services/terminal-stream', () => ({openTerminalStream: (_: string, output: typeof mocks.output, _status: unknown, options: {onSnapshot?: typeof mocks.snapshot}) => {
+  mocks.snapshot = options.onSnapshot
   mocks.output = output
   return mocks.stream
 }}))
@@ -78,7 +80,7 @@ vi.mock('@xterm/xterm', () => ({Terminal: class {
   onScroll() {return {dispose() {}}}
   onSelectionChange() {return {dispose() {}}}
 }}))
-vi.mock('@xterm/addon-fit', () => ({FitAddon: class {fit() {}}}))
+vi.mock('@xterm/addon-fit', () => ({FitAddon: class {fit() { mocks.fit() }}}))
 vi.mock('@xterm/addon-search', () => ({SearchAddon: class {onDidChangeResults() {return {dispose() {}}}}}))
 vi.mock('@xterm/addon-webgl', () => ({WebglAddon: class {}}))
 
@@ -434,10 +436,102 @@ it.each(['ssh', 'local'] as const)('attaches a detached %s view and never discon
   wrapper = mount(TerminalView, {props:{tab}, global:{stubs:{TerminalConnectionOverlay:true, TerminalSudoPopover:true, TerminalCompletionPanel:true, TerminalContextMenu:true, TerminalTransferOverlay:true}}})
   await flushPromises()
   expect(AttachDesktopSession).toHaveBeenCalledExactlyOnceWith('existing')
+  // Simulate xterm answering DSR during asynchronous parsing. Historic bytes
+  // cannot initiate a write, a clipboard operation or a fresh transfer.
+  useUIStore().showWorkspace()
+  const terminal = getDebugTerminal(tab.clientId)!.term
+  mocks.write.mockImplementationOnce(() => terminal.input('\x1b[1;1R'))
+  mocks.snapshot!(new TextEncoder().encode('history\x1b]52;c;YQ==\x07\x1b[6n'))
+  expect(mocks.write).toHaveBeenLastCalledWith('history\x1b[6n\x18')
+  expect(mocks.stream.send).not.toHaveBeenCalled()
+  expect(mocks.stream.sendInteractive).not.toHaveBeenCalled()
   expect(sshService.connect).not.toHaveBeenCalled()
   expect(sshService.connectLocal).not.toHaveBeenCalled()
   wrapper.unmount(); wrapper = undefined
   await flushPromises()
   expect(sshService.disconnect).not.toHaveBeenCalled()
   expect(DetachWebSession).not.toHaveBeenCalled()
+})
+
+it.each([
+  [1, 1], [10, 1], [30, 1], [30, 4],
+])('fits only visible panes on a focus burst (%i terminals, %i visible)', async (count, visible) => {
+  mocks.webMode = false
+  const sessions = useSessionsStore()
+  const views: ReturnType<typeof mount>[] = []
+  const observers: Array<() => void> = []
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { observers.push(callback) }
+    observe() {}
+    disconnect() {}
+  })
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+  const frame = new Map<number, FrameRequestCallback>()
+  let id = 0
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frame.set(++id, fn); return id })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frame.delete(id))
+  const flushFrame = () => {
+    const now = [...frame.values()]
+    frame.clear()
+    now.forEach(fn => fn(performance.now()))
+  }
+  vi.mocked(sshService.connectLocal).mockImplementation(async sessionId => ({sessionId, server: 'local'}))
+  try {
+    for (let i = 0; i < count; i++) {
+      const tab = sessions.openLocalTab()
+      const view = mount(TerminalView, {attachTo: document.body, props: {tab, paneId: 'pane-' + i},
+        global: {stubs: {TerminalConnectionOverlay: true, TerminalSudoPopover: true, TerminalCompletionPanel: true,
+          TerminalContextMenu: true, TerminalTransferOverlay: true}}})
+      if (i >= visible) Object.defineProperty(view.get('[data-keyboard-native]').element, 'clientWidth', {value: 0, configurable: true})
+      views.push(view)
+    }
+    await flushPromises()
+    observers.forEach(measure => measure())
+    flushFrame()
+    mocks.fit.mockClear()
+    vi.mocked(ResizeDesktopSession).mockClear()
+    for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('focus'))
+    flushFrame()
+    expect(mocks.fit).toHaveBeenCalledTimes(visible)
+    expect(ResizeDesktopSession).toHaveBeenCalledTimes(visible)
+    observers.forEach(measure => measure())
+    observers.forEach(measure => measure())
+    flushFrame()
+    expect(mocks.fit).toHaveBeenCalledTimes(2 * visible)
+    expect(ResizeDesktopSession).toHaveBeenCalledTimes(visible)
+    const first = getDebugTerminal(sessions.tabs[0].clientId)!.term
+    Object.assign(first, {cols: 121})
+    observers.forEach(measure => measure())
+    flushFrame()
+    expect(ResizeDesktopSession).toHaveBeenCalledTimes(visible + 1)
+    expect(ResizeDesktopSession).toHaveBeenLastCalledWith(sessions.tabs[0].sessionId, 121, 24)
+    if (count > visible) {
+      const last = getDebugTerminal(sessions.tabs.at(-1)!.clientId)!.term
+      Object.assign(last.buffer.active, {baseY: 900, viewportY: 117})
+      const refresh = vi.spyOn(last, 'refresh')
+      const settings = useSettingsStore()
+      const size = last.options.fontSize!
+      settings.fonts.terminalFontSize = size + 1
+      settings.uiScale = 125
+      await flushPromises()
+      flushFrame()
+      expect(last.options.fontSize).toBe(size)
+      expect(refresh).not.toHaveBeenCalled()
+      Object.defineProperty(views.at(-1)!.get('[data-keyboard-native]').element, 'clientWidth', {value: 960})
+      observers.forEach(measure => measure())
+      flushFrame()
+      expect(last.options.fontSize).toBe(size + 1)
+      expect(last.buffer.active.viewportY).toBe(117)
+      expect(last.options.scrollback).toBe(5000)
+      expect(refresh).toHaveBeenCalledOnce()
+      expect(ResizeDesktopSession).toHaveBeenLastCalledWith(sessions.tabs.at(-1)!.sessionId, 80, 24)
+    }
+    window.dispatchEvent(new Event('focus'))
+  } finally {
+    views.forEach(view => view.unmount())
+    width.mockRestore()
+    height.mockRestore()
+  }
+  expect(frame.size).toBe(0)
 })

@@ -41,8 +41,7 @@ func TestWebSocketGatewayEventsReplayTakeoverAndLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.web.mu.Lock()
-	host.web.sessions["session"].buffer = []byte("replayed terminal output")
-	host.web.sessions["session"].offset = uint64(len(host.web.sessions["session"].buffer))
+	host.web.sessions["session"].output.append([]byte("replayed terminal output"))
 	host.web.mu.Unlock()
 
 	upstream := httptest.NewServer(http.NotFoundHandler())

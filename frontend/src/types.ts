@@ -46,6 +46,7 @@ export type GroupSelection =
   | {kind: 'group'; path: string}
 
 export interface ConnectResult {
+  terminalGeneration?: number
   sessionId: string
   server: string
 }
@@ -125,6 +126,7 @@ export type ServerSessionTab = SessionTabBase & {
   restored?: boolean // 启动时恢复的会话不计入常用服务器次数
   /** A detached desktop view owns no connection lifecycle. */
   attached?: boolean
+  recovered?: boolean
   sftpRoot?: '/tmp'
   sftpPath: string
   sftpSyncPath?: string

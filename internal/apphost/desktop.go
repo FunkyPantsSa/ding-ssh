@@ -3,7 +3,6 @@ package apphost
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
@@ -42,7 +41,7 @@ func ConfigureDesktop(a *App, desktop *application.App, window *application.Webv
 	a.dock = ds
 	setupFileDrop(window)
 	a.setupNativeAppearance(window)
-	setupTerminalStream(a, desktop)
+	desktop.HandleStream("terminal", a.handleDesktopTerminal)
 	setupApplicationMenu(a, desktop)
 	setupGlobalShortcut(a, desktop, window)
 	setupSystemEvents(a, desktop)
@@ -363,77 +362,6 @@ type terminalControlMessage struct {
 	Rows      int    `json:"rows,omitempty"`
 	Data      string `json:"data,omitempty"`
 	Command   string `json:"command,omitempty"`
-}
-
-func setupTerminalStream(a *App, desktop *application.App) {
-	desktop.HandleStream("terminal", func(c *application.StreamConn) {
-		defer c.Close()
-		var currentSessionID string
-		var unsub func()
-		defer func() {
-			if unsub != nil {
-				unsub()
-			}
-		}()
-
-		for {
-			frame, err := c.Receive()
-			if err != nil {
-				return
-			}
-			if len(frame) == 0 {
-				continue
-			}
-
-			if frame[0] == '{' {
-				var msg terminalControlMessage
-				if err := json.Unmarshal(frame, &msg); err == nil && msg.Action != "" {
-					switch msg.Action {
-					case "attach":
-						if unsub != nil {
-							unsub()
-							unsub = nil
-						}
-						currentSessionID = msg.SessionID
-						if currentSessionID != "" {
-							unsub = a.RegisterTerminalStream(currentSessionID, func(data []byte) {
-								_ = c.Send(data)
-							})
-						}
-					case "resize":
-						sid := msg.SessionID
-						if sid == "" {
-							sid = currentSessionID
-						}
-						if sid != "" && msg.Cols > 0 && msg.Rows > 0 {
-							_ = a.Resize(sid, msg.Cols, msg.Rows)
-						}
-					case "input_interactive":
-						sid := msg.SessionID
-						if sid == "" {
-							sid = currentSessionID
-						}
-						if sid != "" {
-							_ = a.WriteRawInteractive(sid, []byte(msg.Data), msg.Command)
-						}
-					case "input":
-						sid := msg.SessionID
-						if sid == "" {
-							sid = currentSessionID
-						}
-						if sid != "" {
-							_ = a.WriteRaw(sid, []byte(msg.Data))
-						}
-					}
-					continue
-				}
-			}
-
-			if currentSessionID != "" {
-				_ = a.WriteRaw(currentSessionID, frame)
-			}
-		}
-	})
 }
 
 func ShouldQuit(a *App) bool {

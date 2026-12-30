@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {ReplayStream} from './replay-stream'
+import {desktopSnapshot, ReplayStream} from './replay-stream'
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 const encode = (text: string) => b64(new TextEncoder().encode(text))
@@ -27,4 +27,11 @@ describe('read-only replay stream', () => {
     stream.reset()
     expect(stream.feed(encode('visible again'))).toBe('visible again')
   })
+})
+
+it('omits historical Zmodem bytes but keeps the next prompt and its safe formatting', () => {
+  const bytes = (data: string) => new TextEncoder().encode(data)
+  expect(desktopSnapshot(bytes('previous**\x18B00000000filedata'))).toEqual({text: '', omitted: true})
+  expect(desktopSnapshot(bytes('filedata**\x18B0800000000022d\r\nOOprompt> \x1b]52;c;secret\x07'))).toEqual({text: 'prompt> ', omitted: true})
+  expect(desktopSnapshot(bytes('普通输出\x1b[0m'))).toEqual({text: '普通输出\x1b[0m', omitted: false})
 })
