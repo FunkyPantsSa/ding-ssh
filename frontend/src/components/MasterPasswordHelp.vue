@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import {t} from '../i18n'
+import {Button} from './ui'
+defineProps<{recoveryEnabled?: boolean; disabled?: boolean}>()
+defineEmits<{reset: []}>()
 </script>
 
 <template>
   <details class="master-help">
     <summary>{{ t('忘记主密码？') }}</summary>
-    <p>{{ t('主密码无法找回。更换主密码需要验证当前密码。') }}</p>
+    <template v-if="recoveryEnabled">
+      <p>{{ t('用之前保存的恢复码重设主密码。指纹和系统密码不能用于重设。') }}</p>
+      <Button size="sm" class="mt-2" :disabled="disabled" @click="$emit('reset')">{{ t('使用恢复码重设') }}</Button>
+    </template>
+    <p v-else>{{ t('你还没有生成恢复码。请先用主密码解锁，再到「设置 → 安全」生成恢复码。') }}</p>
     <p>{{ t('请保留原数据目录。恢复 .dingpack 备份需要创建备份时使用的密码。') }}</p>
   </details>
 </template>

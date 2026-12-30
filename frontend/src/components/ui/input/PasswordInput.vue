@@ -5,6 +5,7 @@ import {t} from '../../../i18n'
 import type {SavedLogin} from '../../../types'
 import {requestSecret} from '../../../services/masterPrompt'
 import {idleLocked} from '../../../composables/idleState'
+import {protectionRevision} from '../../../composables/securityState'
 import {copyText} from '../../../utils/clipboard'
 import Button from '../button/Button.vue'
 import Input from './Input.vue'
@@ -32,7 +33,7 @@ function hide() {
   revealed.value = ''
 }
 
-watch([saved, idleLocked], hide)
+watch([saved, idleLocked, protectionRevision], hide)
 watch(model, value => {
   if (!value) hide()
   feedback.value = undefined

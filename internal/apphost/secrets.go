@@ -36,7 +36,7 @@ func (a *App) verifyMaster(password string) error {
 }
 
 func (a *App) verifyMasterLocked(password string) error {
-	if a.vault == nil || a.ensureUnlocked() != nil {
+	if a.vault == nil || a.ensureUnlocked() != nil || !a.vault.Status().MasterPasswordEnabled {
 		return cryptox.ErrLocked
 	}
 	return a.checkPassword(func() error { return a.vault.Verify(password) })
@@ -119,7 +119,25 @@ func (a *App) restoreLogin(ref *models.SavedLogin, servers []models.ServerNode, 
 
 // RevealSecret returns only the requested field after a fresh password check.
 func (a *App) RevealSecret(source, id, field, password string) (string, error) {
-	if err := a.verifyMaster(password); err != nil {
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if err := a.ensureUnlocked(); err != nil {
+		return "", err
+	}
+	if a.vault.Status().MasterPasswordEnabled {
+		if err := a.verifyMasterLocked(password); err != nil {
+			return "", err
+		}
+	} else {
+		auth := a.deviceAuth()
+		if auth == nil || !auth.Available() {
+			return "", errVerificationUnavailable
+		}
+		if err := auth.Verify(i18n.T("请验证身份，查看保存的密码或私钥")); err != nil {
+			return "", err
+		}
+	}
+	if err := a.ensureUnlocked(); err != nil {
 		return "", err
 	}
 	pw, key, err := a.loginFields(&models.SavedLogin{Source: source, ID: id}, nil)

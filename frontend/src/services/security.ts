@@ -1,7 +1,14 @@
 import {
   ChangeMasterPassword,
   RevealSecret,
-  EnableMasterPassword,
+  DisableMasterPassword,
+  EnableWithRecovery,
+  SkipMasterSetup,
+  RegenerateRecoveryCode,
+  ResetWithRecoveryCode,
+  SetQuickUnlock,
+  QuickUnlock,
+  SaveRecoveryCode,
   ExportConfig,
   GetSecurityStatus,
   ImportConfig,
@@ -18,19 +25,34 @@ export async function getStartupSecurityStatus(): Promise<SecurityStatus> {
     const status = await securityService.getStatus()
     if (typeof status?.unlocked !== 'boolean' || typeof status?.needsUnlock !== 'boolean' ||
         typeof status?.masterPasswordEnabled !== 'boolean') {
-      throw new Error(t('保险库未初始化'))
+      throw new Error(t('暂时无法打开已保存的数据。'))
     }
-    return status.masterPasswordEnabled ? status : {...status, unlocked: false, needsUnlock: true}
+    // Only a positively identified, setup-complete desktop profile may skip the password.
+    if (!status.masterPasswordEnabled && (isWebMode() || status.serverMode || status.setupRequired !== false)) {
+      return {...status, setupRequired: true, unlocked: false, needsUnlock: true}
+    }
+    return status
   } catch (error) {
     return {unlocked: false, needsUnlock: true, masterPasswordEnabled: false, keyringAvailable: false,
-      initializationError: errorText(error) || t('保险库未初始化')}
+      initializationError: errorText(error) || t('暂时无法打开已保存的数据。')}
   }
 }
 
 export const securityService = {
   getStatus: (): Promise<SecurityStatus> => GetSecurityStatus(),
   unlock: (password: string): Promise<void> => UnlockWithMasterPassword(password),
-  enableMasterPassword: (password: string): Promise<void> => EnableMasterPassword(password),
+  enableWithRecovery: (password: string): Promise<string> => EnableWithRecovery(password),
+  regenerateRecoveryCode: (password: string): Promise<string> => RegenerateRecoveryCode(password),
+  resetWithRecoveryCode: (code: string, password: string): Promise<string> => ResetWithRecoveryCode(code, password),
+  skipMasterSetup: (): Promise<void> => SkipMasterSetup(),
+  disableMasterPassword: (password: string): Promise<void> => DisableMasterPassword(password),
+  setQuickUnlock: (password: string, enabled: boolean): Promise<void> => SetQuickUnlock(password, enabled),
+  quickUnlock: (): Promise<void> => QuickUnlock(),
+  saveRecoveryCode: async (code: string): Promise<boolean> => {
+    if (!isWebMode()) return SaveRecoveryCode(code)
+    await saveBrowserResponse(new Response(code, {headers: {'Content-Type': 'text/plain'}}), 'ding-ssh-recovery.txt')
+    return true
+  },
   revealSecret: (login: SavedLogin, field: 'password' | 'keyContent', password: string): Promise<string> =>
     RevealSecret(login.source, login.id, field, password),
   changeMasterPassword: (oldPassword: string, newPassword: string): Promise<void> =>

@@ -729,6 +729,16 @@ type NetIface struct {
 
 // SecurityStatus 敏感字段加密 / 主密码状态。
 type SecurityStatus struct {
+	RecoveryGuideID       string `json:"recoveryGuideId,omitempty"`
+	SetupRequired         bool   `json:"setupRequired"`
+	CanSkipSetup          bool   `json:"canSkipSetup"`
+	RecoveryEnabled       bool   `json:"recoveryEnabled"`
+	CanStoreSecrets       bool   `json:"canStoreSecrets"`
+	DeviceAuthAvailable   bool   `json:"deviceAuthAvailable"`
+	QuickUnlockAvailable  bool   `json:"quickUnlockAvailable"`
+	QuickUnlockEnabled    bool   `json:"quickUnlockEnabled"`
+	ServerMode            bool   `json:"serverMode"`
+	DevProfile            bool   `json:"devProfile"`
 	SerialEnabled         bool   `json:"serialEnabled,omitempty"`
 	InitializationError   string `json:"initializationError,omitempty"`
 	Unlocked              bool   `json:"unlocked"`

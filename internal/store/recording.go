@@ -38,9 +38,11 @@ func (s *RecordingStore) LoadRecording() ([]byte, error) {
 	return value, err
 }
 
+const saveRecordingSQL = "INSERT INTO recording_settings (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"
+
 func (s *RecordingStore) SaveRecording(value []byte) error {
 	if s.db != nil {
-		_, err := s.db.Exec("INSERT INTO recording_settings (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", value)
+		_, err := s.db.Exec(saveRecordingSQL, value)
 		return err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(s.path), ".recording-settings-*")

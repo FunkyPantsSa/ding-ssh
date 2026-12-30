@@ -60,6 +60,10 @@ import AppTopBar from './layouts/AppTopBar.vue'
 import AppSidebar from './layouts/AppSidebar.vue'
 import AppTitleBar from './layouts/AppTitleBar.vue'
 import AppUnlock from './layouts/AppUnlock.vue'
+import RecoveryCodeDialog from './components/RecoveryCodeDialog.vue'
+import RecoveryGuide from './components/RecoveryGuide.vue'
+import {securityStatus} from './composables/securityState'
+import {dismissGuide, guideDismissed, useRecoveryCode} from './composables/useRecoveryCode'
 import AppLayout from './layouts/AppLayout.vue'
 import TerminalWorkspace from './views/TerminalWorkspace.vue'
 import RecordingStatus from './components/recording/RecordingStatus.vue'
@@ -854,49 +858,97 @@ async function loadUnlockedWorkspace(serialEnabled?: boolean) {
   await afterUnlock(detachedMode.value ? initializeDetached : maybeRestoreLastServers)
 }
 
-onMounted(async () => {
+const recoveryCode = useRecoveryCode(() => {
+  if (!idleLocked.value && needsUnlock.value) void checkStartup(false)
+})
+const recoveryGuide = ref(false)
+function needsRecoveryGuide() {
+  const st = securityStatus.value
+  if (detachedMode.value || !st?.masterPasswordEnabled || st.recoveryEnabled !== false) return false
+  return !guideDismissed(st.recoveryGuideId)
+}
+
+async function finishGuide(code?: string) {
+  dismissGuide(securityStatus.value?.recoveryGuideId)
+  if (code) await showCode(code)
+  recoveryGuide.value = false
+  if (!code) await checkStartup(false)
+}
+
+async function showCode(code: string) {
+  // Capture the issuing profile revision before observing subsequent changes.
+  securityStatus.value = await getStartupSecurityStatus()
+  needsSetup.value = false
+  recoveryCode.value = code
+}
+
+async function finishRecovery() {
+  recoveryCode.value = ''
+  if (needsUnlock.value) await checkStartup(false)
+}
+
+async function checkStartup(offerGuide = true) {
   const st = await getStartupSecurityStatus()
+  if (disposedWorkspace || needsUnlock.value === false) return
+  securityStatus.value = st
   initializationError.value = st.initializationError ?? ''
-  needsSetup.value = !st.masterPasswordEnabled && !initializationError.value
-  needsUnlock.value = needsSetup.value || !st.unlocked || st.needsUnlock || !!initializationError.value
-  if (needsUnlock.value === false) await loadUnlockedWorkspace(st.serialEnabled)
+  needsSetup.value = !!st.setupRequired && !initializationError.value
+  if (needsSetup.value || !st.unlocked || st.needsUnlock || initializationError.value) {
+    needsUnlock.value = true
+    return
+  }
+  if (offerGuide && needsRecoveryGuide()) {
+    needsUnlock.value = true
+    recoveryGuide.value = true
+    return
+  }
+  needsUnlock.value = false
+  await loadUnlockedWorkspace(st.serialEnabled)
+}
+
+onMounted(async () => {
+  appEventDisposers.push(EventsOn('security:changed', () => {
+    // Never let a broadcast bypass the one-time recovery code acknowledgement.
+    if (unlocking.value) return
+    if (needsUnlock.value && !recoveryCode.value && !recoveryGuide.value) void checkStartup()
+    else void securityService.getStatus().then(st => { securityStatus.value = st }).catch(() => {})
+  }))
+  await checkStartup()
   window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', onSchemeChange)
 })
 
-// A reload while already idle-locked is covered by the shared native lock.
-// Recheck the vault on its unlock notification, including from another window.
+// Reloads while idle-locked use the shared native lock. Other windows may also unlock it.
 watch(idleLocked, async (locked, wasLocked) => {
-  if (!wasLocked || locked || unlocking.value || !needsUnlock.value || needsSetup.value) return
-  const st = await getStartupSecurityStatus()
-  if (disposedWorkspace || idleLocked.value || unlocking.value || !needsUnlock.value ||
-      st.initializationError || !st.unlocked || st.needsUnlock) return
-  needsUnlock.value = false
-  await loadUnlockedWorkspace(st.serialEnabled)
+  if (locked || !wasLocked || unlocking.value || !needsUnlock.value || needsSetup.value ||
+      recoveryCode.value || recoveryGuide.value) return
+  await checkStartup()
 })
 
-async function doUnlock() {
-  if (initializationError.value || unlocking.value) return
+async function doUnlock(action: 'password' | 'quick' | 'skip' | 'reset' = 'password', code = '', next = '') {
+  if (initializationError.value || unlocking.value || (action === 'password' && !unlockPassword.value)) return
   unlockError.value = ''
   unlocking.value = true
   try {
-    if (needsSetup.value) await securityService.enableMasterPassword(unlockPassword.value)
+    if (action === 'reset') await showCode(await securityService.resetWithRecoveryCode(code, next))
+    else if (action === 'quick') await securityService.quickUnlock()
+    else if (action === 'skip') await securityService.skipMasterSetup()
+    else if (needsSetup.value) await showCode(await securityService.enableWithRecovery(unlockPassword.value))
     else await securityService.unlock(unlockPassword.value)
     unlockPassword.value = ''
-    needsSetup.value = false
-    const st = await getStartupSecurityStatus()
-    initializationError.value = st.initializationError ?? ''
-    if (initializationError.value || !st.unlocked || st.needsUnlock) {
-      needsSetup.value = !st.masterPasswordEnabled && !initializationError.value
-      unlockError.value = t('请先解锁主密码')
-      return
-    }
-    needsUnlock.value = false
-    await loadUnlockedWorkspace(st.serialEnabled)
+    if (recoveryCode.value) return
+    await checkStartup()
+    if (needsUnlock.value && !recoveryGuide.value) unlockError.value = t('请先解锁主密码')
   } catch (e) {
     unlockError.value = errorText(e)
   } finally {
     unlocking.value = false
   }
+}
+
+async function resetWhileIdle(code: string, password: string) {
+  // The native idle-lock event may unmount IdleLock before the RPC returns.
+  await showCode(await securityService.resetWithRecoveryCode(code, password))
+  recoveryGuide.value = false
 }
 
 function handleTogglePanel(panel: 'sftp' | 'sysinfo' | 'transfers') {
@@ -932,16 +984,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <IdleLock v-if="idleLocked" />
+  <IdleLock v-if="idleLocked" :on-recover="resetWhileIdle" />
   <Teleport v-else-if="workspaceShielded" to="body">
     <div class="fixed inset-0 z-[2147483647] bg-slate-950" />
   </Teleport>
+  <RecoveryCodeDialog v-if="recoveryCode && !idleLocked" :code="recoveryCode" @done="finishRecovery" />
+  <RecoveryGuide v-else-if="recoveryGuide && !idleLocked" @done="finishGuide" />
   <UpdatePanel v-if="!isWebMode() && detachedMode !== 'detached-sftp'" :suppressed="needsUnlock !== false || workspaceShielded" />
   <div class="app-shell" :class="{'smooth-animations': settings.smoothAnimations, 'platform-macos': isMacOS, 'platform-windows': isWindows}" :style="{zoom: (settings.uiScale || 100) / 100}" data-ui="app" :data-view="ui.view">
     <AppTitleBar v-if="!isWebMode() && (isMacOS || isWindows)" :windows="isWindows" :online-count="onlineNodeCount" />
 
-    <div v-if="needsUnlock === null || (needsUnlock && idleLocked)" aria-busy="true" />
-    <AppUnlock v-else-if="needsUnlock" :setup-required="needsSetup" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" @submit="doUnlock" />
+    <div v-if="needsUnlock === null || (needsUnlock && (idleLocked || recoveryCode || recoveryGuide))" aria-busy="true" />
+    <AppUnlock v-else-if="needsUnlock" :setup-required="needsSetup" v-model="unlockPassword" :unlocking="unlocking" :error="unlockError" :initialization-error="initializationError" :status="securityStatus"
+      @submit="doUnlock()" @skip="doUnlock('skip')" @quick="doUnlock('quick')"
+      @reset="(code, next) => doUnlock('reset', code, next)" @clear-error="unlockError = ''" />
     <div v-else-if="detachedError" class="p-6 text-danger" role="alert">{{ detachedError }}</div>
     <!-- 独立终端窗口模式 -->
     <div v-else-if="detachedMode === 'detached-terminal'" class="detached-workspace detached-terminal">

@@ -1,3 +1,4 @@
+import {securityStatus} from '../composables/securityState'
 import {flushPromises, mount} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {beforeEach, expect, it, vi} from 'vitest'
@@ -171,4 +172,19 @@ it('starts encrypted playback with master verification and only asks for a legac
     expect(native.OpenPlayback).toHaveBeenLastCalledWith('recording', 'master', 'original')
     expect(field('master-check')).toBeNull()
   } finally { wrapper.unmount() }
+})
+
+it('keeps encrypted history visible without allowing playback after the master password is disabled', async () => {
+  securityStatus.value = {masterPasswordEnabled:false, keyringAvailable:true, unlocked:true, needsUnlock:false}
+  const list = sampleLibrary()
+  list.entries[1]!.format = 'dingrec'
+  native.Library.mockResolvedValueOnce(list)
+  const view = mount(RecordingsPage, {global:{plugins:[createPinia()]}})
+  try {
+    await flushPromises()
+    await view.get('.record-row').trigger('click')
+    expect(view.text()).toContain('请先开启主密码再回放')
+    expect(native.OpenPlayback).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-master-check]')).toBeNull()
+  } finally { view.unmount(); securityStatus.value = undefined }
 })

@@ -65,9 +65,6 @@ export function CancelSudoPrompt(sessionID: string, requestID: string): $Cancell
     return $Call.ByID(1771684920, sessionID, requestID);
 }
 
-/**
- * ChangeMasterPassword 更换主密码。
- */
 export function ChangeMasterPassword(oldPassword: string, newPassword: string): $CancellablePromise<void> {
     return $Call.ByID(2987965346, oldPassword, newPassword);
 }
@@ -196,9 +193,6 @@ export function DesktopRecoveryStatus(sessionID: string, kind: string, createdAt
     return $Call.ByID(4197188722, sessionID, kind, createdAt);
 }
 
-/**
- * DisableMasterPassword rejects requests from older clients.
- */
 export function DisableMasterPassword(password: string): $CancellablePromise<void> {
     return $Call.ByID(1834055636, password);
 }
@@ -222,10 +216,15 @@ export function DownloadUpdate(restart: boolean): $CancellablePromise<void> {
 }
 
 /**
- * EnableMasterPassword 开启启动主密码。
+ * Kept for older clients, which cannot display a recovery code. They will be
+ * invited to generate one after the next successful login.
  */
 export function EnableMasterPassword(password: string): $CancellablePromise<void> {
     return $Call.ByID(2535997549, password);
+}
+
+export function EnableWithRecovery(password: string): $CancellablePromise<string> {
+    return $Call.ByID(2146641293, password);
 }
 
 /**
@@ -365,9 +364,6 @@ export function GetRuntimeStatus(): $CancellablePromise<{ [_ in string]?: number
     });
 }
 
-/**
- * GetSecurityStatus 返回加密保险库状态。
- */
 export function GetSecurityStatus(): $CancellablePromise<models$0.SecurityStatus> {
     return $Call.ByID(4050993371).then(($result: any) => {
         return $$createType16($result);
@@ -523,6 +519,10 @@ export function QueryCommandHistory(serverID: string, prefix: string, limit: num
     });
 }
 
+export function QuickUnlock(): $CancellablePromise<void> {
+    return $Call.ByID(2726429904);
+}
+
 /**
  * ReadDesktopOutput is invoked only while a native stream is unavailable.
  * Use the same byte offsets and generation as the normal binary transport.
@@ -555,6 +555,10 @@ export function Reconnect(sessionID: string, cols: number, rows: number): $Cance
     return $Call.ByID(90620238, sessionID, cols, rows).then(($result: any) => {
         return $$createType0($result);
     });
+}
+
+export function RegenerateRecoveryCode(password: string): $CancellablePromise<string> {
+    return $Call.ByID(2707797385, password);
 }
 
 /**
@@ -593,6 +597,10 @@ export function ReportWorkspaceActivity(): $CancellablePromise<$models.IdleLockS
     return $Call.ByID(4269062645).then(($result: any) => {
         return $$createType12($result);
     });
+}
+
+export function ResetWithRecoveryCode(code: string, password: string): $CancellablePromise<string> {
+    return $Call.ByID(409799382, code, password);
 }
 
 /**
@@ -669,6 +677,14 @@ export function SaveCredential(c: models$0.Credential): $CancellablePromise<mode
 
 export function SaveDesktopWorkspace(epoch: number, sequence: number, layout: string): $CancellablePromise<void> {
     return $Call.ByID(627325893, epoch, sequence, layout);
+}
+
+/**
+ * SaveRecoveryCode only accepts the current, canonical code. Never overwrite
+ * an existing file, even a symlink, or write the code to application logs.
+ */
+export function SaveRecoveryCode(code: string): $CancellablePromise<boolean> {
+    return $Call.ByID(820590934, code);
 }
 
 /**
@@ -786,6 +802,10 @@ export function SetLogTrace(tabId: string, enabled: boolean): $CancellablePromis
  */
 export function SetPerformanceMonitoring(enabled: boolean, intervalMs: number, background: boolean): $CancellablePromise<void> {
     return $Call.ByID(2043922913, enabled, intervalMs, background);
+}
+
+export function SetQuickUnlock(password: string, enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1359008170, password, enabled);
 }
 
 /**
@@ -908,6 +928,10 @@ export function SftpUploadTarget(sessionID: string, target: string): $Cancellabl
     return $Call.ByID(3200693204, sessionID, target).then(($result: any) => {
         return $$createType38($result);
     });
+}
+
+export function SkipMasterSetup(): $CancellablePromise<void> {
+    return $Call.ByID(3373683109);
 }
 
 /**
@@ -1033,9 +1057,6 @@ export function UndoAuditRecord(id: string, tool: string, args: string): $Cancel
     return $Call.ByID(3690139083, id, tool, args);
 }
 
-/**
- * UnlockWithMasterPassword 使用主密码解锁（错误三次短锁 30s）。
- */
 export function UnlockWithMasterPassword(password: string): $CancellablePromise<void> {
     return $Call.ByID(3241564814, password);
 }

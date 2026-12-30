@@ -1,3 +1,5 @@
+import {useSessionsStore} from '../stores/sessions'
+import {securityStatus} from '../composables/securityState'
 import {enableAutoUnmount, flushPromises, mount} from '@vue/test-utils'
 import {createPinia, setActivePinia} from 'pinia'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -61,6 +63,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  securityStatus.value = undefined
   document.body.innerHTML = ''
 })
 
@@ -419,4 +422,32 @@ describe('server dialog', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(document.body.textContent).toContain('主机密钥别名')
   })
+})
+
+it('allows temporary connections without persisting a login if system storage is missing', async () => {
+  securityStatus.value = {masterPasswordEnabled: false, keyringAvailable: false, canStoreSecrets: false, unlocked: true, needsUnlock: false}
+  await mountDialog({...node, password: 'temporary'})
+  expect(document.body.textContent).toContain('当前只能临时连接')
+  expect(document.body.textContent).not.toContain('保存并连接')
+  await clickButton('仅连接')
+  expect(sshService.saveServer).not.toHaveBeenCalled()
+  expect(useSessionsStore().activeTab?.node?.id).toMatch(/^temp-/)
+})
+
+it('requires fresh native verification for every reveal without a master and refuses an unavailable device', async () => {
+  const status = {masterPasswordEnabled: false, keyringAvailable: true, canStoreSecrets: true, unlocked: true, needsUnlock: false}
+  securityStatus.value = status
+  const savedLogin = {source: 'server', id: node.id, hasKey: false, hasPassword: true}
+  await mountDialog({...node, savedLogin})
+  await clickButton('查看密码')
+  expect(securityService.revealSecret).not.toHaveBeenCalled()
+  expect(input('password').value).toBe('')
+  securityStatus.value = {...status, deviceAuthAvailable: true}
+  vi.mocked(securityService.revealSecret).mockResolvedValue('secret')
+  await clickButton('查看密码')
+  expect(securityService.revealSecret).toHaveBeenCalledExactlyOnceWith(savedLogin, 'password', '')
+  expect(input('password').value).toBe('secret')
+  await clickButton('复制密码')
+  expect(securityService.revealSecret).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('[data-master-check]')).toBeNull()
 })

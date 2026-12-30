@@ -98,3 +98,11 @@ func TestRedactKeepsPlainText(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactRecoveryFields(t *testing.T) {
+	for _, s := range []string{`{"recoveryCode":"fixture"}`, `{"newPassword":"fixture"}`, `{"masterPassword":"fixture"}`, `recovery_code=fixture`, `{"masterPassword":"start\"fixture"}`} {
+		if strings.Contains(Redact(s), "fixture") {
+			t.Fatal("sensitive field remained in log")
+		}
+	}
+}

@@ -1,3 +1,4 @@
+import {securityStatus} from '../../composables/securityState'
 import {mount} from '@vue/test-utils'
 import {describe, expect, it} from 'vitest'
 import ImportExportSection from './ImportExportSection.vue'
@@ -22,4 +23,14 @@ describe('settings import/export contract', () => {
     expect(wrapper.emitted('update:overwrite')?.[0]).toEqual([true])
     wrapper.unmount()
   })
+})
+
+it('explains why encrypted backup is unavailable without a master password', () => {
+  securityStatus.value = {masterPasswordEnabled:false, keyringAvailable:true, unlocked:true, needsUnlock:false}
+  const wrapper = mount(ImportExportSection, {props})
+  try {
+    expect(wrapper.text()).toContain('请先开启主密码')
+    expect(wrapper.find('[data-testid="settings-import"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="settings-export"]').exists()).toBe(false)
+  } finally { wrapper.unmount(); securityStatus.value = undefined }
 })

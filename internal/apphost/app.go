@@ -69,17 +69,19 @@ type App struct {
 	debugDialog   func(approvalDialogOptions) (string, error)
 	updates       updateState
 
-	ctx         context.Context
-	manager     *sshx.Manager
-	local       *localterm.Manager
-	db          *sql.DB // SQLite 数据库句柄（应用退出时关闭）
-	store       store.Store
-	settings    store.SettingsStore
-	credentials store.CredentialStore
-	groups      store.GroupStore
-	history     store.HistoryStore
-	vault       *cryptox.Vault
-	vaultErr    error // Initialization failure must never enable plaintext fallback.
+	ctx           context.Context
+	manager       *sshx.Manager
+	local         *localterm.Manager
+	db            *sql.DB // SQLite 数据库句柄（应用退出时关闭）
+	store         store.Store
+	settings      store.SettingsStore
+	credentials   store.CredentialStore
+	groups        store.GroupStore
+	history       store.HistoryStore
+	vault         *cryptox.Vault
+	vaultErr      error // Initialization failure must never enable plaintext fallback.
+	legacySecrets bool  // Existing data must be migrated before entering a temporary workspace.
+	auth          deviceAuthenticator
 
 	idle              desktopIdleLock
 	unlockMu          sync.Mutex
@@ -178,17 +180,6 @@ func (a *App) startup(ctx context.Context) {
 	a.local.SetOutputFactory(a.bindTerminalOutput)
 	logx.Debugf("[apphost] SSH 会话管理器与本机终端管理器已初始化: elapsed=%s", time.Since(start))
 
-	// 安全保险库（主密钥 / 主密码）
-	vault, err := cryptox.OpenVault(a.dataDir)
-	a.vaultErr = err
-	if err != nil {
-		logx.Errorf("[apphost] 初始化安全保险库失败: err=%v", err)
-	} else {
-		a.vault = vault
-		logx.Debugf("[apphost] 安全保险库已打开: unlocked=%v masterPassword=%v needsUnlock=%v elapsed=%s",
-			vault.Status().Unlocked, vault.Status().MasterPasswordEnabled, vault.Status().NeedsUnlock, time.Since(start))
-	}
-
 	// 存储层：优先 SQLite（含旧版 JSON 数据一次性迁移），失败时回退 JSON。
 	db, err := store.OpenSQLite(store.DefaultSQLitePath())
 	if err != nil {
@@ -198,21 +189,37 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	a.db = db
+	// Reconcile a possible interrupted rotation before opening any key source.
+	a.vaultErr = cryptox.ResolveMigration(a.dataDir, func() (string, error) {
+		return store.CommittedMigrationID(db)
+	})
+	if a.vaultErr == nil {
+		a.vault, a.vaultErr = openProfileVault(db, a.dataDir)
+	}
+	if a.vaultErr != nil {
+		logx.Errorf("[apphost] 初始化安全保险库失败: err=%v", a.vaultErr)
+	}
 	a.initRecordings()
 	logx.Debugf("[apphost] SQLite 存储已打开: path=%q elapsed=%s", store.DefaultSQLitePath(), time.Since(start))
-	if err := store.MigrateLegacyJSON(db); err != nil {
-		logx.Errorf("[apphost] 迁移旧版 JSON 数据到 SQLite 失败: err=%v", err)
-	}
-	// 旧数据里含空段/首尾分隔符的分组路径做一次幂等规范化（正常数据零改动）。
-	if err := store.NormalizeLegacyGroupPaths(db); err != nil {
-		logx.Errorf("[apphost] 规范化旧分组路径失败（继续启动）: err=%v", err)
+	if a.vaultErr == nil {
+		if err := store.MigrateLegacyJSON(db); err != nil {
+			logx.Errorf("[apphost] 迁移旧版 JSON 数据到 SQLite 失败: err=%v", err)
+		}
+		// 旧数据里含空段/首尾分隔符的分组路径做一次幂等规范化（正常数据零改动）。
+		if err := store.NormalizeLegacyGroupPaths(db); err != nil {
+			logx.Errorf("[apphost] 规范化旧分组路径失败（继续启动）: err=%v", err)
+		}
 	}
 	sqlStore := store.NewSQLiteStore(db)
 	sqlCreds := store.NewSQLiteCredentialStore(db)
 	if a.vault != nil {
 		sqlStore.SetCipher(a.vault)
 		sqlCreds.SetCipher(a.vault)
-		if a.vault.Status().Unlocked && a.vault.NeedsMigration() {
+		st := a.vault.Status()
+		if !st.CanStoreSecrets && !st.MasterPasswordEnabled {
+			a.legacySecrets, a.vaultErr = store.HasSavedSecrets(db)
+		}
+		if st.Unlocked && st.CanStoreSecrets && a.vault.NeedsMigration() {
 			if n, err := store.MigratePlaintextSecrets(db, a.vault); err != nil {
 				logx.Errorf("[apphost] 明文敏感字段加密迁移失败: err=%v", err)
 			} else {
@@ -287,7 +294,7 @@ func (a *App) ensureUnlocked() error {
 		return cryptox.ErrLocked
 	}
 	st := a.vault.Status()
-	if !st.MasterPasswordEnabled || st.NeedsUnlock || !st.Unlocked || a.idleLocked() {
+	if a.requiresSetup(st) || st.NeedsUnlock || !st.Unlocked || a.idleLocked() {
 		logx.Debugf("[apphost] 操作被拒（保险库未解锁）: needsUnlock=%v", st.NeedsUnlock)
 		return fmt.Errorf("%s", i18n.T("请先解锁主密码"))
 	}
@@ -2148,135 +2155,6 @@ func (a *App) WriteLocalFileBase64(path, dataBase64 string) error {
 
 // ---- Phase 4: 安全 / SysInfo / dingpack ----
 
-// GetSecurityStatus 返回加密保险库状态。
-func (a *App) GetSecurityStatus() models.SecurityStatus {
-	if a.vaultErr != nil {
-		return models.SecurityStatus{NeedsUnlock: true, InitializationError: i18n.T("保险库未初始化")}
-	}
-	if a.vault == nil {
-		logx.Debugf("[apphost] 读取安全状态: vault=unavailable")
-		return models.SecurityStatus{NeedsUnlock: true, InitializationError: i18n.T("保险库未初始化")}
-	}
-	st := a.vault.Status()
-	if !st.MasterPasswordEnabled || a.idleLocked() {
-		st.Unlocked = false
-		st.NeedsUnlock = true
-	}
-	logx.Debugf("[apphost] 读取安全状态: unlocked=%v masterPassword=%v keyring=%v needsUnlock=%v",
-		st.Unlocked, st.MasterPasswordEnabled, st.KeyringAvailable, st.NeedsUnlock)
-	return models.SecurityStatus{
-		Unlocked:              st.Unlocked,
-		MasterPasswordEnabled: st.MasterPasswordEnabled,
-		KeyringAvailable:      st.KeyringAvailable,
-		NeedsUnlock:           st.NeedsUnlock,
-		SerialEnabled:         a.serial != nil,
-	}
-}
-
-// UnlockWithMasterPassword 使用主密码解锁（错误三次短锁 30s）。
-func (a *App) UnlockWithMasterPassword(password string) error {
-	// 口令本身绝不记录；只记尝试结果与锁定状态。
-	if a.vault == nil {
-		logx.Errorf("[apphost] 解锁保险库失败（未初始化）")
-		return errors.New(i18n.T("保险库未初始化"))
-	}
-	a.unlockMu.Lock()
-	defer a.unlockMu.Unlock()
-	if a.vaultErr != nil {
-		return cryptox.ErrLocked
-	}
-	wasIdle := a.idleLocked()
-	if err := a.checkPassword(func() error { return a.vault.Unlock(password) }); err != nil {
-		return err
-	}
-	a.resumeIdleLock()
-	a.resumeEncryptedRecording(password)
-	if wasIdle {
-		return nil
-	}
-	a.attachCipher()
-	if a.db != nil && a.vault.NeedsMigration() {
-		if n, err := store.MigratePlaintextSecrets(a.db, a.vault); err == nil {
-			_ = a.vault.MarkMigrated()
-			logx.Infof("[apphost] 解锁后已加密迁移明文敏感字段: count=%d", n)
-		} else {
-			logx.Warnf("[apphost] 解锁后加密迁移明文敏感字段失败: err=%v", err)
-		}
-	}
-	logx.Infof("[apphost] 保险库已解锁")
-	return nil
-}
-
-// EnableMasterPassword 开启启动主密码。
-func (a *App) EnableMasterPassword(password string) error {
-	a.unlockMu.Lock()
-	defer a.unlockMu.Unlock()
-	if a.idleLocked() {
-		return cryptox.ErrLocked
-	}
-	if a.vault == nil {
-		logx.Errorf("[apphost] 开启主密码失败（保险库未初始化）")
-		return errors.New(i18n.T("保险库未初始化"))
-	}
-	if a.vaultErr != nil || a.db == nil {
-		return cryptox.ErrLocked
-	}
-	logx.Debugf("[apphost] 开启主密码: 开始重加密敏感字段")
-	_, _, err := a.vault.EnableMasterPasswordWithMigration(password, a.migrateVaultKey)
-	if err != nil {
-		logx.Errorf("[apphost] 开启主密码失败: err=%v", err)
-		return err
-	}
-	a.resumeEncryptedRecording(password)
-	a.attachCipher()
-	logx.Infof("[apphost] 主密码已开启")
-	return nil
-}
-
-// DisableMasterPassword rejects requests from older clients.
-func (a *App) DisableMasterPassword(password string) error {
-	return errors.New(i18n.T("主密码为必填项，不能关闭"))
-}
-
-// ChangeMasterPassword 更换主密码。
-func (a *App) ChangeMasterPassword(oldPassword, newPassword string) error {
-	a.unlockMu.Lock()
-	defer a.unlockMu.Unlock()
-	if a.idleLocked() {
-		return cryptox.ErrLocked
-	}
-	if a.vault == nil {
-		logx.Errorf("[apphost] 更换主密码失败（保险库未初始化）")
-		return errors.New(i18n.T("保险库未初始化"))
-	}
-	logx.Debugf("[apphost] 更换主密码: 开始重加密敏感字段")
-	if err := a.ensureUnlocked(); err != nil {
-		return err
-	}
-	err := a.checkPassword(func() error {
-		_, _, err := a.vault.ChangeMasterPasswordWithMigration(oldPassword, newPassword, a.migrateVaultKey)
-		return err
-	})
-	if err != nil {
-		logx.Warnf("[apphost] 更换主密码失败（校验旧密码未通过）: err=%v", err)
-		return err
-	}
-	a.resumeEncryptedRecording(newPassword)
-	a.attachCipher()
-	logx.Infof("[apphost] 主密码已更换")
-	return nil
-}
-
-func (a *App) migrateVaultKey(oldKey, newKey []byte) error {
-	if a.db == nil {
-		return cryptox.ErrLocked
-	}
-	if err := store.ReencryptAllSecrets(a.db, oldKey, newKey); err != nil {
-		return fmt.Errorf(i18n.T("重加密敏感字段失败: %w"), err)
-	}
-	return nil
-}
-
 // StartSysInfoCollector 启动会话系统监控采集。
 func (a *App) StartSysInfoCollector(sessionID string) error {
 	logx.Debugf("[apphost] 启动会话系统信息采集: session=%s", sessionID)
@@ -2337,6 +2215,13 @@ func (a *App) ExportConfig(masterPassword string) (string, error) {
 		}
 		return "", err
 	}
+	// The workspace may have locked or changed passwords while the native
+	// picker was open. Recheck before reading any saved secrets.
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if err := a.verifyMasterLocked(masterPassword); err != nil {
+		return "", err
+	}
 	servers, err := a.store.List()
 	if err != nil {
 		logx.Errorf("[apphost] 导出配置包失败（读取服务器）: err=%v", err)
@@ -2347,7 +2232,10 @@ func (a *App) ExportConfig(masterPassword string) (string, error) {
 		logx.Errorf("[apphost] 导出配置包失败（读取凭证）: err=%v", err)
 		return "", err
 	}
-	groups, _ := a.groups.List()
+	groups, err := a.groups.List()
+	if err != nil {
+		return "", err
+	}
 	if err := store.WriteDingpackFile(path, masterPassword, servers, creds, groups); err != nil {
 		logx.Errorf("[apphost] 导出配置包失败: path=%q servers=%d credentials=%d err=%v",
 			path, len(servers), len(creds), err)
@@ -2391,6 +2279,12 @@ func (a *App) ImportConfig(masterPassword string, overwrite bool, originalPasswo
 	}
 	if err != nil {
 		logx.Errorf("[apphost] 导入配置包失败（读取或解密）: path=%q err=%v", path, err)
+		return empty, err
+	}
+	// Don't apply a file selected before a lock or a password change.
+	a.unlockMu.Lock()
+	defer a.unlockMu.Unlock()
+	if err := a.verifyMasterLocked(masterPassword); err != nil {
 		return empty, err
 	}
 	return a.importDingpack(payload, overwrite)

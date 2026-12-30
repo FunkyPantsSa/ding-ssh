@@ -92,6 +92,9 @@ func (s *RecordingService) Configure(config recording.Config, plainToken, master
 	}
 	current := r.Settings()
 	var master recording.MasterKey
+	if config.Enabled && config.Format == "encrypted" && !a.vault.Status().MasterPasswordEnabled {
+		return i18n.NewError("请先设置主密码，再开启加密录制")
+	}
 	if config.Enabled && config.Format == "encrypted" && (!current.Enabled || current.Format != "encrypted" || !current.Unlocked) {
 		if err := a.verifyMasterLocked(masterPassword); err != nil {
 			return err
@@ -106,18 +109,34 @@ func (s *RecordingService) Configure(config recording.Config, plainToken, master
 }
 
 func (s *RecordingService) AuthorizePlain(config recording.Config, acknowledged bool, password string) (string, error) {
+	s.app.unlockMu.Lock()
+	defer s.app.unlockMu.Unlock()
 	r, err := s.service()
 	if err != nil {
 		return "", err
 	}
-	token, err := r.AuthorizePlain(config, acknowledged, func() error { return s.app.verifyMaster(password) })
+	token, err := r.AuthorizePlain(config, acknowledged, func() error {
+		if !s.app.vault.Status().MasterPasswordEnabled {
+			return nil // Explicit, scoped confirmation is still required by AuthorizePlain.
+		}
+		return s.app.verifyMasterLocked(password)
+	})
 	return token, localizedRecordingError(err)
 }
 
 // Caller holds unlockMu and has authenticated this master password.
 func (a *App) recordingMasterKey(password string) (recording.MasterKey, error) {
 	vault := a.vault
-	salt, key, err := vault.RecordingWriterKey(password)
+	var salt [16]byte
+	var key []byte
+	var err error
+	if password == "" {
+		// Quick unlock can resume an existing writer but cannot derive a
+		// recording key from an empty password or authorize a new capture.
+		salt, key, err = vault.CurrentRecordingWriterKey()
+	} else {
+		salt, key, err = vault.RecordingWriterKey(password)
+	}
 	if err != nil {
 		return recording.MasterKey{}, err
 	}
@@ -283,6 +302,8 @@ func (s *RecordingService) Delete(token string) (recording.CleanupResult, error)
 
 // Close playback tokens when the requesting window's in-flight open is cancelled.
 func (s *RecordingService) OpenPlayback(ctx context.Context, id, masterPassword, originalPassword string) (recording.Playback, error) {
+	s.app.unlockMu.Lock()
+	defer s.app.unlockMu.Unlock()
 	r, err := s.service()
 	if err != nil {
 		return recording.Playback{}, err
@@ -292,7 +313,7 @@ func (s *RecordingService) OpenPlayback(ctx context.Context, id, masterPassword,
 		// No key or password is supplied on the plaintext playback path.
 		playback, err = r.Open(id, "")
 	} else {
-		if err := s.app.verifyMaster(masterPassword); err != nil {
+		if err := s.app.verifyMasterLocked(masterPassword); err != nil {
 			return recording.Playback{}, err
 		}
 		if originalPassword == "" {

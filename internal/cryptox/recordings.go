@@ -101,3 +101,22 @@ func (v *Vault) RecordingWriterKey(verifiedPassword string) ([16]byte, []byte, e
 	}
 	return salt, key, nil
 }
+
+// CurrentRecordingWriterKey reuses the current generation after a native
+// shortcut. Only a verified master password may start a new generation.
+func (v *Vault) CurrentRecordingWriterKey() ([16]byte, []byte, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	digest := sha256.Sum256([]byte("ding-ssh/recording/salt/v1:" + v.meta.SaltB64))
+	salt := [16]byte(digest[:16])
+	keys, err := v.recordingKeysLocked()
+	if err != nil {
+		return salt, nil, err
+	}
+	defer clearRecordingKeys(keys)
+	key := keys[base64.StdEncoding.EncodeToString(salt[:])]
+	if len(key) != 32 {
+		return salt, nil, ErrLocked
+	}
+	return salt, bytes.Clone(key), nil
+}

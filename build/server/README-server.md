@@ -46,6 +46,12 @@ firewall when it is reachable beyond a trusted LAN. `--public-origin` must be
 set when a reverse proxy presents a different public origin. Direct TLS is also
 available with `--tls-cert` and `--tls-key`.
 
+The administrator password signs you in to the website. The server also requires
+a master password to protect stored SSH credentials. Keep the recovery code
+separate from the server data. Only that code can reset a forgotten master
+password. A reset issues a new recovery code and revokes the previous code.
+Running `admin reset` only changes the website login.
+
 The server administrator login is separate from SSH credentials. The browser
 session is an HttpOnly cookie with a CSRF token for state-changing requests;
 failed logins are rate limited. Server-side shell access is disabled unless

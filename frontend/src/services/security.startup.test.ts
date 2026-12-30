@@ -29,3 +29,13 @@ it('requires setup for legacy profiles even if their keyring is already unlocked
     unlocked: false, needsUnlock: true, masterPasswordEnabled: false,
   })
 })
+
+it('opens only explicitly set up desktop profiles without a master password', async () => {
+  const skipped = {unlocked: true, needsUnlock: false, masterPasswordEnabled: false, setupRequired: false, keyringAvailable: true}
+  vi.spyOn(securityService, 'getStatus').mockResolvedValueOnce(skipped)
+    .mockResolvedValueOnce({...skipped, serverMode: true})
+    .mockResolvedValueOnce({...skipped, setupRequired: true})
+  await expect(getStartupSecurityStatus()).resolves.toEqual(skipped)
+  await expect(getStartupSecurityStatus()).resolves.toMatchObject({setupRequired: true, unlocked: false, needsUnlock: true})
+  await expect(getStartupSecurityStatus()).resolves.toMatchObject({setupRequired: true, unlocked: false, needsUnlock: true})
+})

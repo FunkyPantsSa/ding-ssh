@@ -64,6 +64,10 @@ export function EnableMasterPassword(password: string): $CancellablePromise<void
     return $Call.ByID(2027746036, password);
 }
 
+export function EnableWithRecovery(password: string): $CancellablePromise<string> {
+    return $Call.ByID(1646110600, password);
+}
+
 export function ExportConfig(masterPassword: string): $CancellablePromise<string> {
     return $Call.ByID(3449863140, masterPassword);
 }
@@ -126,6 +130,14 @@ export function QueryCommandHistory(serverID: string, prefix: string, limit: num
     });
 }
 
+export function QuickUnlock(): $CancellablePromise<void> {
+    return $Call.ByID(1713920747);
+}
+
+export function RegenerateRecoveryCode(password: string): $CancellablePromise<string> {
+    return $Call.ByID(2426258500, password);
+}
+
 export function RegisterGlobalShortcut(shortcut: string): $CancellablePromise<void> {
     return $Call.ByID(3222038872, shortcut);
 }
@@ -138,6 +150,10 @@ export function RenameGroup(oldPath: string, newLeaf: string): $CancellablePromi
     return $Call.ByID(3993058385, oldPath, newLeaf);
 }
 
+export function ResetWithRecoveryCode(code: string, password: string): $CancellablePromise<string> {
+    return $Call.ByID(2402490237, code, password);
+}
+
 export function ResolveHostTrust(id: string, approve: boolean, replace: boolean): $CancellablePromise<void> {
     return $Call.ByID(1698822600, id, approve, replace);
 }
@@ -146,6 +162,10 @@ export function SaveCredential(cred: models$0.Credential): $CancellablePromise<m
     return $Call.ByID(3501530716, cred).then(($result: any) => {
         return $$createType0($result);
     });
+}
+
+export function SaveRecoveryCode(code: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2229552535, code);
 }
 
 export function SaveServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerNode> {
@@ -188,12 +208,20 @@ export function SelectSavePath(defaultName: string): $CancellablePromise<string>
     return $Call.ByID(22903514, defaultName);
 }
 
+export function SetQuickUnlock(password: string, enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3075282515, password, enabled);
+}
+
 export function SetUILanguage(language: string): $CancellablePromise<void> {
     return $Call.ByID(2290455692, language);
 }
 
 export function SetWindowContentProtection(enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(3503340930, enabled);
+}
+
+export function SkipMasterSetup(): $CancellablePromise<void> {
+    return $Call.ByID(2063963554);
 }
 
 export function TestServer(node: models$0.ServerNode): $CancellablePromise<models$0.ServerTestResult> {

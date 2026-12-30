@@ -5,7 +5,8 @@ import {t as $t} from '../i18n'
 
 import {t} from '../i18n'
 
-import {reactive, ref, watch} from 'vue'
+import {temporarySecretsOnly} from '../composables/securityState'
+import {computed, reactive, ref, watch} from 'vue'
 import Icon from './Icon.vue'
 import {sshService} from '../services/ssh'
 import {isWebMode} from '../services/web-runtime'
@@ -104,7 +105,11 @@ async function pickKeyFile() {
   }
 }
 
+const savingBlocked = computed(() => temporarySecretsOnly.value &&
+  (form.authType === 'password' || keySource.value === 'content' || !!form.password))
+
 async function save() {
+  if (savingBlocked.value || saving.value) return
   if (!form.name.trim() || !form.user.trim()) {
     errorMsg.value = t("请填写凭证名称和用户名")
     return
@@ -210,12 +215,13 @@ function close() {
         </Field>
       </template>
 
+      <p v-if="savingBlocked" class="text-xs text-mist">{{ t('请先到「设置 → 安全」开启主密码，才能保存密码或私钥。') }}</p>
       <p v-if="errorMsg" class="text-xs text-rose-400 break-all" role="alert">{{ errorMsg }}</p>
     </div>
 
     <template #footer>
       <Button variant="ghost" :disabled="saving" @click="close">{{ $t('取消') }}</Button>
-      <Button variant="primary" :loading="saving" :disabled="saving" @click="save">
+      <Button variant="primary" :loading="saving" :disabled="saving || savingBlocked" @click="save">
         {{ saving ? t('保存中…') : editing ? t('保存修改') : t('创建凭证') }}
       </Button>
     </template>

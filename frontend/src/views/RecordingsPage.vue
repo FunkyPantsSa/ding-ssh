@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
+import {protectionRevision, withoutMaster} from '../composables/securityState'
 import {idleLocked} from '../composables/idleState'
 import {errorText, t} from '../i18n'
 import {Button, Dialog, Input, Select} from '../components/ui'
@@ -137,6 +138,7 @@ function select(entry: Entry) {
   selected.value = entry.id
   playback.value = undefined
   if (entry.format === 'dingrec') {
+    if (withoutMaster.value) return
     chosen.value = entry
     passwordDialog.value = true
   } else void open(entry)
@@ -174,6 +176,7 @@ async function cleanupChanged() {
 
 onMounted(refresh)
 watch(idleLocked, locked => { if (locked) cancelOpen() })
+watch(protectionRevision, () => { cancelOpen(); playback.value = undefined })
 onBeforeUnmount(() => { disposed = true; cancelOpen() })
 </script>
 
@@ -232,6 +235,10 @@ onBeforeUnmount(() => { disposed = true; cancelOpen() })
           <Button size="sm" variant="ghost" :disabled="!!playback || opening" @click="previewCleanup(current)">{{ t('清理此录制') }}</Button>
         </div>
         <RecordingPlayer v-if="playback" :key="playback.token" :playback="playback" @close="playback = undefined" />
+        <div v-else-if="withoutMaster && current?.format === 'dingrec'" class="flex-1 flex flex-col items-center justify-center gap-3 text-sm">
+          <p>{{ t('这条录制已加密，请先开启主密码再回放。') }}</p>
+          <Button variant="primary" size="sm" @click="ui.showSettings('security')">{{ t('前往安全设置') }}</Button>
+        </div>
         <div v-else class="flex-1 grid place-items-center text-sm text-[var(--text-muted)]">
           {{ t(opening ? '正在打开录制…' : '选择录制开始回放') }}
         </div>

@@ -535,24 +535,72 @@ func (s *Service) SystemLock(mask uint8, locked bool) bool {
 	return s.systemLocks != 0
 }
 
+// DisableMaster serializes the policy change with settings updates. The
+// caller commits the updated settings and rotated credentials in one SQLite
+// transaction. A failure leaves active writers and their settings untouched.
+func (s *Service) DisableMaster(commit func([]byte) error) error {
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.mu.Lock()
+	if s.closed || s.locked {
+		s.mu.Unlock()
+		return ErrLocked
+	}
+	next := s.config
+	s.mu.Unlock()
+	var settings []byte
+	if next.Enabled && next.Format == "encrypted" {
+		next.Enabled = false
+		var err error
+		settings, err = json.Marshal(next)
+		if err != nil {
+			return err
+		}
+	}
+	if err := commit(settings); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invalidateAccessLocked()
+	if next.Format == "encrypted" {
+		s.config = next
+		s.reloadWriter = nil
+		s.lockCaptures()
+	}
+	return nil
+}
+
+// Grants and open playback readers are scoped to a single authorization.
+func (s *Service) InvalidateAccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invalidateAccessLocked()
+}
+
+func (s *Service) invalidateAccessLocked() {
+	s.epoch++
+	for id, p := range s.players {
+		p.close()
+		delete(s.players, id)
+	}
+	clear(s.plans)
+	clear(s.grants)
+	clear(s.importedNames)
+}
+
 func (s *Service) applyLock() {
 	locked := s.idleLocked || s.systemLocks != 0
 	if s.locked == locked || s.closed {
 		return
 	}
 	s.locked = locked
-	s.epoch++
 	if locked {
 		s.lockCaptures()
-		for id, p := range s.players {
-			p.close()
-			delete(s.players, id)
-		}
-		clear(s.plans)
-		clear(s.grants)
-		clear(s.importedNames)
+		s.invalidateAccessLocked()
 		return
 	}
+	s.epoch++
 	s.restoreWriterLocked()
 	for _, c := range s.live {
 		c.startLocked(true)

@@ -535,6 +535,16 @@ export class SavedLogin {
  * SecurityStatus 敏感字段加密 / 主密码状态。
  */
 export class SecurityStatus {
+    "recoveryGuideId"?: string;
+    "setupRequired": boolean;
+    "canSkipSetup": boolean;
+    "recoveryEnabled": boolean;
+    "canStoreSecrets": boolean;
+    "deviceAuthAvailable": boolean;
+    "quickUnlockAvailable": boolean;
+    "quickUnlockEnabled": boolean;
+    "serverMode": boolean;
+    "devProfile": boolean;
     "serialEnabled"?: boolean;
     "initializationError"?: string;
     "unlocked": boolean;
@@ -544,6 +554,33 @@ export class SecurityStatus {
 
     /** Creates a new SecurityStatus instance. */
     constructor($$source: Partial<SecurityStatus> = {}) {
+        if (!("setupRequired" in $$source)) {
+            this["setupRequired"] = false;
+        }
+        if (!("canSkipSetup" in $$source)) {
+            this["canSkipSetup"] = false;
+        }
+        if (!("recoveryEnabled" in $$source)) {
+            this["recoveryEnabled"] = false;
+        }
+        if (!("canStoreSecrets" in $$source)) {
+            this["canStoreSecrets"] = false;
+        }
+        if (!("deviceAuthAvailable" in $$source)) {
+            this["deviceAuthAvailable"] = false;
+        }
+        if (!("quickUnlockAvailable" in $$source)) {
+            this["quickUnlockAvailable"] = false;
+        }
+        if (!("quickUnlockEnabled" in $$source)) {
+            this["quickUnlockEnabled"] = false;
+        }
+        if (!("serverMode" in $$source)) {
+            this["serverMode"] = false;
+        }
+        if (!("devProfile" in $$source)) {
+            this["devProfile"] = false;
+        }
         if (!("unlocked" in $$source)) {
             this["unlocked"] = false;
         }

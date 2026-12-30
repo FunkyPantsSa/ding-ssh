@@ -503,6 +503,16 @@ export interface SysInfoSnapshot {
 
 // 安全状态。
 export interface SecurityStatus {
+  setupRequired?: boolean
+  canSkipSetup?: boolean
+  recoveryEnabled?: boolean
+  recoveryGuideId?: string
+  canStoreSecrets?: boolean
+  deviceAuthAvailable?: boolean
+  quickUnlockAvailable?: boolean
+  quickUnlockEnabled?: boolean
+  serverMode?: boolean
+  devProfile?: boolean
   serialEnabled?: boolean
   initializationError?: string
   unlocked: boolean

@@ -4,6 +4,7 @@ import {useCredentialsStore} from '../stores/credentials'
 import {t} from '../i18n'
 import {requestSecret} from '../services/masterPrompt'
 import {idleLocked} from './idleState'
+import {protectionRevision} from './securityState'
 import type {Credential} from '../types'
 
 /** Keep verified values short-lived and out of the credential store. */
@@ -68,7 +69,7 @@ export function useSettingsCredentials() {
     confirmId.value = ''
     await credentials.remove(id)
   }
-  watch(idleLocked, hide)
+  watch([idleLocked, protectionRevision], hide)
   onBeforeUnmount(() => { hide(); window.clearTimeout(copiedTimer) })
   return {credentials, showDialog, confirmId, editing, revealId, revealPassword, revealKey, copiedId, openNew, openEdit, toggleReveal, copy, remove, hide}
 }

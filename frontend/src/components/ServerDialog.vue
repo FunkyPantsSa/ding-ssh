@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import {temporarySecretsOnly} from '../composables/securityState'
 import {GetAgentIdentities} from '../services/backend'
 import {isWebMode} from '../services/web-runtime'
 import {chooseBrowserFiles} from '../services/browser-files'
@@ -395,6 +396,18 @@ async function submitSerial(mode: 'save' | 'connect' | 'both') {
   }
 }
 
+const temporaryOnly = computed(() => temporarySecretsOnly.value && protocol.value === 'ssh' &&
+  (form.authType === 'password' || (form.authType === 'privateKey' && (keySource.value !== 'file' || !!form.password))))
+
+function connectOnce() {
+  if (saving.value || testing.value || !temporaryOnly.value) return
+  const payload = buildPayload(false)
+  if (!payload) return
+  sessions.openTab({...payload, id: 'temp-' + Date.now()})
+  show.value = false
+  ui.showWorkspace()
+}
+
 async function submit(connect: boolean) {
   if (saving.value || testing.value) return
   applyGroupToForm()
@@ -789,10 +802,12 @@ onMounted(() => {
         <Icon v-if="!testing && protocol === 'ssh'" name="activity" :size="14" />
         {{ protocol === 'serial' ? t(serialIntent?.mode === 'modify' ? '应用并重新打开' : '仅连接') : testing ? t('测试中…') : t('测试连接') }}
       </Button>
-      <Button v-if="!serialIntent" variant="ghost" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(false)">
+      <p v-if="temporaryOnly" class="form-message text-mist">{{ t('当前只能临时连接。请先到「设置 → 安全」开启主密码，才能保存密码或私钥。') }}</p>
+      <Button v-if="temporaryOnly" variant="primary" :disabled="saving || testing" @click="connectOnce">{{ t('仅连接') }}</Button>
+      <Button v-if="!serialIntent && !temporaryOnly" variant="ghost" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(false)">
         {{ saving ? t('保存中…') : t('保存') }}
       </Button>
-      <Button v-if="!serialIntent" variant="primary" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(true)">
+      <Button v-if="!serialIntent && !temporaryOnly" variant="primary" :loading="saving" :disabled="saving || testing || protocol === 'serial' && !serial.available" @click="submit(true)">
         <Icon v-if="!saving" name="check" :size="14" />{{ t('保存并连接') }}</Button>
     </template>
   </Dialog>

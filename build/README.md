@@ -3,6 +3,7 @@
 The root Taskfile drives Wails v3.2.0 and writes native artifacts to `build/bin`.
 
 - Run `wails3 build` for the current platform. Use `wails3 task build GOOS=darwin ARCH=amd64` on macOS to build for Intel.
+- On macOS, install Xcode Command Line Tools with Swift. The build task compiles the native authentication bridge for the target architecture. Go builds without the `macauth` tag leave device verification unavailable.
 - Run `npm --prefix frontend ci` once before `wails3 dev`. The dev watcher uses `build/config.yml`, with Vite on loopback port 9245.
 - On Windows, run `wails3 task package GOOS=windows ARCH=amd64` with NSIS installed. The installer embeds the WebView2 bootstrapper and downloads the runtime when needed.
 - Linux builds support both GTK3 and GTK4:

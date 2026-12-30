@@ -57,7 +57,8 @@ tasks:
     vars:
       TARGET_OS: '{{.GOOS | default (.TARGET_OS | default OS)}}'
       TARGET_ARCH: '{{.ARCH | default (.GOARCH | default (.TARGET_ARCH | default ARCH))}}'
-      TAGS: '{{if ne .DEV "true"}}production{{if and (eq .TARGET_OS "linux") (eq .LINUX_TOOLKIT "gtk3")}},{{end}}{{end}}{{if and (eq .TARGET_OS "linux") (eq .LINUX_TOOLKIT "gtk3")}}gtk3{{end}}'
+      PLATFORM_TAG: '{{if eq .TARGET_OS "darwin"}}macauth{{else if and (eq .TARGET_OS "linux") (eq .LINUX_TOOLKIT "gtk3")}}gtk3{{end}}'
+      TAGS: '{{if ne .DEV "true"}}production{{if .PLATFORM_TAG}},{{end}}{{end}}{{.PLATFORM_TAG}}'
       EXE: '{{.BIN_DIR | default "build/bin"}}/ding-ssh{{if eq .TARGET_OS "windows"}}.exe{{end}}'
     env:
       GOOS: '{{.TARGET_OS}}'
@@ -74,7 +75,7 @@ tasks:
       - >-
         {{if eq .TARGET_OS "windows"}}wails3 generate syso -arch {{.TARGET_ARCH}} -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out ding_windows_{{.TARGET_ARCH}}.syso{{else}}true{{end}}
       - >-
-        go build {{if .TAGS}}-tags "{{.TAGS}}"{{end}} -trimpath
+        {{if eq .TARGET_OS "darwin"}}bash scripts/build-macos-auth.sh {{end}}go build {{if .TAGS}}-tags "{{.TAGS}}"{{end}} -trimpath
         -ldflags "-X ding-ssh/internal/updater.BuildChannel={{.BUILD_CHANNEL}}{{if .BUILD_COMMIT}} -X ding-ssh/internal/updater.BuildCommit={{.BUILD_COMMIT}}{{end}}{{if and (eq .TARGET_OS "windows") (ne .DEV "true")}} -H windowsgui{{end}}"
         -o "{{.EXE}}" .
 

@@ -1,3 +1,4 @@
+import {securityStatus} from '../../composables/securityState'
 import {flushPromises, mount} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {expect, it, vi} from 'vitest'
@@ -9,6 +10,7 @@ const native = vi.hoisted(() => ({
   Library: vi.fn(),
   States: vi.fn(),
   Configure: vi.fn(),
+  AuthorizePlain: vi.fn(),
 }))
 
 vi.mock('../../../bindings/ding-ssh/internal/apphost/recordingservice', () => native)
@@ -61,4 +63,33 @@ it('explains automatic resume without offering a separate unlock button', async 
     expect(wrapper.text()).toContain('手动暂停的录制保持暂停')
     expect(wrapper.text()).toContain('每次查看加密回放都需验证主密码')
   } finally { wrapper.unmount() }
+})
+
+it('never silently downgrades recording and requires explicit consent to save plain text without a master', async () => {
+  securityStatus.value = {masterPasswordEnabled:false, keyringAvailable:true, unlocked:true, needsUnlock:false}
+  native.Settings.mockResolvedValue(new Settings({enabled:false, local:true, format:'encrypted'}))
+  native.Library.mockResolvedValue(new Library())
+  native.AuthorizePlain.mockResolvedValue('authorization')
+  native.Configure.mockReset().mockResolvedValue(undefined)
+  const wrapper = mount(SettingsRecordingSection, {attachTo:document.body, global:{plugins:[createPinia()]}})
+  try {
+    await flushPromises()
+    const format = wrapper.get<HTMLSelectElement>('[aria-label="保存格式"]')
+    expect(format.element.value).toBe('encrypted')
+    await wrapper.get('[aria-label="启用终端录制"]').trigger('click')
+    const save = wrapper.findAll('button').find(button => button.text() === '保存录制设置')!
+    expect(save.attributes('disabled')).toBeDefined()
+    await format.setValue('plain')
+    await save.trigger('click')
+    const submit = document.querySelector<HTMLButtonElement>('button[form="recording-change-form"]')!
+    expect(submit.disabled).toBe(true)
+    expect(native.AuthorizePlain).not.toHaveBeenCalled()
+    expect(document.querySelector('[role=dialog] input[type=password]')).toBeNull()
+    document.querySelector<HTMLInputElement>('[role=dialog] input[type=checkbox]')!.click()
+    await flushPromises()
+    submit.click()
+    await flushPromises()
+    expect(native.AuthorizePlain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({format:'plain'}), true, '')
+    expect(native.Configure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({format:'plain'}), 'authorization', '')
+  } finally { wrapper.unmount(); securityStatus.value = undefined }
 })

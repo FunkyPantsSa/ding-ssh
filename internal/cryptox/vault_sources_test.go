@@ -11,7 +11,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-func TestVaultFileFallbackSurvivesKeyringRecovery(t *testing.T) {
+func TestVaultWithoutKeyringAllowsSkippingButNeverCreatesFileKey(t *testing.T) {
 	t.Setenv(appdir.EnvDevConfigDir, "")
 	keyring.MockInitWithError(errors.New("synthetic keyring outage"))
 	t.Cleanup(keyring.MockInit)
@@ -20,20 +20,74 @@ func TestVaultFileFallbackSurvivesKeyringRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := v.EncryptField("fallback-é中文")
-	if err != nil {
+	if status := v.Status(); !status.SetupRequired || !status.CanSkipSetup || status.CanStoreSecrets {
+		t.Fatalf("wrong initial capabilities: %+v", status)
+	}
+	if err := v.SkipMasterSetup(); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.MarkMigrated(); err != nil {
-		t.Fatal(err)
+	if _, err = v.EncryptField("must not persist"); err == nil {
+		t.Fatal("accepted a secret without any secure storage")
+	}
+	if _, err = v.EncryptField(""); err != nil {
+		t.Fatal("public connection details should still work", err)
+	}
+	if _, err = os.Stat(v.fileKeyPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created a file key while the system was unavailable", err)
+	}
+	if v, err = OpenVault(dir); err != nil || v.Status().CanStoreSecrets || v.Status().SetupRequired {
+		t.Fatal("forgot skipped onboarding", err)
 	}
 	keyring.MockInit()
-	reopened, err := OpenVault(dir)
+	if v, err = OpenVault(dir); err != nil || !v.Status().CanStoreSecrets || v.Status().SetupRequired || !v.Status().KeyringAvailable {
+		t.Fatal("keyring did not recover", err)
+	}
+	if _, err := v.EncryptField("can now persist"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVaultLegacyFileKeyNeedsSecureMigration(t *testing.T) {
+	t.Setenv(appdir.EnvDevConfigDir, "")
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	legacy := &Vault{dir: t.TempDir(), meta: Meta{KeySource: sourceFile}}
+	old, err := legacy.loadOrCreateFileKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := reopened.DecryptField(sealed); err != nil || got != "fallback-é中文" {
-		t.Fatalf("keyring recovery replaced the file key: %q %v", got, err)
+	if err := legacy.saveMeta(); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := Encrypt(old, "legacy-é中文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := OpenVault(legacy.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := v.Status(); !st.SetupRequired || st.CanSkipSetup || st.CanStoreSecrets {
+		t.Fatalf("legacy profile should require migration: %+v", st)
+	}
+	if v.SkipMasterSetup() == nil {
+		t.Fatal("legacy profile skipped migration")
+	}
+	if _, err := v.EncryptField("new"); err == nil {
+		t.Fatal("accepted new credentials under legacy file key")
+	}
+	_, err = v.EnableWithRecovery("new-password", func(prev, next []byte) error {
+		sealed, err = Reencrypt(prev, next, sealed)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.DecryptField(sealed); err != nil || got != "legacy-é中文" {
+		t.Fatal("legacy credential not migrated", err)
+	}
+	if _, err := os.Stat(v.fileKeyPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("legacy key still present after migration", err)
 	}
 }
 
@@ -92,7 +146,17 @@ func TestVaultMissingRecordedKeyIsNotRecreated(t *testing.T) {
 				keyring.MockInit()
 			}
 			t.Cleanup(keyring.MockInit)
-			v, err := OpenVault(t.TempDir())
+			dir := t.TempDir()
+			if source == "file" {
+				legacy := &Vault{dir: dir, meta: Meta{KeySource: sourceFile}}
+				if _, err := legacy.loadOrCreateFileKey(); err != nil {
+					t.Fatal(err)
+				}
+				if err := legacy.saveMeta(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v, err := OpenVault(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,5 +242,43 @@ func TestVaultLegacyIsolatedMissingKeyIsNotRecreated(t *testing.T) {
 	}
 	if _, err := os.Stat(v.fileKeyPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Error("replacement key was created", err)
+	}
+}
+
+func TestOpenExistingVaultNeverInventsAKeyForLegacyCiphertext(t *testing.T) {
+	t.Setenv(appdir.EnvDevConfigDir, "")
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	dir := t.TempDir()
+	if _, err := OpenExistingVault(dir); err == nil {
+		t.Fatal("missing key should block existing data")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("failed open wrote replacement data", err)
+	}
+	key, err := NewMasterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keyring.Set(keyringService, keyringUser, base64.StdEncoding.EncodeToString(key)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := OpenExistingVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.Key(); err != nil || !EqualKey(got, key) {
+		t.Fatal("failed to keep the original key", err)
+	}
+	if err := writeJSON(v.metaPath(), Meta{KeySource: sourceNone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenExistingVault(dir); err == nil {
+		t.Fatal("accepted a transient key over encrypted data")
+	}
+	dir = t.TempDir()
+	t.Setenv(appdir.EnvDevConfigDir, dir)
+	if _, err := OpenExistingVault(dir); err == nil {
+		t.Fatal("isolated profile opened without original file key")
 	}
 }

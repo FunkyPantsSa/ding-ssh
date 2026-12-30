@@ -36,3 +36,27 @@ func TestReencryptAllSecretsIsAtomicOnCredentialFailure(t *testing.T) {
 		t.Fatal("a failed credential rotation already rewrote server secrets; keys are now mixed")
 	}
 }
+
+func TestGenerationCommitsWithEncryptedFields(t *testing.T) {
+	db, err := OpenSQLite(filepath.Join(t.TempDir(), "vault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if gen, err := CommittedMigrationID(db); err != nil || gen != "" {
+		t.Fatal("new profile already has a generation", err)
+	}
+	one, two, three := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32), bytes.Repeat([]byte{3}, 32)
+	if err := ReencryptAllSecrets(db, one, two); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO servers (id,name,host,password) VALUES ('a','old','localhost','enc1:bad')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReencryptAllSecrets(db, two, three); err == nil {
+		t.Fatal("accepted corrupt data")
+	}
+	if gen, err := CommittedMigrationID(db); err != nil || gen != cryptox.MigrationID(two) {
+		t.Fatal("generation advanced on rollback", err)
+	}
+}

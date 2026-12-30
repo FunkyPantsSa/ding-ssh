@@ -20,7 +20,7 @@ import (
 	"ding-ssh/internal/store"
 )
 
-func TestMandatorySetupAndRedactedLogins(t *testing.T) {
+func TestLegacySetupAndRedactedLogins(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(appdir.EnvDevConfigDir, dir)
 	const master = "test-master-密码"
@@ -65,8 +65,8 @@ func TestMandatorySetupAndRedactedLogins(t *testing.T) {
 	if err := app.EnableMasterPassword(master); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.DisableMasterPassword(master); err == nil {
-		t.Fatal("disabled mandatory password")
+	if err := app.DisableMasterPassword("incorrect"); err == nil {
+		t.Fatal("disabled password without verifying it")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".master.key")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("legacy auto-unlock key still present")

@@ -5,6 +5,7 @@ import {errorText, t} from '../../i18n'
 import * as native from '../../../bindings/ding-ssh/internal/apphost/recordingservice'
 import {Config, type Library, type Settings} from '../../../bindings/ding-ssh/internal/recording/models'
 import {useRecordingsStore} from '../../stores/recordings'
+import {protectionRevision, withoutMaster} from '../../composables/securityState'
 import {workspaceShielded} from '../../composables/useIdleLock'
 import {useUIStore} from '../../stores/ui'
 import {useServersStore} from '../../stores/servers'
@@ -81,6 +82,7 @@ async function load() {
 }
 onMounted(load)
 watch(workspaceShielded, locked => { if (locked) closeDialog() })
+watch(protectionRevision, () => { closeDialog(); void load() })
 onBeforeUnmount(() => { disposed = true; closeDialog() })
 
 function closeDialog() {
@@ -153,14 +155,16 @@ async function save() {
 }
 
 async function verifyPlain() {
-  if (busy.value || !master.value || workspaceShielded.value) return
+  if (busy.value || (!master.value && !withoutMaster.value) || !ack.value || workspaceShielded.value) return
   busy.value = true
-  dialogError.value = ''
+  dialogError.value = plainToken.value = ''
   const secret = master.value
   master.value = ''
   try {
     const token = await native.AuthorizePlain(new Config(draft.value), ack.value, secret)
-    if (!disposed && !workspaceShielded.value && dialog.value === 'plain') plainToken.value = token
+    if (!disposed && !workspaceShielded.value && (dialog.value === 'plain' || (dialog.value === 'confirm' && withoutMaster.value))) {
+      plainToken.value = token
+    }
   } catch (e) {
     if (!disposed) dialogError.value = errorText(e)
   } finally {
@@ -168,10 +172,15 @@ async function verifyPlain() {
   }
 }
 
-function submitDialog() {
+async function submitDialog() {
   if (busy.value) return
   if (dialog.value === 'confirm' && plainGrant.value) {
-    if (ack.value) dialog.value = 'plain'
+    if (!ack.value) return
+    if (!withoutMaster.value) dialog.value = 'plain'
+    else {
+      await verifyPlain()
+      if (!disposed && !workspaceShielded.value && dialog.value === 'confirm' && plainToken.value) await save()
+    }
   } else if (dialog.value === 'plain' && !plainToken.value) void verifyPlain()
   else if (canConfirm.value) void save()
 }
@@ -202,13 +211,17 @@ function submitDialog() {
       <fieldset class="setting-line">
         <legend>{{ t('保存格式') }}</legend>
         <Select v-model="draft.format" class="recording-choice" :aria-label="t('保存格式')">
-          <option value="encrypted">{{ t('加密保存') }}</option><option value="plain">{{ t('明文 TXT') }}</option>
+          <option value="encrypted" :disabled="withoutMaster">{{ t('加密保存') }}</option><option value="plain">{{ t('明文 TXT') }}</option>
         </Select>
       </fieldset>
       <p class="text-xs text-[var(--text-muted)]">
         {{ t('回放文件自动压缩，明文 TXT 保持可读。SSH 文件夹以终端名开头，加密录制也会显示该名称。') }}
       </p>
-      <p v-if="draft.format === 'encrypted'" class="text-xs text-[var(--text-muted)]">
+      <div v-if="withoutMaster" class="flex items-center gap-2 flex-wrap text-xs text-mist">
+        <span>{{ t('加密保存需要主密码。也可以手动选择明文 TXT，能访问文件的人都能读到内容。') }}</span>
+        <Button size="sm" @click="ui.showSettings('security')">{{ t('前往安全设置') }}</Button>
+      </div>
+      <p v-else-if="draft.format === 'encrypted'" class="text-xs text-[var(--text-muted)]">
         {{ t('锁屏或休眠期间暂停录制，解锁并唤醒后自动继续。手动暂停的录制保持暂停。每次查看加密回放都需验证主密码。') }}
       </p>
       <p v-if="switchingToEncrypted" class="text-sm text-[var(--text-muted)]">
@@ -238,7 +251,7 @@ function submitDialog() {
         </div>
         <Switch id="recording-compact" v-model="draft.compactStatus" :label="t('精简录制状态栏')" />
       </div>
-      <Button variant="primary" :disabled="busy" @click="requestSave()">{{ t(switchingToEncrypted ? '切换为加密录制' : '保存录制设置') }}</Button>
+      <Button variant="primary" :disabled="busy || (withoutMaster && draft.enabled && draft.format === 'encrypted')" @click="requestSave()">{{ t(switchingToEncrypted ? '切换为加密录制' : '保存录制设置') }}</Button>
     </div>
     <div v-if="captureTabs.length" class="neo p-4 space-y-2">
       <h3 class="font-medium">{{ t('当前终端') }}</h3>
@@ -306,7 +319,7 @@ function submitDialog() {
       <template #footer>
         <Button data-recording-cancel variant="ghost" :disabled="busy" @click="closeDialog">{{ t('取消') }}</Button>
         <Button v-if="dialog === 'plain'" variant="ghost" :disabled="busy" @click="closeDialog(); ui.showSettings('security')">{{ t('安全设置') }}</Button>
-        <Button v-if="dialog === 'confirm' && plainGrant" type="submit" form="recording-change-form" variant="primary" :disabled="!ack">{{ t('继续验证') }}</Button>
+        <Button v-if="dialog === 'confirm' && plainGrant" type="submit" form="recording-change-form" variant="primary" :disabled="!ack || busy">{{ withoutMaster ? t('启用明文保存') : t('继续验证') }}</Button>
         <Button v-else-if="dialog === 'plain' && !plainToken" type="submit" form="recording-change-form" variant="primary" :disabled="busy || !master">{{ t('验证身份') }}</Button>
         <Button v-else type="submit" form="recording-change-form" variant="primary" :disabled="!canConfirm">
           {{ t(dialog === 'plain' ? '启用明文保存' : switchingToEncrypted ? '切换并继续录制' : '确认保存') }}

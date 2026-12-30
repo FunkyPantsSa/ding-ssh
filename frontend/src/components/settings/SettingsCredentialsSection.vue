@@ -7,6 +7,8 @@ import {onMounted} from 'vue'
 import Icon from '../Icon.vue'
 import CredentialDialog from '../CredentialDialog.vue'
 import {Button, Dialog, EmptyState, Textarea} from '../ui'
+import {securityStatus, withoutMaster, temporarySecretsOnly} from '../../composables/securityState'
+import {useUIStore} from '../../stores/ui'
 import {useSettingsCredentials} from '../../composables/useSettingsCredentials'
 
 const {
@@ -42,6 +44,11 @@ onMounted(() => {
         <Icon name="plus" :size="14" />{{ $t('新增凭证') }}</Button>
     </div>
 
+    <div v-if="withoutMaster && (temporarySecretsOnly || !securityStatus?.deviceAuthAvailable)" class="text-xs text-mist mb-4 flex flex-wrap gap-3 items-center">
+      <p>{{ temporarySecretsOnly ? t('请先到「设置 → 安全」开启主密码，才能保存密码或私钥。') :
+        t('这台电脑不支持身份验证。要查看或复制密码，请先开启主密码。') }}</p>
+      <Button size="sm" @click="useUIStore().showSettings('security')">{{ t('前往安全设置') }}</Button>
+    </div>
     <div class="neo">
       <div class="px-5 py-4 space-y-2">
         <EmptyState v-if="!credentials.list.length" :title="$t('暂无凭证')" :description="$t('点击右上角「新增凭证」，新建 SSH 会话时可选用。')" />

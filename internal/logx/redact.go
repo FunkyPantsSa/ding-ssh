@@ -26,9 +26,9 @@ var (
 	// reBearer Authorization 头里的 Bearer 凭据。
 	reBearer = regexp.MustCompile(`(?i)(Authorization\s*:\s*Bearer\s+)\S+`)
 	// reJSONSecret JSON 字符串字段：保留键名，只把值换成 ***。
-	reJSONSecret = regexp.MustCompile(`(?i)("(?:password|passwd|pwd|passphrase|keyContent|privateKey|secret|apiKey|token)"\s*:\s*")[^"]*(")`)
+	reJSONSecret = regexp.MustCompile(`(?i)("(?:(?:master|old|new|original)?password|recovery[_-]?code|passwd|pwd|passphrase|keyContent|privateKey|secret|apiKey|token)"\s*:\s*")(?:[^"\\]|\\.)*(")`)
 	// reAssignSecret key=value / key: value 形式的敏感赋值（含 access_token）。
-	reAssignSecret = regexp.MustCompile(`(?i)([?&\s"']?(?:access_)?(?:token|password|passwd|pwd|secret|apiKey)\s*[=:]\s*)([^\s&"',;)}\]]+)`)
+	reAssignSecret = regexp.MustCompile(`(?i)([?&\s"']?(?:access_)?(?:token|password|passwd|pwd|secret|apiKey|recovery[_-]?code)\s*[=:]\s*)([^\s&"',;)}\]]+)`)
 )
 
 // sensitiveMarkers 快速路径的标记表：只有命中其中之一才会进入慢路径跑正则。
@@ -46,7 +46,7 @@ var (
 //
 // 全部按小写比较，因此大小写混写的 keyContent/privateKey/apiKey 也能命中。
 var sensitiveMarkers = []string{
-	"token",
+	"token", "recovery",
 	"password", "passwd", "pwd", "passphrase",
 	"secret", "apikey", "keycontent", "privatekey", "private key",
 	"bearer", "authorization",

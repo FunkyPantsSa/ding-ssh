@@ -140,7 +140,14 @@ func MigratePlaintextSecrets(db *sql.DB, cipher cryptox.FieldCipher) (int, error
 
 // ReencryptAllSecrets 在主密钥轮换时用 oldKey→newKey 重加密全部敏感字段。
 func ReencryptAllSecrets(db *sql.DB, oldKey, newKey []byte) error {
-	if db == nil || len(oldKey) == 0 || len(newKey) == 0 {
+	return ReencryptVault(db, oldKey, newKey, nil)
+}
+
+// ReencryptVault commits the key generation, all fields and the optional
+// recording change together. The startup journal reconciles the metadata
+// with this generation if the process stops during the switch.
+func ReencryptVault(db *sql.DB, oldKey, newKey, recordingSettings []byte) error {
+	if db == nil || len(oldKey) != 32 || len(newKey) != 32 {
 		logx.Errorf("[store] 重加密敏感字段参数无效: db=%v oldKeyLen=%d newKeyLen=%d",
 			db != nil, len(oldKey), len(newKey))
 		return fmt.Errorf("%s", i18n.T("重加密参数无效"))
@@ -230,10 +237,47 @@ func ReencryptAllSecrets(db *sql.DB, oldKey, newKey []byte) error {
 		}
 		logx.Debugf("[store] 重加密凭证完成: id=%s", r.id)
 	}
+	if recordingSettings != nil {
+		if _, err = tx.Exec(saveRecordingSQL, recordingSettings); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS vault_generation (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO vault_generation (id, generation) VALUES (1, ?)`, cryptox.MigrationID(newKey)); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	logx.Infof("[store] 重加密全部敏感字段完成: servers=%d credentials=%d elapsed=%s",
 		len(servers), len(creds), time.Since(start))
 	return nil
+}
+
+// CommittedMigrationID returns the generation of the last committed vault
+// migration. A pre-upgrade database has no generation table.
+func CommittedMigrationID(db *sql.DB) (string, error) {
+	var exists bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='vault_generation')`).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
+	var id string
+	err := db.QueryRow(`SELECT generation FROM vault_generation WHERE id=1`).Scan(&id)
+	return id, err
+}
+
+func HasSavedSecrets(db *sql.DB) (bool, error) {
+	var present bool
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM servers WHERE password <> '' OR key_content <> '')
+		OR EXISTS(SELECT 1 FROM credentials WHERE password <> '' OR key_content <> '')`).Scan(&present)
+	return present, err
+}
+
+func HasEncryptedSecrets(db *sql.DB) (bool, error) {
+	var present bool
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM servers WHERE password GLOB 'enc1:*' OR key_content GLOB 'enc1:*')
+		OR EXISTS(SELECT 1 FROM credentials WHERE password GLOB 'enc1:*' OR key_content GLOB 'enc1:*')`).Scan(&present)
+	return present, err
 }

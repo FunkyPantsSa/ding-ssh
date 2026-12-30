@@ -4,6 +4,8 @@ import {t as $t} from '../../i18n'
 import {t} from '../../i18n'
 
 import {Button} from '../ui'
+import {withoutMaster} from '../../composables/securityState'
+import {useUIStore} from '../../stores/ui'
 
 const props = defineProps<{ exportError: string; exportMsg: string; exportBusy: boolean; importError: string; importMsg: string; importBusy: boolean; overwrite: boolean }>()
 const emit = defineEmits<{ 'update:overwrite': [value: boolean]; export: []; import: [] }>()
@@ -15,7 +17,11 @@ const emit = defineEmits<{ 'update:overwrite': [value: boolean]; export: []; imp
       <h3 id="settings-import-export-title" class="text-[18px] font-semibold text-white tracking-tight">{{ $t('导入导出') }}</h3>
       <p class="text-[13px] text-mist mt-1.5 leading-relaxed">{{ $t('导入和导出 .dingpack 都需要验证主密码。配置包包含 SSH 连接、凭证和分组。') }}</p>
     </div>
-    <div class="grid gap-4 md:grid-cols-2">
+    <div v-if="withoutMaster" class="neo p-4 space-y-3 text-sm">
+      <p>{{ t('请先开启主密码，再导入或导出配置包。') }}</p>
+      <Button variant="primary" size="sm" @click="useUIStore().showSettings('security')">{{ t('前往安全设置') }}</Button>
+    </div>
+    <div v-else class="grid gap-4 md:grid-cols-2">
       <div class="neo">
         <div class="px-5 py-4 border-b border-slate-800/60"><p class="text-sm font-medium text-slate-200">{{ $t('导出 .dingpack') }}</p></div>
         <div class="px-5 py-4 space-y-3">

@@ -95,6 +95,34 @@ func (s *SettingsService) EnableMasterPassword(password string) error {
 	return s.app.EnableMasterPassword(password)
 }
 
+func (s *SettingsService) EnableWithRecovery(password string) (string, error) {
+	return s.app.EnableWithRecovery(password)
+}
+
+func (s *SettingsService) RegenerateRecoveryCode(password string) (string, error) {
+	return s.app.RegenerateRecoveryCode(password)
+}
+
+func (s *SettingsService) ResetWithRecoveryCode(code, password string) (string, error) {
+	return s.app.ResetWithRecoveryCode(code, password)
+}
+
+func (s *SettingsService) SkipMasterSetup() error {
+	return s.app.SkipMasterSetup()
+}
+
+func (s *SettingsService) SetQuickUnlock(password string, enabled bool) error {
+	return s.app.SetQuickUnlock(password, enabled)
+}
+
+func (s *SettingsService) QuickUnlock() error {
+	return s.app.QuickUnlock()
+}
+
+func (s *SettingsService) SaveRecoveryCode(code string) (bool, error) {
+	return s.app.SaveRecoveryCode(code)
+}
+
 func (s *SettingsService) DisableMasterPassword(password string) error {
 	return s.app.DisableMasterPassword(password)
 }

@@ -19,7 +19,7 @@ Deploy from one terminal while watching logs in another. Compare local and remot
 The **desktop app** runs on macOS, Windows, and Linux. It keeps connection profiles on your computer and requires no account. For **browser access**, host ding-ssh on a Linux machine and sign in to use SSH, SFTP, tunnels, and remote monitoring. Both editions support English and Simplified Chinese.
 
 > [!IMPORTANT]
-> **Upgrading to v1.2.5**　The desktop app now requires a master password. If you haven't set one, the app will prompt you on the next launch. Keep it safe. A forgotten master password cannot be recovered. You'll also use it to enable recording and open encrypted recordings.
+> **Upgrading from an earlier release**　Keep using your existing master password. After unlocking, generate a recovery code when prompted and store it separately. It is the only way to reset a forgotten master password.
 
 [Downloads](#downloads) · [Connect and split terminals](#connect-and-split-terminals) · [File transfers](#file-transfers) · [Recording and playback](#recording-and-playback) · [Backups and migration](#backups-and-migration) · [Browser deployment](#browser-deployment) · [Build from source](#build-from-source)
 
@@ -38,7 +38,7 @@ Switch between the `main` and `dev` update channels under **Settings → About �
 
 ## Connect and split terminals
 
-1. Set your master password on the first desktop launch. Open **Session management → New session**, select SSH, and enter a name, host, port, and username.
+1. On first launch, set a master password (recommended) or skip for now. Open **Session management → New session**, select SSH, and enter a name, host, port, and username.
 2. Choose password or private key authentication. Desktop users can also select SSH Agent or Automatic. Save and connect, or use Quick connect for an existing session.
 3. On the first connection, check the server's SHA256 host fingerprint through a trusted channel before accepting it. If the host key changes, check with the server administrator.
 4. Open another terminal and drag its tab to any edge of the terminal area. Remove a pane from the split or end the split to rearrange terminals while they keep running.
@@ -88,7 +88,7 @@ Recording is off by default on desktop. Open **Settings → Terminal recording**
 
 Recording pauses when the screen locks or the computer sleeps. Active recordings resume automatically once the computer is awake and unlocked. If the workspace also locked, unlock it as usual. The gap is left unrecorded, and sessions you paused manually stay paused.
 
-By default, recordings are encrypted and stored in `DING-SSH/Recordings` under the system Documents folder. Playback data is compressed automatically. Plaintext mode also writes a readable TXT file. SSH directory names start with the terminal name, which remains visible even with encrypted storage.
+By default, recordings are encrypted and stored in `DING-SSH/Recordings` under the system Documents folder. Playback data is compressed automatically. Plaintext mode also writes a readable TXT file. SSH directory names start with the terminal name, which remains visible even with encrypted storage. Without a master password you can record in plaintext only, after confirming the risks.
 
 ## Tunnels, monitoring, and shortcuts
 
@@ -108,13 +108,24 @@ By default, recordings are encrypted and stored in `DING-SSH/Recordings` under t
 
 `Ctrl+C` sends a terminal interrupt. Browsers may intercept some shortcuts. See **Settings → Keyboard shortcuts** for the full list.
 
+## Master password and recovery code
+
+Use **Settings → Security** to manage your master password. AES-256-GCM protects saved login passwords, key passphrases, and embedded private keys. Server names, addresses, command history, and external private key files remain outside this protection.
+
+- **Set a master password** to lock the workspace at startup and enable idle locking. On supported devices you can opt into Touch ID or Windows Hello for quick unlock. Viewing a password, copying a private key, or playing an encrypted recording still requires the master password.
+- **Skip setup** to use macOS Keychain, Windows Credential Manager, or Linux Secret Service to store the encryption key. Anyone using your computer account can connect with saved credentials. Viewing or copying passwords requires device verification. If verification is unavailable, set a master password first. If the system cannot store a new key, you can still connect temporarily without saving passwords or private keys.
+- **Forgot your master password?** Enter your recovery code on the unlock screen. A reset issues a new code and immediately revokes the old one. Each code is shown once. Anyone with both the code and your data can reset the password, so store them separately. If you lose both the password and the code, a reset is impossible.
+- **Turn off the master password** by entering your current password with the system keyring available. This re-encrypts credentials, disables idle locking and quick unlock, and revokes the recovery code. Encrypted recording stops. Existing files remain accessible after you set a master password again if their keys are linked to this profile.
+
+If an older version stored your key in a local file, follow the prompt to set a master password during upgrade. Connections and groups are preserved.
+
 ## Backups and migration
 
-Use **Settings → Security** on desktop to change your master password or enable idle locking. Locking preserves sessions. The app derives a key using Argon2id and uses AES-256-GCM to encrypt stored login passwords, key passphrases, and embedded private keys. This protection excludes server names, addresses, command history, and external private key files.
+Importing or exporting a backup requires a master password. The app uses Argon2id to derive a key from the master password to protect the data key.
 
 - Create an encrypted `.dingpack` under **Settings → Import / Export** to migrate SSH profiles, groups, and credentials. Keep serial profiles, external key files, and recordings separately.
-- Export a fresh backup after changing the master password. Old backups require the password used at export. Older recordings or files copied from another device may also require the original file password.
-- To move a desktop profile directly, quit the app and preserve the entire directory, including security metadata.
+- Export a fresh backup after changing or resetting the master password. Old backups require the password used at export. Older recordings or files copied from another device may also require the original file password.
+- Before upgrading, quit the app and back up the entire data directory. System keyring entries do not travel with a copied directory. To switch computers, set a master password and export a backup first.
 
 | Platform | Default desktop data directory |
 | --- | --- |
@@ -124,7 +135,7 @@ Use **Settings → Security** on desktop to change your master password or enabl
 
 ## Browser deployment
 
-`ding-ssh-server` has its own data directory and administrator password. SSH connections and local forwards originate on the server host. Browsers support passwords and uploaded or pasted private keys. Serial consoles, recording, separate windows, SSH Agent, and desktop debugging require the desktop app.
+`ding-ssh-server` has its own data directory and administrator password. Set the required master password after the first sign-in and keep the recovery code safe. Resetting the administrator password leaves the master password unchanged. SSH connections and local forwards originate on the server host. Browsers support passwords and uploaded or pasted private keys. Serial consoles, recording, separate windows, SSH Agent, and desktop debugging require the desktop app.
 
 Extract the Linux x64 Server archive, install the binary in `/usr/local/bin`, and create a dedicated unprivileged `ding-ssh` user and group. The initialization command prompts for the administrator password.
 

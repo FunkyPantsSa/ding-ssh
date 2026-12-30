@@ -2,6 +2,7 @@
 import {ref, watch} from 'vue'
 import {errorText, t} from '../i18n'
 import {idleLocked} from '../composables/idleState'
+import {protectionRevision} from '../composables/securityState'
 import Dialog from './ui/dialog/Dialog.vue'
 import Button from './ui/button/Button.vue'
 import Input from './ui/input/Input.vue'
@@ -14,6 +15,7 @@ const needsOriginal = ref(false)
 const error = ref('')
 const busy = ref(false)
 
+watch(protectionRevision, () => emit('cancel'))
 watch(idleLocked, locked => {
   if (locked) emit('cancel')
 })

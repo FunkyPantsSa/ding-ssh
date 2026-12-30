@@ -280,6 +280,30 @@ func (f *WebFacade) EnableMasterPassword(password string) error {
 	return f.app.EnableMasterPassword(password)
 }
 
+func (f *WebFacade) EnableWithRecovery(password string) (string, error) {
+	return f.app.EnableWithRecovery(password)
+}
+
+func (f *WebFacade) RegenerateRecoveryCode(password string) (string, error) {
+	return f.app.RegenerateRecoveryCode(password)
+}
+
+func (f *WebFacade) ResetWithRecoveryCode(code, password string) (string, error) {
+	return f.app.ResetWithRecoveryCode(code, password)
+}
+
+func (f *WebFacade) SkipMasterSetup() error {
+	return f.app.SkipMasterSetup()
+}
+
+func (f *WebFacade) SetQuickUnlock(password string, enabled bool) error {
+	return f.app.SetQuickUnlock(password, enabled)
+}
+
+func (f *WebFacade) QuickUnlock() error {
+	return f.app.QuickUnlock()
+}
+
 func (f *WebFacade) DisableMasterPassword(password string) error {
 	return f.app.DisableMasterPassword(password)
 }
